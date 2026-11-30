@@ -212,3 +212,39 @@ def test_path_prefix_abspath_and_dirname_still_fire(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert len(PathPrefixAuthzBypassGuard().run(tmp_path, mkprofile(tmp_path, features={"python"}))) == 2
+
+
+def test_path_prefix_nested_call_arguments_fire(tmp_path: Path) -> None:
+    # Mined from GHSA-qrjx-72xx-xhmh (ag2 DiskKnowledgeStore): both sides wrapped in calls.
+    (tmp_path / "a.py").write_text(
+        "def read(self, resolved):\n"
+        "    if not str(resolved).startswith(str(self._root.resolve())):\n"
+        "        raise ValueError('escape')\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "b.py").write_text(
+        "import os\n"
+        "def check(p, base_dir):\n"
+        "    if os.path.realpath(p).startswith(os.path.realpath(base_dir)):\n"
+        "        return True\n",
+        encoding="utf-8",
+    )
+    profile = mkprofile(tmp_path, features={"python"})
+    assert len(PathPrefixAuthzBypassGuard().run(tmp_path, profile)) == 2
+
+
+def test_path_prefix_nested_call_boundary_fixes_stay_silent(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text(
+        "import os\n"
+        "def f(resolved, root):\n"
+        "    if not str(resolved).startswith(str(root) + os.sep):\n"
+        "        raise ValueError\n"
+        "    if not str(resolved).startswith(os.path.join(str(root), '')):\n"
+        "        raise ValueError\n"
+        "    if not resolved.is_relative_to(root.resolve()):\n"
+        "        raise ValueError\n"
+        "    if str(name).startswith(str(prefix)):\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+    assert PathPrefixAuthzBypassGuard().run(tmp_path, mkprofile(tmp_path, features={"python"})) == []

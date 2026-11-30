@@ -5,7 +5,7 @@ description: "SageMaker endpoint configuration without a customer-managed encryp
 timestamp: "2026-11-21T10:00:00+08:00"
 guard_id: "sagemaker-endpoint-config-no-kms"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02"]
+standards: ["CWE-1394", "OWASP:A02"]
 ---
 
 # SageMaker endpoint configuration without a customer-managed encryption key
@@ -18,7 +18,7 @@ plaintext, so this is not a missing-encryption finding. The gap is key control: 
 has no independent control over, or audit trail for, who can decrypt the endpoint's data. It
 sits in the same default-key family as `sagemaker-notebook-not-encrypted`,
 `ecr-repository-not-kms-encrypted` and `secrets-manager-default-kms`, with the same mapping
-(CWE-320, OWASP:A02) and MEDIUM severity.
+(CWE-1394, OWASP:A02) and MEDIUM severity.
 
 ```hcl
 resource "aws_sagemaker_endpoint_configuration" "inference" {
@@ -90,7 +90,7 @@ resource "aws_sagemaker_endpoint_configuration" "inference" {
 # Citations
 
 [1] agentsec checklist item `7-sagemaker-endpoint-config-not-encrypted` (§7)
-[2] CWE-320
+[2] CWE-1394
 [3] OWASP:A02
 [4] KICS, `assets/queries/terraform/aws/sagemaker_endpoint_configuration_encryption_disabled`,
 https://github.com/Checkmarx/kics

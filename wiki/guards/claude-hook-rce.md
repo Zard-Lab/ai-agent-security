@@ -54,10 +54,21 @@ place to plant a hook that skips code review entirely.
    single-quoted. An unquoted reference fires; both quoted forms stay silent (a reference in the
    MIDDLE of a longer double-quoted string, not just immediately adjacent to the quote characters,
    is still correctly recognized as quoted).
-5. Suppress with a top-level `"//": "security: allow-claude-hook-rce"` string anywhere in the JSON
+5. **env-credential-literal** (HIGH in `settings.json`, MEDIUM in `settings.local.json`): an entry
+   in the top-level `env` map whose NAME is credential-shaped (last segment key/token/secret/
+   password/passwd/pat, camelCase split too, so `SUPERAGENT_API_KEY`, `FOO_AUTH_TOKEN`,
+   `stripeSecret`) and whose VALUE is a literal string of 16+ characters with at least six distinct
+   characters. Placeholders (`your_api_key_here`, `${VAR}`/`$VAR`, `<...>`, `changeme`, `xxxx`,
+   `example`, `replace`, `redacted`) and path-shaped values (leading `/`, `~`, `.`, a drive letter,
+   or a `.pem`/`.key`/`.json` suffix) stay silent. The value is never echoed into the finding.
+   Mined from superagent's documented setup, which tells users to write their key into this map.
+6. Suppress with a top-level `"//": "security: allow-claude-hook-rce"` string anywhere in the JSON
    document (JSON has no comment syntax, so the pragma is a literal, harmless dict entry).
 
 ## When NOT to flag
+
+- The `env` map holds only placeholders, variable references, short values, paths, or names that
+  are not credential-shaped (`ANTHROPIC_BASE_URL`, `MAX_THINKING_TOKENS`, `SSH_KEY_FILE`).
 
 - No `hooks` key at all, or an empty one.
 - Every variable reference in every hook command is double- or single-quoted.
@@ -74,6 +85,10 @@ place to plant a hook that skips code review entirely.
 | `test_settings_local_hooks_fires` | `settings.local.json` defining hooks fires |
 | `test_settings_json_hooks_is_not_the_local_rule` | FP-bait: the same hooks in checked-in `settings.json` don't trip the local-file rule |
 | `test_settings_local_with_no_hooks_is_safe` / `test_settings_local_with_empty_hooks_is_safe` | No/empty hooks key stays silent |
+| `test_env_literal_api_key_in_settings_json_is_high` / `test_env_literal_in_settings_local_is_medium` | A literal credential in `env` fires HIGH (checked-in) or MEDIUM (local); the value is not echoed |
+| `test_env_credential_name_variants_fire` | `*_PASSWORD`, camelCase `*Secret`, `*_token` names fire |
+| `test_env_placeholders_are_silent` / `test_env_non_credential_names_and_short_values_are_silent` | FP-bait: placeholders, `${VAR}`, repeated characters, non-credential names, short values, paths |
+| `test_env_pragma_suppresses` / `test_env_not_a_mapping_does_not_crash` | Pragma and malformed `env` shapes |
 | `test_pragma_suppresses_all_findings` | The JSON-literal pragma silences every rule |
 | `test_applies_universally` | `applies()` is unconditionally `True` |
 | `test_deeply_nested_json_file_does_not_hide_other_findings` | A deeply nested JSON file (`RecursionError` in `json.loads`) is skipped like any unparseable file and a real finding in a sibling file survives |
@@ -84,6 +99,9 @@ place to plant a hook that skips code review entirely.
   substitution (`$(...)`/backticks) inside a double-quoted variable value, which bash still
   expands even when word-splitting is suppressed — double-quoting closes the word-splitting/glob
   bypass this rule targets, not every possible shell-injection vector.
+- `env-credential-literal` keys on the variable NAME's last segment; a secret stored under an
+  innocuous name (`FOO`) or split across several variables is not seen, and a low-entropy real
+  password under 16 characters is below the length floor by design.
 - Only the `hooks.<event>[*].hooks[*].command` shape is walked; a hook wired a structurally
   different way (a future Claude Code schema change) is invisible.
 - `settings-local-hooks-pre-trust` fires on ANY non-empty `hooks` key in `settings.local.json`,
@@ -93,7 +111,7 @@ place to plant a hook that skips code review entirely.
 ## What this guard does NOT prove
 
 Silence does not prove a Claude Code hook configuration is safe — only that these two specific
-shapes are absent. A hook command with no variable interpolation at all can still run an
+shapes (plus a literal credential in `env`) are absent. A hook command with no variable interpolation at all can still run an
 inherently dangerous fixed command; this guard proves quoting hygiene and file provenance, not
 that the hook's own logic is benign.
 

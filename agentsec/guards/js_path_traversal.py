@@ -235,6 +235,163 @@ def _tainted_dynamic(arg: str) -> bool:
     return bool(_CONCAT.search(arg))
 
 
+# --- Remote object keys / listing entry names as a taint source (mined from GHSA-88pr-878c-24wf) ---
+# An S3 `ListObjectsV2` page, a blob listing, an SFTP/FTP directory listing or an archive's entry
+# list hands back NAMES CHOSEN BY WHOEVER WROTE THE OBJECT. `path.join(tempDir, key)` followed by a
+# write then lets a key such as `../../app/.env` escape the download directory. The request-taint
+# check above cannot see this, because the key never touches `req.`/`params.`.
+#
+# The source only counts in a file that also performs a remote listing, so a stray `event.key` or
+# `file.name` elsewhere stays quiet. The key may be bound a few statements before the join
+# (`const keys = (out.Contents ?? []).map((o) => o.Key!)`, `for (const key of keys)`), so names are
+# collected file-wide: assigned from a `.Key`, iterated out of a tainted collection, or the
+# parameter of a `.map/.forEach` over one.
+_REMOTE_LISTING = re.compile(
+    r"\blistObjects(?:V2)?\b|\bListObjects(?:V2)?Command\b|\blistBlobs\w*\b|\.Contents\b"
+    r"|\bgetEntries\s*\(|\b(?:sftp|ftp)\w*\.(?:list|readdir)\s*\("
+)
+_REMOTE_KEY_EXPR = re.compile(
+    r"\b\w+\??\.(?:Key|key)\b|\b(?:entry|item|blob|object|obj|file)\??\.(?:name|path|entryName|fileName)\b"
+)
+_KEY_ASSIGN = re.compile(r"\b(?:const|let|var)\s+(\w+)\s*(?::[^=]+)?=\s*(?P<rhs>[^;\n]*)")
+_FOR_OF = re.compile(r"\bfor\s*(?:await\s*)?\(\s*(?:const|let|var)\s+(\w+)\s+of\s+(?P<it>[^)]*)\)")
+_ITER_CB = re.compile(r"(?P<recv>[\w.?!()\[\] ]+?)\.(?:map|forEach|filter|flatMap)\(\s*(?:async\s*)?\(?\s*(\w+)")
+_PATH_BUILD = re.compile(r"\bpath\.(?:join|resolve)\s*\(")
+_WRITE_SINK = re.compile(
+    r"\b(?:fs|fsp|fse|fsExtra)(?:\.promises)?\.(?:writeFileSync|writeFile|appendFileSync|appendFile"
+    r"|createWriteStream|mkdirSync|mkdir|copyFileSync|copyFile|renameSync|rename|unlinkSync|unlink"
+    r"|rmSync|rm|outputFile|outputFileSync|ensureDir|ensureFile)\s*\("
+)
+# A key run through one of these is no longer attacker-shaped (basename drops every directory part;
+# the named resolvers throw on escape).
+_KEY_SANITISER = re.compile(
+    r"^\s*(?:await\s+)?(?:path\.basename|basename|getSafe\w*|safe\w*|sanitize\w*|secureJoin|"
+    r"sanitizeFilename)\s*\(",
+    re.IGNORECASE,
+)
+_KEY_GUARD_NEARBY = re.compile(
+    r"\bgetSafe\w*\s*\(|\bsafeJoin\s*\(|\bisPathInside\s*\(|\bisSubPath\s*\(|\bisWithin\w*\s*\("
+    r"|\bassertInside\w*\s*\(|\bsecureJoin\s*\("
+)
+_KEY_WINDOW = 8
+_WRITE_REACH = 30
+
+
+_WORD = re.compile(r"[\w$]+")
+
+
+def _has_word(name: str, text: str) -> bool:
+    """`name` appears in `text` as a whole identifier (no per-name regex is compiled)."""
+    return name in _WORD.findall(text)
+
+
+def _split_top_level(args: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    cur = ""
+    for ch in args:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+
+def _tainted_key_names(lines: list[str]) -> set[str]:
+    names: set[str] = set()
+    for _ in range(3):  # a few passes: `keys = ...Key` then `for (k of keys)` then `.map(k => ...)`
+        before = len(names)
+        for ln in lines:
+            for m in _KEY_ASSIGN.finditer(ln):
+                rhs = m.group("rhs")
+                if _REMOTE_KEY_EXPR.search(rhs) or any(_has_word(n, rhs) for n in names):
+                    names.add(m.group(1))
+            for m in _FOR_OF.finditer(ln):
+                it = m.group("it")
+                if ".Contents" in it or any(_has_word(n, it) for n in names):
+                    names.add(m.group(1))
+            for m in _ITER_CB.finditer(ln):
+                recv = m.group("recv")
+                if ".Contents" in recv or any(_has_word(n, recv) for n in names):
+                    names.add(m.group(2))
+        if len(names) == before:
+            break
+    return names
+
+
+def _arg_is_remote_key(arg: str, names: set[str]) -> bool:
+    if _KEY_SANITISER.match(arg):
+        return False
+    if _REMOTE_KEY_EXPR.search(arg):
+        return True
+    return any(_has_word(n, arg) for n in names)
+
+
+def _assigned_name(prefix: str) -> str | None:
+    """The identifier the call at the end of `prefix` is assigned to (`const p = await `), or None.
+    Plain string scanning, no regex backtracking."""
+    pre = prefix.rstrip()
+    if pre.endswith("await"):
+        pre = pre[: -len("await")].rstrip()
+    if not pre.endswith("="):
+        return None
+    pre = pre[:-1].rstrip()
+    end = len(pre)
+    i = end
+    while i > 0 and (pre[i - 1].isalnum() or pre[i - 1] in "_$"):
+        i -= 1
+    return pre[i:end] or None
+
+
+def _remote_key_path_lines(lines: list[str]) -> list[int]:
+    """0-based indexes of `path.join/resolve(base, <remote key>)` calls whose result reaches a
+    filesystem write with no containment check nearby."""
+    if not any(_REMOTE_LISTING.search(ln) for ln in lines):
+        return []
+    names = _tainted_key_names(lines)
+    hits: list[int] = []
+    for i, line in enumerate(lines):
+        for m in _PATH_BUILD.finditer(line):
+            open_idx = m.end() - 1
+            close_idx = matching_close_paren(line, open_idx)
+            if close_idx is None:
+                continue
+            args = _split_top_level(line[open_idx + 1 : close_idx])
+            if not any(_arg_is_remote_key(a, names) for a in args[1:] or args):
+                continue
+            dest = _assigned_name(line[: m.start()])
+            reaches = False
+            for j in range(i, min(len(lines), i + _WRITE_REACH + 1)):
+                for sm in _WRITE_SINK.finditer(lines[j]):
+                    tail = lines[j][sm.end():]
+                    if (j == i and sm.end() <= m.start()) or (
+                        dest is not None and _has_word(dest, tail)
+                    ):
+                        reaches = True
+                        break
+                if reaches:
+                    break
+            if not reaches:
+                continue
+            lo = max(0, i - _KEY_WINDOW)
+            hi = min(len(lines), i + _WRITE_REACH + 1)
+            win = lines[lo:hi]
+            mask = list(win)
+            if any(_KEY_GUARD_NEARBY.search(ln) or _startswith_is_separator_aware(ln, ln) for ln in win):
+                continue
+            if _path_relative_is_checked(win, mask):
+                continue
+            hits.append(i)
+            break
+    return hits
+
+
 class JsPathTraversalGuard(Guard):
     id = "js-path-traversal"
     title = "No path traversal in JS/Node fs calls"
@@ -249,6 +406,18 @@ class JsPathTraversalGuard(Guard):
                 "app.get('/uploads/:filename', (req, res) => {\n"
                 "  fs.readFile(`./uploads/${req.params.filename}`, (err, data) => res.send(data));\n"
                 "});\n"
+            ),
+            "s3_directory_download.ts": (
+                "import * as fs from 'fs';\n"
+                "import * as path from 'path';\n"
+                "async function download(client, tempDir) {\n"
+                "  const out = await client.send(new ListObjectsV2Command({ Bucket: 'b' }));\n"
+                "  const keys = (out?.Contents ?? []).map((item) => item.Key!);\n"
+                "  for (const key of keys) {\n"
+                "    const filePath = path.join(tempDir, key);\n"
+                "    fs.writeFileSync(filePath, await fetchBody(key));\n"
+                "  }\n"
+                "}\n"
             ),
         },
         expects=frozenset({"js-path-traversal/tainted-fs-path"}),
@@ -322,6 +491,31 @@ class JsPathTraversalGuard(Guard):
                         "Suppress an audited case with `// security: allow-js-path-traversal`."
                     ),
                     rule="js-path-traversal/tainted-fs-path",
+                    standards=["OWASP:A01", "CWE-22"],
+                )
+            )
+        for i in _remote_key_path_lines(lines):
+            out.append(
+                Finding(
+                    check_id=self.id,
+                    severity="high",
+                    title="Remote object key joined into a local path and written",
+                    location=f"{rel(root, f)}:{i + 1}",
+                    message=(
+                        "A name that comes back from a remote listing (an S3 `Key`, a blob or "
+                        "directory-listing entry) is joined onto a local directory with `path.join` "
+                        "and the result is written to disk. Whoever can create an object in that "
+                        "bucket or folder chooses the name, so a key like `../../app/.env` writes "
+                        "outside the download directory."
+                    ),
+                    remediation=(
+                        "Resolve the joined path and require it to stay under the base before "
+                        "writing (`const p = path.resolve(base, key); if (!p.startsWith(path."
+                        "resolve(base) + path.sep)) throw ...`), or reduce the key with "
+                        "`path.basename`. Suppress an audited case with "
+                        "`// security: allow-js-path-traversal`."
+                    ),
+                    rule="js-path-traversal/remote-object-key-path",
                     standards=["OWASP:A01", "CWE-22"],
                 )
             )

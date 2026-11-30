@@ -113,6 +113,7 @@ from agentsec.guards.claude_routines_security import ClaudeRoutinesSecurityGuard
 from agentsec.guards.cleartext_secret_storage import CleartextSecretStorageGuard
 from agentsec.guards.client_side_auth_decision import ClientSideAuthDecisionGuard
 from agentsec.guards.client_side_secret_literal import ClientSideSecretLiteralGuard
+from agentsec.guards.client_supplied_approver_identity import ClientSuppliedApproverIdentityGuard
 from agentsec.guards.cloud_metadata_endpoint_literal import CloudMetadataEndpointLiteralGuard
 from agentsec.guards.cloudfront_viewer_protocol_allow_all import CloudfrontViewerProtocolAllowAllGuard
 from agentsec.guards.cloudtrail_logging_disabled import CloudtrailLoggingDisabledGuard
@@ -268,6 +269,7 @@ from agentsec.guards.js_loop_bound_injection import JsLoopBoundInjectionGuard
 from agentsec.guards.js_path_traversal import JsPathTraversalGuard
 from agentsec.guards.js_private_file_exposure import JsPrivateFileExposureGuard
 from agentsec.guards.js_prototype_pollution import JsPrototypePollutionGuard
+from agentsec.guards.js_python_source_interpolation import JsPythonSourceInterpolationGuard
 from agentsec.guards.js_regex_injection_dos import JsRegexInjectionDosGuard
 from agentsec.guards.js_secure_cookies import JsSecureCookiesGuard
 from agentsec.guards.js_security_headers_absent import JsSecurityHeadersAbsentGuard
@@ -324,6 +326,8 @@ from agentsec.guards.langchain_serialization import LangchainSerializationGuard
 from agentsec.guards.langchain_unsafe_chain import LangchainUnsafeChainGuard
 from agentsec.guards.ldap_injection import LdapInjectionGuard
 from agentsec.guards.lethal_trifecta_guard import LethalTrifectaGuard
+from agentsec.guards.litellm_proxy_config import LitellmProxyConfigGuard
+from agentsec.guards.llm_client_base_url_from_user_input import LlmClientBaseUrlFromUserInputGuard
 from agentsec.guards.llm_input_size_cap import LLMInputSizeCapGuard
 from agentsec.guards.llm_json_output_unvalidated import LlmJsonOutputUnvalidatedGuard
 from agentsec.guards.llm_output_html_sink import LlmOutputHtmlSinkGuard
@@ -339,6 +343,7 @@ from agentsec.guards.markdown_render_xss import MarkdownRenderXssGuard
 from agentsec.guards.mass_assignment import MassAssignmentGuard
 from agentsec.guards.matview_exposed import MatviewExposedGuard
 from agentsec.guards.mcp_apps_ui_isolation import McpAppsUiIsolationGuard
+from agentsec.guards.mcp_client_dynamic_server_target import McpClientDynamicServerTargetGuard
 from agentsec.guards.mcp_config_security import McpConfigSecurityGuard
 from agentsec.guards.mcp_env_placeholder_exfil import McpEnvPlaceholderExfilGuard
 from agentsec.guards.mcp_hardcoded_credential import McpHardcodedCredentialGuard
@@ -512,6 +517,7 @@ from agentsec.guards.skill_untrusted_exec_path import SkillUntrustedExecPathGuar
 from agentsec.guards.slopsquatting import SlopsquattingGuard
 from agentsec.guards.sns_topic_not_encrypted import SnsTopicNotEncryptedGuard
 from agentsec.guards.sql_race_check_then_insert import SqlRaceCheckThenInsertGuard
+from agentsec.guards.sql_readonly_gate_string_match import SqlReadonlyGateStringMatchGuard
 from agentsec.guards.sqlalchemy_text_parameterized import SqlalchemyTextParameterizedGuard
 from agentsec.guards.sqs_queue_not_encrypted import SqsQueueNotEncryptedGuard
 from agentsec.guards.ssh_allowlist_absent import SshAllowlistAbsentGuard
@@ -548,6 +554,7 @@ from agentsec.guards.unauthenticated_file_download import UnauthenticatedFileDow
 from agentsec.guards.unawaited_async_truthy import UnawaitedAsyncTruthyGuard
 from agentsec.guards.unrestricted_file_upload import UnrestrictedFileUploadGuard
 from agentsec.guards.unsafe_deserialization import UnsafeDeserializationGuard
+from agentsec.guards.untrusted_manifest_name_path_join import UntrustedManifestNamePathJoinGuard
 from agentsec.guards.untrusted_package_install_source import UntrustedPackageInstallSourceGuard
 from agentsec.guards.upload_no_size_limit import UploadNoSizeLimitGuard
 from agentsec.guards.upstream_response_unvalidated import UpstreamResponseUnvalidatedGuard
@@ -736,6 +743,10 @@ ALL_GUARDS: list[Guard] = [
     LlmOutputHtmlSinkGuard(),
     LlmOutputToSinkGuard(),
     LlmQueryEngineExecutionGuard(),
+    LlmClientBaseUrlFromUserInputGuard(),
+    UntrustedManifestNamePathJoinGuard(),
+    JsPythonSourceInterpolationGuard(),
+    SqlReadonlyGateStringMatchGuard(),
     LlmResponseLoggedGuard(),
     SystemPromptLeakGuard(),
     InputDelimitersGuard(),
@@ -800,6 +811,7 @@ ALL_GUARDS: list[Guard] = [
     McpToolgateAsymmetryGuard(),
     McpRoutingDesyncGuard(),
     McpMarketplaceFetchStdioSpawnGuard(),
+    McpClientDynamicServerTargetGuard(),
     MultiAgentPromptOriginGuard(),
     EnvSecretInPromptGuard(),
     PromptStringInterpGuard(),
@@ -989,6 +1001,7 @@ ALL_GUARDS: list[Guard] = [
     IamRolePublicAssumeGuard(),
     HardcodedPrivateKeyInSourceGuard(),
     HardcodedLlmProviderKeyGuard(),
+    LitellmProxyConfigGuard(),
     WeakSecretKeyLiteralGuard(),
     CurlPipeToShellGuard(),
     WeakPasswordLengthCheckGuard(),
@@ -1113,6 +1126,7 @@ ALL_GUARDS: list[Guard] = [
     SagemakerNotebookNotEncryptedGuard(),
     AwsWeakTlsPolicyGuard(),
     RdsBackupRetentionTooShortGuard(),
+    ClientSuppliedApproverIdentityGuard(),
     Ec2Imdsv2NotRequiredGuard(),
     LambdaPermissionPublicPrincipalGuard(),
     SagemakerNotebookExposureGuard(),

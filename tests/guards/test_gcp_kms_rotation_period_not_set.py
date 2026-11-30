@@ -17,7 +17,7 @@ def test_gcp_kms_rotation_period_flags_missing_attribute(tmp_path: Path) -> None
     assert len(findings) == 1
     assert findings[0].rule == "gcp-kms-rotation-period-not-set/missing-rotation-period"
     assert findings[0].severity == "medium"
-    assert findings[0].standards == ["OWASP:A02", "CWE-320"]
+    assert findings[0].standards == ["OWASP:A02", "CWE-324"]
 
 
 def test_gcp_kms_rotation_period_silent_when_present(tmp_path: Path) -> None:

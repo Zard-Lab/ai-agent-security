@@ -10,8 +10,8 @@ A `google_kms_crypto_key` with no `rotation_period` set is never rotated automat
 the same symmetric key stays in use indefinitely, so a single leaked/compromised key
 version can decrypt every ciphertext ever produced under it, past and future, until
 someone notices and rotates manually. checkov's own `CKV_GCP_43`
-(`GoogleKMSRotationPeriod.py`) exists for the same reason. CWE-320 (Key Management
-Errors), OWASP:A04.
+(`GoogleKMSRotationPeriod.py`) exists for the same reason. CWE-324 (Use of a Key Past its
+Expiration Date), OWASP:A02.
 
 checkov's real check parses the `rotation_period` duration string (format `"NNNNNNNs"`)
 and bounds-checks it to 1-90 days, skipping keys whose `purpose` is asymmetric
@@ -49,7 +49,7 @@ _ROTATION_PERIOD = re.compile(r"\brotation_period\s*=")
 _PURPOSE_ASYMMETRIC = re.compile(r"\bpurpose\s*=\s*\"[^\"]*ASYMMETRIC[^\"]*\"", re.IGNORECASE)
 _PRAGMA = re.compile(r"#\s*security:\s*allow-gcp-kms-rotation-period")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-324"]
 
 
 class GcpKmsRotationPeriodNotSetGuard(Guard):

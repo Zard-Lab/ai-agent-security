@@ -22,7 +22,13 @@ from agentsec.compounding_risk import assess as assess_compounding_risk
 from agentsec.config import load_repo_config
 from agentsec.crosscheck import crosscheck
 from agentsec.detect import StackProfile, detect
-from agentsec.exceptions import DEFAULT_REGISTRY, apply_exceptions, load_exceptions, load_local_exceptions
+from agentsec.exceptions import (
+    DEFAULT_REGISTRY,
+    LOCAL_REGISTRY,
+    apply_exceptions,
+    read_exceptions,
+    read_local_exceptions,
+)
 from agentsec.findings import Finding, normalize_location
 from agentsec.guards.base import derived_state_run, read, read_run
 from agentsec.registry import ALL_GUARDS, select_guards, select_runners
@@ -90,6 +96,14 @@ class AuditResult:
     # (`--exclude`, archive trees) are left out.
     unparsed_python: list[tuple[str, str]] = field(default_factory=list)
     unparsed_python_truncated: bool = False  # the candidate record hit its cap; more may exist
+    # Exception registries that were PRESENT but could not be used (#1194), as (path, why) pairs.
+    # They applied no waivers, so every finding they would have accepted is back in the report;
+    # this names the cause. Absent registries are not listed: no registry is the normal case. An
+    # explicit `--baseline` never gets here from the CLI, which refuses to run on an unreadable one.
+    registries_unreadable: list[tuple[str, str]] = field(default_factory=list)
+    # Registries that loaded but held entries with neither `rule` nor `fingerprint`, as
+    # (path, count). Those entries can never match, so they were ignored; this says so.
+    registries_skipped_entries: list[tuple[str, int]] = field(default_factory=list)
 
     def unparsed_python_notice(self) -> tuple[str, str] | None:
         """The #1001 disclosure as (label, detail), or None when nothing needs disclosing.
@@ -109,6 +123,19 @@ class AuditResult:
         if self.unparsed_python_truncated:
             parts.append("the record of failed parses hit its cap, so more files may be affected")
         return label, f"{len(self.unparsed_python)} file(s): " + "; ".join(parts)
+
+    def registry_notices(self) -> list[str]:
+        """The #1194 disclosure, one line per unreadable registry or per registry with entries it
+        had to ignore; shared by SARIF and the footer."""
+        return [
+            f"Exception registry {path} could not be read: {why}; no waivers from it were applied"
+            for path, why in self.registries_unreadable
+        ] + [
+            f"Exception registry {path}: "
+            + (f"{n} entry has neither a `rule` nor a `fingerprint` and was ignored" if n == 1 else
+               f"{n} entries have neither a `rule` nor a `fingerprint` and were ignored")
+            for path, n in self.registries_skipped_entries
+        ]
 
     def coverage_notices(self) -> list[str]:
         """Every reason this run may have seen LESS than a full-coverage scan, as plain lines.
@@ -134,6 +161,7 @@ class AuditResult:
             out.append("Scanners that errored: " + ", ".join(self.tools_errored))
         if (unparsed := self.unparsed_python_notice()) is not None:
             out.append(f"{unparsed[0]}: {unparsed[1]}")
+        out.extend(self.registry_notices())
         if self.guards_budget_exceeded:
             out.append(
                 "Guards killed over their time budget — their checks did NOT complete: "
@@ -555,7 +583,20 @@ def audit(
 
     # --- exception / baseline registry (global + project-local) ---
     reg_path = exceptions_path or (root / DEFAULT_REGISTRY)
-    all_exceptions = load_exceptions(reg_path) + load_local_exceptions(root)
+    registry = read_exceptions(reg_path)
+    local_registry = read_local_exceptions(root)
+    all_exceptions = registry.exceptions + local_registry.exceptions
+    # A registry that is present but unusable applies nothing, and used to say nothing (#1194).
+    shown_registries = (
+        (DEFAULT_REGISTRY if exceptions_path is None else str(reg_path), registry),
+        (LOCAL_REGISTRY, local_registry),
+    )
+    registries_unreadable = [
+        (shown, loaded.detail) for shown, loaded in shown_registries if loaded.status == "unreadable"
+    ]
+    registries_skipped_entries = [
+        (shown, loaded.skipped) for shown, loaded in shown_registries if loaded.skipped
+    ]
     outcome = apply_exceptions(findings, all_exceptions, today)
 
     # --- compounding-risk signal — ADD, never drop or mutate existing findings ---
@@ -640,4 +681,6 @@ def audit(
         guards_unbudgeted=guards_unbudgeted,
         unparsed_python=unparsed,
         unparsed_python_truncated=candidates.truncated,
+        registries_unreadable=registries_unreadable,
+        registries_skipped_entries=registries_skipped_entries,
     )

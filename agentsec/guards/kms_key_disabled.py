@@ -10,7 +10,7 @@ A disabled KMS key cannot be used for any cryptographic operation — any resour
 configured to encrypt/decrypt with it (S3 bucket encryption, RDS storage encryption, Secrets
 Manager, application-level envelope encryption, ...) breaks the moment the key state takes
 effect, and any data already encrypted under it becomes unreadable until it is re-enabled.
-CWE-320 (Key Management Errors), OWASP:A04 (Insecure Design).
+OWASP:A04 (Insecure Design).
 
 Fires LOW when a `resource "aws_kms_key" "..."` block sets `is_enabled = false` literally.
 A block that omits the attribute entirely is safe and does NOT fire — the AWS provider
@@ -45,7 +45,7 @@ _KMS_RESOURCE_TYPES = frozenset({"aws_kms_key"})
 _IS_ENABLED_FALSE = re.compile(r"\bis_enabled\s*=\s*false\b")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-kms-key-disabled")
 
-_STANDARDS = ["OWASP:A05", "CWE-320"]
+_STANDARDS = ["OWASP:A05"]
 
 
 class KmsKeyDisabledGuard(Guard):

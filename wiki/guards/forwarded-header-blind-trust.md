@@ -73,7 +73,15 @@ Standards: **OWASP:A04** (Insecure Design).
      A source-order sweep (not control-flow) is a disclosed limitation of the liveness pass. An
      unparseable module degrades to the bare one-hop-rename text scan.
    - Emit MEDIUM, rule `forwarded-header-blind-trust/xff-in-security-context`.
-4. **Severity:** `medium`; **Standards:** `["OWASP:A04"]`.
+4. **Client-IP helper rule** (`forwarded-header-blind-trust/client-ip-helper-returns-header`,
+   mined from GHSA-6j8g-rp8v-55vr): a function named `*client_ip`, `*remote_ip`, `*real_ip`,
+   `get_ip*` or `origin_ip` whose `return` hands back `X-Forwarded-For`, `X-Real-IP`,
+   `CF-Connecting-IP` or `True-Client-IP` (via `headers.get/getlist/[...]`, directly or through a
+   one-hop local). The rate-limit key is built in another module, so no sink keyword needs to sit in
+   the helper. A negative index (`[-1]`, the hop the own proxy appended), a file with `ProxyFix`,
+   `trusted_proxies`/`num_proxies` or the existing proxy-aware markers, or the file pragma keeps it
+   silent. One finding per helper, and none when the sink-flow rule already fired in that function.
+5. **Severity:** `medium`; **Standards:** `["OWASP:A04"]`.
 
 ---
 
@@ -81,6 +89,7 @@ Standards: **OWASP:A04** (Insecure Design).
 
 | Test | What it checks |
 |---|---|
+| `test_fhbt_client_ip_helper_*` | Helper rule: fires on a returned header (direct and one-hop local); silent on `remote_addr`, `[-1]`, non-helper names, ProxyFix, pragma. |
 | `test_forwarded_header_blind_trust_fires` | XFF header in rate-limit context → MEDIUM finding. |
 | `test_forwarded_header_blind_trust_proxy_aware_silent` | `ProxyHeadersMiddleware` present → silent. |
 | `test_forwarded_header_blind_trust_get_with_default_no_sec_ctx_silent` | XFF read but no security keyword in scope → silent. |

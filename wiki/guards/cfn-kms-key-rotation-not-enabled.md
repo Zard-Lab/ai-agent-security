@@ -22,7 +22,7 @@ An `AWS::KMS::Key` resource with no `EnableKeyRotation: true` property means the
 cryptographic key protects data indefinitely. The longer a single key is used, the larger the
 blast radius if it is ever compromised — a leaked key, an over-broad IAM grant, or a misissued
 grant to a compromised principal decrypts everything the key ever touched, not just data encrypted
-after the compromise. CWE-320 (Key Management Errors).
+after the compromise. CWE-324 (Use of a Key Past its Expiration Date).
 
 ## Exploitability rationale
 
@@ -85,6 +85,6 @@ property. Expected rule: `cfn-kms-key-rotation-not-enabled/missing-rotation`.
 
 [1] agentsec checklist item `7-kms-key-rotation-not-enabled` (§7)
 [2] OWASP:A02 (Cryptographic Failures)
-[3] CWE-320 (Key Management Errors)
+[3] CWE-324 (Use of a Key Past its Expiration Date)
 [4] cfripper (`Skyscanner/cfripper`) — `kms_key_rotation_enabled.py` (provenance only; detection
     logic here is original)

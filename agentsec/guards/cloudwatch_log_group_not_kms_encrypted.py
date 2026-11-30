@@ -8,8 +8,7 @@
 CloudWatch Log Groups are encrypted at rest by default using an AWS-managed key the
 account cannot narrow or independently audit. Application logs routinely capture request
 bodies, stack traces, or (accidentally) secrets — a log group without a customer-managed
-CMK has no independent key-policy control over who can decrypt that history. CWE-320 (Key
-Management Errors), OWASP:A02.
+CMK has no independent key-policy control over who can decrypt that history. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 Sourced from checkov's `CloudWatchLogGroupKMSKey` check (`CKV_AWS_158`, a
 `BaseResourceValueCheck` requiring `kms_key_id` to be set to ANY value; confirmed against
@@ -43,7 +42,7 @@ from .base import (
 _KMS_KEY_ID = re.compile(r"\bkms_key_id\s*=\s*\S")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-cloudwatch-logs-non-kms")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-1394"]
 
 
 class CloudwatchLogGroupNotKmsEncryptedGuard(Guard):

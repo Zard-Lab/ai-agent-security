@@ -80,6 +80,10 @@ _LEGACY_UNANCHORED: frozenset[str] = frozenset()
 # This is a SCOPE declaration, not a defect list — a new guard with whole-file scope is added here
 # on purpose, and moving a guard in or out is a #622-class decision, never a side effect.
 _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
+    "sql-readonly-gate-string-match",
+    "js-python-source-interpolation",
+    "untrusted-manifest-name-path-join",
+    "llm-client-base-url-from-user-input",
     "k8s-dashboard-deployed",
     "acp-vulnerabilities", "agent-iam-control-plane-exposure", "agent-iam-killchain-combination",
     "agent-iam-tool-resource-unscoped", "agent-loop-circuit-breaker", "agent-memory-retention", "agent-memory-security",
@@ -91,7 +95,7 @@ _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "async-blocking-io", "auth-rate-limit-absent", "auto-updates-absent",
     "autostart-persistence-mechanism", "browser-credential-store-access", "bulk-env-var-harvesting",
     "cfn-vpc-flow-log-missing", "ci-image-build-no-sbom-provenance", "ci-secret-env-unscoped",
-    "cleartext-secret-storage", "client-side-auth-decision", "client-side-secret-literal",
+    "cleartext-secret-storage", "client-side-auth-decision", "client-side-secret-literal", "client-supplied-approver-identity",
     "cloud-metadata-endpoint-literal", "compose-connection-string-credential",
     "compose-credential-env-literal", "compose-db-port-exposed", "compose-dns-bypass",
     "compose-image-digest-missing", "compose-logging-disabled", "compose-no-network-segmentation",
@@ -128,10 +132,10 @@ _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "k8s-service-external-ips", "k8s-service-nodeport",
     "k8s-unmasked-proc-mount", "k8s-unsafe-sysctl", "keylogging-pattern",
     "langchain-prompt-template-injection",
-    "langchain-serialization", "langchain-unsafe-chain", "llm-input-size-cap",
+    "langchain-serialization", "langchain-unsafe-chain", "litellm-proxy-config", "llm-input-size-cap",
     "llm-json-output-unvalidated", "llm-output-secrets-unscanned", "llm-query-engine-execution",
     "llm-rate-limit-absent", "llm-response-logged", "llm-tool-result-leak", "log-injection",
-    "markdown-render-xss", "mass-assignment", "matview-exposed", "mcp-env-placeholder-exfil",
+    "markdown-render-xss", "mass-assignment", "matview-exposed", "mcp-client-dynamic-server-target", "mcp-env-placeholder-exfil",
     "mcp-hardcoded-credential", "mcp-marketplace-fetch-stdio-spawn", "mcp-oauth-scope-creep",
     "mcp-overprivileged-scope", "mcp-raw-execution-tool-name", "mcp-routing-desync", "mcp-sampling-no-consent",
     "mcp-session-id-security", "mcp-ssrf-unvalidated-destination", "mcp-tool-description-injection",

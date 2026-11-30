@@ -290,3 +290,111 @@ def test_agent_tool_overpermission_pragma_silences_wildcard_tools_literal(tmp_pa
     )
     assert AgentToolOverpermissionGuard().run(tmp_path, _llm_prof(tmp_path)) == []
 
+
+
+# ── filemanagement-toolkit-unscoped ──────────────────────────────────────────
+
+_FM_RULE = "agent-tool-overpermission/filemanagement-toolkit-unscoped"
+_FM_IMPORT = "from langchain_community.agent_toolkits import FileManagementToolkit\n"
+
+
+def _fm_findings(tmp_path: Path, body: str, imports: str = _FM_IMPORT) -> list[Finding]:
+    (tmp_path / "fs_agent.py").write_text(imports + body, encoding="utf-8")
+    findings = AgentToolOverpermissionGuard().run(tmp_path, _llm_prof(tmp_path))
+    return [f for f in findings if f.rule == _FM_RULE]
+
+
+def test_filemanagement_no_root_dir_all_tools_is_high(tmp_path: Path) -> None:
+    hits = _fm_findings(tmp_path, "fs = FileManagementToolkit()\n")
+    assert [h.severity for h in hits] == ["high"]
+
+
+def test_filemanagement_write_tools_no_root_is_high(tmp_path: Path) -> None:
+    hits = _fm_findings(
+        tmp_path, 'fs = FileManagementToolkit(selected_tools=["write_file", "file_delete"])\n'
+    )
+    assert [h.severity for h in hits] == ["high"]
+
+
+def test_filemanagement_root_slash_is_flagged(tmp_path: Path) -> None:
+    hits = _fm_findings(tmp_path, 'fs = FileManagementToolkit(root_dir="/")\n')
+    assert len(hits) == 1
+    assert hits[0].location.endswith("fs_agent.py:2")
+
+
+def test_filemanagement_home_and_system_roots_are_flagged(tmp_path: Path) -> None:
+    body = (
+        "import os\n"
+        "from pathlib import Path\n"
+        'a = FileManagementToolkit(root_dir="~")\n'
+        'b = FileManagementToolkit(root_dir=os.path.expanduser("~"))\n'
+        "c = FileManagementToolkit(root_dir=str(Path.home()))\n"
+        'd = FileManagementToolkit(root_dir="/etc")\n'
+        "e = FileManagementToolkit(root_dir=None)\n"
+    )
+    (tmp_path / "fs_agent.py").write_text(_FM_IMPORT + body, encoding="utf-8")
+    findings = AgentToolOverpermissionGuard().run(tmp_path, _llm_prof(tmp_path))
+    # every unscoped call reports, each at its own line (not just the first per file)
+    assert len([f for f in findings if f.rule == _FM_RULE]) == 5
+    for line in body.splitlines()[2:]:
+        (tmp_path / "fs_agent.py").write_text(_FM_IMPORT + "import os\nfrom pathlib import Path\n" + line + "\n", encoding="utf-8")
+        again = AgentToolOverpermissionGuard().run(tmp_path, _llm_prof(tmp_path))
+        assert any(f.rule == _FM_RULE for f in again), line
+
+
+def test_filemanagement_read_only_unscoped_is_medium(tmp_path: Path) -> None:
+    hits = _fm_findings(
+        tmp_path, 'fs = FileManagementToolkit(root_dir="/", selected_tools=["read_file"])\n'
+    )
+    assert [h.severity for h in hits] == ["medium"]
+
+
+def test_filemanagement_aliased_import_and_constant_root_still_fire(tmp_path: Path) -> None:
+    """Bypass variants: `import ... as FMT` and the root held in a module-level constant."""
+    hits = _fm_findings(
+        tmp_path,
+        'ROOT = "/"\nfs = FMT(root_dir=ROOT, selected_tools=["move_file"])\n',
+        imports="from langchain_community.agent_toolkits import FileManagementToolkit as FMT\n",
+    )
+    assert [h.severity for h in hits] == ["high"]
+
+
+def test_filemanagement_attribute_call_fires(tmp_path: Path) -> None:
+    hits = _fm_findings(
+        tmp_path,
+        "fs = agent_toolkits.FileManagementToolkit()\n",
+        imports="from langchain_community import agent_toolkits\n",
+    )
+    assert len(hits) == 1
+
+
+def test_filemanagement_scoped_root_is_silent(tmp_path: Path) -> None:
+    """FP-bait: a scoped subdirectory, with or without write tools, is the safe idiom."""
+    body = (
+        "from pathlib import Path\n"
+        'WORKDIR = Path("/srv/agent")\n'
+        'a = FileManagementToolkit(root_dir=str(WORKDIR / "sandbox"), selected_tools=["read_file"])\n'
+        'b = FileManagementToolkit(root_dir="/srv/agent/work")\n'
+        'c = FileManagementToolkit(root_dir="./workspace", selected_tools=["write_file"])\n'
+        "d = FileManagementToolkit(root_dir=tempfile.mkdtemp())\n"
+        "e = FileManagementToolkit(root_dir=settings.agent_root)\n"
+    )
+    assert _fm_findings(tmp_path, body) == []
+
+
+def test_filemanagement_kwargs_unpack_is_silent(tmp_path: Path) -> None:
+    assert _fm_findings(tmp_path, "fs = FileManagementToolkit(**cfg)\n") == []
+
+
+def test_filemanagement_mention_in_comment_or_string_is_silent(tmp_path: Path) -> None:
+    body = '# FileManagementToolkit() would be unscoped\nDOC = "FileManagementToolkit()"\n'
+    assert _fm_findings(tmp_path, body, imports="") == []
+
+
+def test_filemanagement_pragma_silences(tmp_path: Path) -> None:
+    body = "# security: allow-dangerous-agent-tool\nfs = FileManagementToolkit()\n"
+    assert _fm_findings(tmp_path, body) == []
+
+
+def test_filemanagement_unparseable_file_does_not_crash(tmp_path: Path) -> None:
+    assert _fm_findings(tmp_path, "fs = FileManagementToolkit(\n") == []

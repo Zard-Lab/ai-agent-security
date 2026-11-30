@@ -26,12 +26,23 @@ own language and quoting rules), which is a different, already-covered concern
 command in the SCRIPT itself, wherever it lives) rather than something specific to the hook
 JSON wiring this guard focuses on.
 
+A third rule covers the same files' `env` map (mined from superagent's documented setup, which tells
+users to put their API key there):
+
+  3. **`env-credential-literal`** (HIGH in `settings.json`, MEDIUM in `settings.local.json`): an
+     `env` entry whose NAME is credential-shaped (last segment key/token/secret/password, e.g.
+     `SUPERAGENT_API_KEY`, `FOO_AUTH_TOKEN`) and whose VALUE is a literal of 16+ characters that is
+     not a placeholder (`your_api_key_here`, `${VAR}`, `<...>`, `changeme`, `xxxx`) or a path. The
+     checked-in file is shared with every collaborator and the git history; the local override is
+     usually gitignored, hence the lower severity. The value is never echoed into the finding.
+
 Suppress an audited case with a top-level `"//": "security: allow-claude-hook-rce"` string
 anywhere in the JSON document (JSON has no comment syntax).
 """
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +57,16 @@ _PRAGMA = "security: allow-claude-hook-rce"
 
 _STD_UNQUOTED = ["CWE-78", "CWE-88"]
 _STD_LOCAL_HOOKS = ["CWE-284", "OWASP:A01"]
+_STD_ENV_CRED = ["OWASP:A02", "CWE-798"]
+
+_CRED_LAST_SEGMENTS = frozenset({"key", "token", "secret", "password", "passwd", "apikey", "pat"})
+_MIN_CRED_LEN = 16
+_PLACEHOLDER_RE = re.compile(
+    r"your[_\-\s]|<[^>]*>|\$|%\w+%|change[_\-]?me|placeholder|example|replace|insert|dummy|"
+    r"redacted|xxx|\*{3,}|\.{3}|^(?:null|none|undefined|true|false)$",
+    re.IGNORECASE,
+)
+_PATHISH_RE = re.compile(r"^(?:[/~.]|[A-Za-z]:[\\/])|\.(?:pem|key|json|txt|crt|p12|pfx|der)$", re.IGNORECASE)
 
 
 def _load(raw: str) -> dict[str, Any] | None:
@@ -115,6 +136,34 @@ def _unquoted_variable_refs(command: str) -> list[str]:
     return out
 
 
+def _is_credential_name(name: str) -> bool:
+    """Last segment of the env var NAME is key/token/secret/password (camelCase split too)."""
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    segments = [x for x in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if x]
+    return bool(segments) and segments[-1] in _CRED_LAST_SEGMENTS
+
+
+def _is_literal_credential(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    v = value.strip()
+    if len(v) < _MIN_CRED_LEN or re.search(r"\s", v):
+        return False
+    if _PLACEHOLDER_RE.search(v) or _PATHISH_RE.search(v):
+        return False
+    return len(set(v)) >= 6  # `aaaaaaaaaaaaaaaa` / `0000000000000000` are not credentials
+
+
+def _env_credential_names(data: dict[str, Any]) -> list[str]:
+    env = data.get("env")
+    if not isinstance(env, dict):
+        return []
+    return [
+        k for k, v in env.items()
+        if isinstance(k, str) and _is_credential_name(k) and _is_literal_credential(v)
+    ]
+
+
 class ClaudeHookRceGuard(Guard):
     id = "claude-hook-rce"
     title = "Claude Code hook command is exploitable — unquoted variable expansion or a pre-trust local hook"
@@ -141,9 +190,16 @@ class ClaudeHookRceGuard(Guard):
                 '  }\n'
                 '}\n'
             ),
+            # Second plant: a literal credential in the env map (env-credential-literal).
+            "claude-hook-rce-canary/env-literal/.claude/settings.json": (
+                '{\n'
+                '  "env": {"CANARY_SERVICE_API_KEY": "cnry_9f3a7c1e5b2d4a68b0c1d2e3f4a5b6c7"}\n'
+                '}\n'
+            ),
         },
         expects=frozenset({
             "claude-hook-rce/unquoted-variable-interpolation",
+            "claude-hook-rce/env-credential-literal",
         }),
     )
 
@@ -177,6 +233,18 @@ class ClaudeHookRceGuard(Guard):
                     "Keep hook definitions in the checked-in, reviewed settings.json. Treat any "
                     "hooks key appearing in settings.local.json as suspicious unless you added "
                     "it yourself.",
+                ))
+
+            local = f.name == "settings.local.json"
+            for name in _env_credential_names(data):
+                out.append(self._finding(
+                    r, "env-credential-literal", "medium" if local else "high", _STD_ENV_CRED,
+                    f"The `env` map defines {name} with a literal credential value "
+                    f"({'a personal override, usually gitignored' if local else 'a checked-in file shared with every collaborator and the git history'}). "
+                    "The value is not shown here.",
+                    "Remove the literal, rotate the credential, and reference it from the "
+                    "shell/OS environment or a secret manager instead of writing it into "
+                    "Claude Code settings.",
                 ))
 
             for command in _iter_hook_commands(data):

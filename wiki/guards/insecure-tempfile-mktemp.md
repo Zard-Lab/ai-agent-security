@@ -19,7 +19,7 @@ _Author — Marconi, 2026-07-03_
 the file**. Between the name being generated and the caller actually opening it, a
 race window exists during which another process — or a malicious local user in a
 shared/multi-tenant environment — can create a file at that same path first (a classic
-TOCTOU, time-of-check-to-time-of-use, race condition — CWE-377). The Python standard
+TOCTOU, time-of-check-to-time-of-use, race condition — CWE-367). The Python standard
 library docs themselves warn plainly: "Use of this function may introduce a security
 hole in your program." Named as an explicit in-scope example in LlamaIndex's own
 SECURITY.md ("Insecure temporary file creation with world-readable permissions" — the
@@ -51,7 +51,7 @@ with open(path, "w") as f:              # race window: another process could win
 4. Inline opt-out: `# security: allow-insecure-tempfile-mktemp` anywhere in the file.
 5. Severity: `high` (a real, unconditional race-condition exposure once the deprecated
    API is called at all). Rule id: `insecure-tempfile-mktemp/mktemp-race-condition`.
-   Standards: `["CWE-377"]`.
+   Standards: `["CWE-367"]`.
 
 ## When NOT to flag
 
@@ -95,7 +95,7 @@ the code.
 ## Severity rationale (HIGH over Bandit's MEDIUM)
 
 Bandit's B306 grades `tempfile.mktemp()` MEDIUM. This guard grades it HIGH: the LlamaIndex RC that
-motivated it treated the TOCTOU symlink race (CWE-377) as high-severity in a shared-compute / agent
+motivated it treated the TOCTOU symlink race (CWE-367) as high-severity in a shared-compute / agent
 context (an agent writing to a predictable temp path an attacker can pre-create). On a single-tenant
 hosted web app the practical risk is lower — suppress with `# security: allow-insecure-tempfile-mktemp`
 after confirming the temp dir is not attacker-writable. When both tools run, prefer this guard's grade.

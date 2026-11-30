@@ -10,7 +10,7 @@ Secrets Manager encrypts every secret at rest by default using the AWS-managed
 there is no way to write a narrower grant, add a deny condition, or audit access to it
 independently of the secret's own IAM policy. A secret without a customer-managed CMK
 means the only access control is IAM on the secret itself; a customer-managed key adds a
-second, independently auditable control point. CWE-320 (Key Management Errors), OWASP:A02.
+second, independently auditable control point. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 Sourced from checkov's `SecretManagerSecretEncrypted` check (`CKV_AWS_149`, a
 `BaseResourceCheck` that fails when `kms_key_id` is absent OR its value contains the
@@ -56,7 +56,7 @@ from .base import (
 _KMS_KEY_ID_VALUE = re.compile(r'\bkms_key_id\s*=\s*(?:"([^"]*)"|(\S+))')
 _PRAGMA = re.compile(r"#\s*security:\s*allow-secrets-manager-default-kms")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-1394"]
 
 
 class SecretsManagerDefaultKmsGuard(Guard):

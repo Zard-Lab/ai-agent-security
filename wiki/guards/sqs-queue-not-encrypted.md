@@ -5,7 +5,7 @@ description: "SQS queue without customer-managed KMS encryption."
 timestamp: "2026-08-16T09:29:01+08:00"
 guard_id: "sqs-queue-not-encrypted"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02"]
+standards: ["CWE-1394", "OWASP:A02"]
 ---
 
 # SQS queue without customer-managed KMS encryption
@@ -13,7 +13,7 @@ standards: ["CWE-320", "OWASP:A02"]
 _Author — Marconi, 2026-08-16. Corrected 2026-08-22 (Dean's review): AWS made SSE-SQS the
 default for every newly created queue in October 2022, so the absence case is NOT
 plaintext — it is AWS-owned-key encryption missing the customer-managed upgrade. Severity
-moved high→medium, CWE-311→CWE-320, to match the DynamoDB/Secrets-Manager/ECR/CloudWatch-
+moved high→medium, CWE-311→CWE-1394, to match the DynamoDB/Secrets-Manager/ECR/CloudWatch-
 Logs "missing CMK" bucket rather than the genuinely-unencrypted-by-default bucket (EBS,
 SNS)._
 
@@ -28,7 +28,7 @@ encrypted at rest — but with a key the account cannot independently audit, nar
 revoke. Queues routinely carry payloads with PII, tokens, or internal request/response
 context between services (a common pattern for async LLM job processing); a
 customer-managed CMK adds a second, independently auditable control point over who can
-decrypt that storage. CWE-320 (Key Management Errors), OWASP:A02.
+decrypt that storage. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 ## Why this guard fits the stack
 
@@ -60,7 +60,7 @@ either alone is sufficient).
    is a missing customer-managed-key upgrade, not plaintext at rest — same "missing CMK"
    class as `dynamodb-table-not-encrypted`/`secrets-manager-default-kms`, not the
    genuinely-off-by-default bucket EBS/SNS sit in). Rule id:
-   `sqs-queue-not-encrypted/missing-encryption`. Standards: `["OWASP:A02", "CWE-320"]`.
+   `sqs-queue-not-encrypted/missing-encryption`. Standards: `["OWASP:A02", "CWE-1394"]`.
 
 ## When NOT to flag
 
@@ -100,6 +100,6 @@ source-only check.
 # Citations
 
 [1] agentsec checklist item `7-sqs-queue-not-encrypted` (§7)
-[2] CWE-320
+[2] CWE-1394
 [3] OWASP:A02
 [4] [AWS: SSE-SQS default for new queues, Oct 2022](https://aws.amazon.com/about-aws/whats-new/2022/10/amazon-sqs-announces-server-side-encryption-ssq-managed-sse-sqs-default)

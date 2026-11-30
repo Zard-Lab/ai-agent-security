@@ -12,7 +12,7 @@
 An `azurerm_key_vault_key` resource with no `expiration_date` set never expires. Without a
 forced rotation cadence, a compromised or leaked key stays valid indefinitely — the blast
 radius of the compromise grows the longer the key lives, and there is no automatic point at
-which an operator is forced to notice and rotate it. CWE-320 (Key Management Errors), OWASP:A04.
+which an operator is forced to notice and rotate it. CWE-324 (Use of a Key Past its Expiration Date), OWASP:A04.
 
 Sourced from checkov's `CKV_AZURE_40` (`KeyExpirationDate.py`), which requires the attribute to
 be present with ANY value at all (checkov's own `ANY_VALUE` sentinel) — it does not validate the
@@ -52,7 +52,7 @@ from .base import (
 _EXPIRATION_DATE = re.compile(r"\bexpiration_date\s*=")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-azure-keyvault-key-expiration")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-324"]
 
 
 class AzureKeyvaultKeyNoExpirationGuard(Guard):

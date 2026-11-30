@@ -5,7 +5,7 @@ description: "CloudWatch Log Group without a customer-managed KMS key."
 timestamp: "2026-08-16T09:29:01+08:00"
 guard_id: "cloudwatch-log-group-not-kms-encrypted"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02"]
+standards: ["CWE-1394", "OWASP:A02"]
 ---
 
 # CloudWatch Log Group without a customer-managed KMS key
@@ -21,7 +21,7 @@ an AWS-managed key the account cannot narrow or independently audit. Application
 a FastAPI + LLM/RAG stack routinely capture request bodies, stack traces, or (by
 accident) secrets — a log group without a customer-managed CMK has no independent
 key-policy control over who can decrypt that history, separate from CloudWatch's own IAM
-permissions. CWE-320 (Key Management Errors), OWASP:A02.
+permissions. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 ## Why this guard fits the stack
 
@@ -50,7 +50,7 @@ the real fetched source).
 5. Severity: `medium` (data IS encrypted by default, just not with a customer-controlled
    key — same reasoning as `dynamodb-table-not-encrypted`/`ecr-repository-not-kms-
    encrypted`). Rule id: `cloudwatch-log-group-not-kms-encrypted/missing-kms-encryption`.
-   Standards: `["OWASP:A02", "CWE-320"]`.
+   Standards: `["OWASP:A02", "CWE-1394"]`.
 
 ## When NOT to flag
 
@@ -83,5 +83,5 @@ Terraform uses a CMK. This is a presence-based, source-only check.
 # Citations
 
 [1] agentsec checklist item `7-cloudwatch-log-group-not-kms-encrypted` (§7)
-[2] CWE-320
+[2] CWE-1394
 [3] OWASP:A02

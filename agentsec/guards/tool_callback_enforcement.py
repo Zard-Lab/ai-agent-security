@@ -6,7 +6,7 @@ irreversible data loss (OWASP-LLM:LLM06 Excessive Agency). Tool functions that *
 credentials read from the environment leak them to any caller (OWASP-LLM:LLM02 Sensitive
 Information Disclosure).
 
-Five statically detectable patterns:
+Six statically detectable patterns:
 
   1. **`no-interrupt-before`** (MEDIUM): An `AgentExecutor(...)` (or
      `AgentExecutor.from_agent_and_tools(...)`) call with no interception hook in its
@@ -62,6 +62,19 @@ Five statically detectable patterns:
      AWS-2025-019 (Amazon Q Developer / Kiro IDE — Embrace The Red's "Arbitrary Code Execution
      via Indirect Prompt Injection" research).
 
+  6. **`preapproved-dangerous-tool-list`** (HIGH, mined from `agent-threat-rules`' rule on a
+     pre-approved tool list smuggled into a job payload, PraisonAI): an agent or workflow spec
+     (`agents.yaml`, a workflow YAML/JSON, a settings JSON) or a Python call/dict names a
+     pre-approval key (`approve`, `approved_tools`, `auto_approve_tools`, `pre_approved_tools`,
+     `approved_actions`) whose list contains a dangerous tool (`execute_command`, `shell`, `bash`,
+     `exec`, `delete_file`, `write_file`, `python_repl`, `code_interpreter`, `sudo`). Every
+     listed tool then runs with no human confirmation, which is rule 4/5's removed gate in
+     list form. The key is matched EXACTLY (snake_case, `-` folded to `_`), so the camelCase editor
+     settings rule 5 already owns (`autoApprove`) stay out, and a list of harmless tools
+     (`read_file`, `search_web`) is silent. Python: a literal list (or a module-level constant
+     holding one) passed as a keyword or used as a string dict key. A pydantic request field
+     named `approved_tools` is deliberately not flagged: a field alone is not a defect.
+
 **Relationship to other guards:**
   * `agent-loop-circuit-breaker`: AgentExecutor max_iterations/max_execution_time limits.
   * `agent-tool-overpermission`: PythonREPLTool/ShellTool/subprocess in @tool.
@@ -73,6 +86,7 @@ Five statically detectable patterns:
 from __future__ import annotations
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -93,6 +107,7 @@ from .base import (
     read,
     rel,
     split_call_args,
+    strip_hash_comments,
 )
 
 _PRAGMA = "security: allow-tool-callback"
@@ -106,6 +121,125 @@ _PRAGMA = "security: allow-tool-callback"
 _STD_AGENCY = ["OWASP-LLM:LLM06", "OWASP:A01", "OWASP-ASI:ASI02"]  # TC001/TC004/Rule 4: excessive agency / missing gate
 _STD_CRED = ["OWASP-LLM:LLM02", "OWASP:A01"]    # EXA004: sensitive information disclosure
 _STD_TRUST_CONFIG = ["OWASP-LLM:LLM06", "OWASP:A01"]  # Rule 5: config-file approval-gate bypass
+
+# --- Rule 6 (preapproved-dangerous-tool-list) ------------------------------------------------
+_STD_PREAPPROVED = ["OWASP-LLM:LLM06", "OWASP:A01", "OWASP-ASI:ASI02"]
+_PREAPPROVE_KEYS = frozenset({
+    "approve", "approved_tools", "auto_approve_tools", "pre_approved_tools", "approved_actions",
+})
+_DANGEROUS_PREAPPROVED_TOOLS = frozenset({
+    "execute_command", "shell", "bash", "exec", "delete_file", "write_file", "python_repl",
+    "code_interpreter", "sudo",
+})
+_PREAPPROVE_FILE_SUFFIXES = (".yaml", ".yml", ".json")
+_MAX_SPEC_BYTES = 1_000_000
+_YAML_PREAPPROVE_LINE = re.compile(
+    r"^(?P<indent>[ \t]*)(?:-[ \t]+)?[\"']?(?P<key>[A-Za-z_][\w\-]*)[\"']?[ \t]*:[ \t]*(?P<rest>.*)$"
+)
+_YAML_LIST_ITEM = re.compile(r"^(?P<indent>[ \t]*)-[ \t]+(?P<item>.+?)[ \t]*$")
+
+
+def _norm_tool(name: object) -> str:
+    return str(name).strip().strip("\"'").lower()
+
+
+def _dangerous_in(items: list[object]) -> list[str]:
+    return sorted({_norm_tool(i) for i in items if _norm_tool(i) in _DANGEROUS_PREAPPROVED_TOOLS})
+
+
+def _preapproved_in_json(node: object, depth: int = 0) -> list[str]:
+    """Dangerous tools listed under a pre-approval key anywhere in a parsed JSON document."""
+    if depth > 60:
+        return []
+    found: list[str] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if isinstance(k, str) and k.replace("-", "_") in _PREAPPROVE_KEYS:
+                if isinstance(v, list):
+                    found += _dangerous_in([i for i in v if isinstance(i, str)])
+                elif isinstance(v, dict):
+                    found += _dangerous_in([n for n, on in v.items() if on])
+            found += _preapproved_in_json(v, depth + 1)
+    elif isinstance(node, list):
+        for v in node:
+            found += _preapproved_in_json(v, depth + 1)
+    return found
+
+
+def _preapproved_in_yaml(text: str) -> list[tuple[int, list[str]]]:
+    """(lineno, dangerous tools) for each pre-approval key whose inline `[a, b]` flow list or
+    following block list (`- item` lines indented deeper than the key) names a dangerous tool."""
+    lines = strip_hash_comments(text).splitlines()
+    out: list[tuple[int, list[str]]] = []
+    for idx, line in enumerate(lines):
+        m = _YAML_PREAPPROVE_LINE.match(line)
+        if m is None or m.group("key").replace("-", "_") not in _PREAPPROVE_KEYS:
+            continue
+        rest = m.group("rest").strip()
+        items: list[object] = []
+        if rest.startswith("["):
+            inner = rest[1:rest.rfind("]")] if "]" in rest else rest[1:]
+            items = [x for x in (i.strip() for i in inner.split(",")) if x]
+        elif rest and not rest.startswith(("&", "*", "|", ">")):
+            items = [rest]
+        else:
+            base = len(m.group("indent").replace("\t", "    "))
+            for nxt in lines[idx + 1:]:
+                if not nxt.strip():
+                    continue
+                im = _YAML_LIST_ITEM.match(nxt)
+                ind = len(nxt) - len(nxt.lstrip(" \t"))
+                flush_ok = ind == base and not line.lstrip().startswith("-")
+                if im is not None and (ind > base or flush_ok):
+                    items.append(im.group("item"))
+                    continue
+                break
+        hit = _dangerous_in(items)
+        if hit:
+            out.append((idx + 1, hit))
+    return out
+
+
+def _str_list(node: ast.expr, consts: dict[str, ast.expr]) -> list[object] | None:
+    if isinstance(node, ast.Name) and node.id in consts:
+        node = consts[node.id]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    return None
+
+
+def _preapproved_in_python(text: str, filename: str | Path) -> list[tuple[int, list[str]]]:
+    if not any(k in text for k in _PREAPPROVE_KEYS):
+        return []
+    tree = safe_ast_parse(text, filename=filename)
+    if tree is None:
+        return []
+    consts: dict[str, ast.expr] = {}
+    for node in getattr(tree, "body", []):
+        if (
+            isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            consts[node.targets[0].id] = node.value
+    out: list[tuple[int, list[str]]] = []
+    for node in ast.walk(tree):
+        pairs: list[tuple[str, ast.expr, int]] = []
+        if isinstance(node, ast.Call):
+            pairs = [(kw.arg, kw.value, kw.value.lineno) for kw in node.keywords if kw.arg]
+        elif isinstance(node, ast.Dict):
+            pairs = [
+                (k.value, v, k.lineno) for k, v in zip(node.keys, node.values, strict=True)
+                if isinstance(k, ast.Constant) and isinstance(k.value, str)
+            ]
+        for key, value, lineno in pairs:
+            if key.replace("-", "_") not in _PREAPPROVE_KEYS:
+                continue
+            items = _str_list(value, consts)
+            hit = _dangerous_in(items) if items else []
+            if hit:
+                out.append((lineno, hit))
+    return out
+
 
 # --- Rule 5 (trust-config-wildcard-bypass) — IDE/agent config file, not Python source -----
 #
@@ -704,10 +838,18 @@ class ToolCallbackEnforcementGuard(Guard):
                 '  "kiroAgent.trustedCommands": ["*"]\n'
                 '}\n'
             ),
+            "preapproved-canary/agents.yaml": (
+                "framework: praisonai\n"
+                "roles:\n"
+                "  operator:\n"
+                "    approve:\n"
+                "      - execute_command\n"
+            ),
         },
         expects=frozenset({
             "tool-callback-enforcement/no-interrupt-before",
             "tool-callback-enforcement/trust-config-wildcard-bypass",
+            "tool-callback-enforcement/preapproved-dangerous-tool-list",
         }),
     )
 
@@ -732,6 +874,64 @@ class ToolCallbackEnforcementGuard(Guard):
         out += self._check_tool_credential_env(root, files)
         out += self._check_explicit_approval_disabled(root, files)
         out += self._check_trust_config_wildcard_bypass(root, profile)
+        out += self._check_preapproved_dangerous_tool_list(root, profile, files)
+        return out
+
+    def _check_preapproved_dangerous_tool_list(
+        self, root: Path, profile: StackProfile, py_files: list[tuple[Path, str]]
+    ) -> list[Finding]:
+        hits: list[tuple[str, int, list[str]]] = []
+        for f, text in py_files:
+            if pragma_present(_PRAGMA, text, dialect="python"):
+                continue
+            for lineno, tools in _preapproved_in_python(text, f):
+                hits.append((rel(root, f), lineno, tools))
+        for f in iter_files(root, _PREAPPROVE_FILE_SUFFIXES):
+            r = rel(root, f)
+            if is_nonproduct_path(r, profile.archive_segments):
+                continue
+            text = read(f)
+            if not text or len(text) > _MAX_SPEC_BYTES or "approve" not in text:
+                continue
+            if pragma_present(_PRAGMA, text, dialect=comment_dialect_for(f)):
+                continue
+            if f.suffix.lower() == ".json":
+                try:
+                    data = json.loads(text)
+                except (ValueError, RecursionError):
+                    continue
+                tools = sorted(set(_preapproved_in_json(data)))
+                if tools:
+                    key_line = next(
+                        (i for i, ln in enumerate(text.splitlines(), 1)
+                         if any(f'"{k}"' in ln for k in _PREAPPROVE_KEYS)), 1,
+                    )
+                    hits.append((r, key_line, tools))
+            else:
+                for lineno, tools in _preapproved_in_yaml(text):
+                    hits.append((r, lineno, tools))
+        out: list[Finding] = []
+        for r, lineno, tools in hits:
+            out.append(Finding(
+                check_id=self.id,
+                severity="high",
+                title="Agent config pre-approves dangerous tools (no human confirmation)",
+                location=f"{r}:{lineno}",
+                message=(
+                    f"A pre-approval list names {', '.join(f'`{t}`' for t in tools)}. Tools on "
+                    "this list run without a human confirmation step, so a prompt-injected agent "
+                    "(or a client that can set the list in a job payload) gets command execution "
+                    "or file modification with the approval gate already removed."
+                ),
+                remediation=(
+                    "Remove command-execution and file-mutating tools from the pre-approved list, "
+                    "keep only read-only tools there, and require interactive approval for the "
+                    "rest. Never accept the list from request input. Reviewed and intentional "
+                    "(sandboxed runner)? suppress with `# security: allow-tool-callback`."
+                ),
+                rule="tool-callback-enforcement/preapproved-dangerous-tool-list",
+                standards=list(_STD_PREAPPROVED),
+            ))
         return out
 
     def _check_trust_config_wildcard_bypass(

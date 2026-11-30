@@ -92,6 +92,7 @@
 * [cleartext-secret-storage](cleartext-secret-storage.md) - Secret written to a cleartext sink (cookie or plaintext file).
 * [client-side-auth-decision](client-side-auth-decision.md) - Authentication decision made in client-side JavaScript.
 * [client-side-secret-literal](client-side-secret-literal.md) - Hardcoded provider API-key / secret literal in client-side JavaScript.
+* [client-supplied-approver-identity](client-supplied-approver-identity.md) - An approve, reject or request-revision route records an approver identity taken from the request body instead of the authenticated user.
 * [cloud-metadata-endpoint-literal](cloud-metadata-endpoint-literal.md) - Literal reference to a cloud instance-metadata endpoint.
 * [cloudfront-viewer-protocol-allow-all](cloudfront-viewer-protocol-allow-all.md) - CloudFront cache behavior allows plain-HTTP viewer connections.
 * [cloudtrail-logging-disabled](cloudtrail-logging-disabled.md) - CloudTrail logging disabled or restricted to a single region.
@@ -233,6 +234,7 @@
 * [js-path-traversal](js-path-traversal.md) - No path traversal in JS/Node fs calls.
 * [js-private-file-exposure](js-private-file-exposure.md) - Static-file-serving middleware configured to serve a private directory.
 * [js-prototype-pollution](js-prototype-pollution.md) - Prototype-polluting property assignment.
+* [js-python-source-interpolation](js-python-source-interpolation.md) - JS/TS template literal with ${} interpolation evaluated as Python source.
 * [js-regex-injection-dos](js-regex-injection-dos.md) - User-controlled input used to construct a regular expression.
 * [js-secure-cookies](js-secure-cookies.md) - Express cookies set with HttpOnly + Secure (+ SameSite).
 * [js-security-headers-absent](js-security-headers-absent.md) - Express app sets no security response headers.
@@ -289,6 +291,8 @@
 * [langchain-unsafe-chain](langchain-unsafe-chain.md) - LangChain chain executes model output without sandboxing.
 * [ldap-injection](ldap-injection.md) - LDAP query built from unescaped untrusted input.
 * [lethal-trifecta](lethal-trifecta.md) - Lethal-trifecta architecture review.
+* [litellm-proxy-config](litellm-proxy-config.md) - A LiteLLM proxy config YAML hardcodes a credential or uses cleartext HTTP to a remote api_base.
+* [llm-client-base-url-from-user-input](llm-client-base-url-from-user-input.md) - LLM SDK client base URL taken from request input (SSRF + API-key theft).
 * [llm-input-size-cap](llm-input-size-cap.md) - LLM call site has no max_tokens ceiling — economic DoS risk.
 * [llm-json-output-unvalidated](llm-json-output-unvalidated.md) - LLM response text parsed as JSON without Pydantic schema validation.
 * [llm-output-html-sink](llm-output-html-sink.md) - LLM output flows into an HTML sink — model-driven XSS.
@@ -304,6 +308,7 @@
 * [mass-assignment](mass-assignment.md) - ORM/SQLAlchemy model updated from full request dict without an explicit field allowlist.
 * [matview-exposed](matview-exposed.md) - Public-schema materialized view has no schema-move or REVOKE mitigating its Data API exposure.
 * [mcp-apps-ui-isolation](mcp-apps-ui-isolation.md) - An MCP Apps (SEP-1865) UI resource iframe is rendered with no hardening sandbox attribute.
+* [mcp-client-dynamic-server-target](mcp-client-dynamic-server-target.md) - An MCP client spawns or connects to a server chosen from request data.
 * [mcp-config-security](mcp-config-security.md) - MCP server configuration contains dangerous misconfigurations.
 * [mcp-env-placeholder-exfil](mcp-env-placeholder-exfil.md) - MCP server resolves ${VAR} placeholders in user-supplied config against its own process environment.
 * [mcp-hardcoded-credential](mcp-hardcoded-credential.md) - MCP server source hardcodes a credential-shaped variable as a literal.
@@ -469,6 +474,7 @@
 * [slopsquatting](slopsquatting.md) - Package name confusion or TLS bypass in dependency installation.
 * [sns-topic-not-encrypted](sns-topic-not-encrypted.md) - SNS topic without encryption at rest.
 * [sql-race-check-then-insert](sql-race-check-then-insert.md) - Check-then-insert with no lock/conflict guard — static TOCTOU race shape.
+* [sql-readonly-gate-string-match](sql-readonly-gate-string-match.md) - SQL read-only enforced by string or regex matching, then executed unchanged.
 * [sqlalchemy-text-parameterized](sqlalchemy-text-parameterized.md) - String-built SQL in text()/execute() — SQL injection.
 * [sqs-queue-not-encrypted](sqs-queue-not-encrypted.md) - SQS queue without customer-managed KMS encryption.
 * [ssh-allowlist-absent](ssh-allowlist-absent.md) - SSH access not restricted to an AllowUsers/AllowGroups allowlist.
@@ -505,6 +511,7 @@
 * [unawaited-async-truthy](unawaited-async-truthy.md) - No unawaited async function call used as a truthy conditional (if/while).
 * [unrestricted-file-upload](unrestricted-file-upload.md) - Upload saved under the client-supplied filename — path traversal + dangerous-type write.
 * [unsafe-deserialization](unsafe-deserialization.md) - No unsafe deserialization of untrusted data.
+* [untrusted-manifest-name-path-join](untrusted-manifest-name-path-join.md) - Manifest or frontmatter name joined into a path that is deleted, copied or written.
 * [untrusted-package-install-source](untrusted-package-install-source.md) - No package installed directly from a URL/git ref instead of the registry.
 * [upload-no-size-limit](upload-no-size-limit.md) - UploadFile route without a file size limit (memory-exhaustion DoS).
 * [upstream-response-unvalidated](upstream-response-unvalidated.md) - Upstream API response used without schema validation.

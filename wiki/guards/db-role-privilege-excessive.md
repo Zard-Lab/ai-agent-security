@@ -59,7 +59,8 @@ GRANT ALL PRIVILEGES ON DATABASE appdb TO app_user;
 ## Detection design
 
 1. **`applies()` gate** — `"sql" in profile.features` (matches the checklist item's own
-   `applies_when: ["sql"]`).
+   `applies_when: ["sql"]`), or a Python/TypeScript/JavaScript/Go/PHP/SQL source tree for the
+   server-exec detectors below, whose payload often sits in an application string literal.
 2. **Files scanned** — SQL: every `.sql` file under `profile.sql_dir` (falling back to `root`),
    filtered through `is_reference_sql_path` (keeps `migrations/`/`alembic/` in scope — the
    deployed schema for SQL guards — while dropping `examples/`/`fixtures/`/`tests/` noise).
@@ -75,7 +76,20 @@ GRANT ALL PRIVILEGES ON DATABASE appdb TO app_user;
      comma-separated role list so a multi-role `TO` clause is evaluated per-role.
    - Compose: a connection-string value matching `postgres(ql)?(+driver)?://postgres:` —
      the app's own DSN authenticating as the literal `postgres` superuser account.
-   All four exempt a role via `_is_exempt_role`: Postgres/Supabase built-in roles (`postgres`,
+   - **`server-exec-role-grant`**: `GRANT pg_execute_server_program | pg_read_server_files |
+     pg_write_server_files TO <role>` (the granted list may hold other roles; the grantee list is
+     checked per role). `postgres` and `supabase_admin`, plus `CURRENT_USER`-style targets, are
+     exempt. HIGH. `GRANT pg_monitor` / `pg_read_all_data` stay silent.
+   - **`copy-program`**: `COPY <table|(query)> TO|FROM PROGRAM '<cmd>'` (also `$$...$$`, a bind
+     or format placeholder, `\copy`). HIGH. `COPY ... TO STDOUT`, `FROM STDIN` and `FROM '<file>'`
+     stay silent. What follows `PROGRAM` must be a quote/dollar-quote/placeholder, so English
+     prose never matches.
+   The two server-exec detectors scan `.sql` files (migration trees included) AND string
+   literals in `.py/.js/.ts/.go/.php/.rb/.java` source (comments blanked per language; test,
+   fixture and example paths skipped, but `migrations/`/`alembic/` kept, so an Alembic
+   `op.execute("GRANT ...")` fires). The `pg_read_file()` function family is deliberately not
+   flagged: only a traversal or credential-path argument makes it precise.
+   The first four detectors exempt a role via `_is_exempt_role`: Postgres/Supabase built-in roles (`postgres`,
    `anon`, `public`, `authenticated`, `service_role`, the `supabase_*` platform roles) and any
    role name containing `migrat` (best-effort migration-tool-role naming heuristic).
 4. **Inline opt-out pragma** — `-- security: allow-db-role-privilege-excessive` (file-level,
@@ -83,7 +97,9 @@ GRANT ALL PRIVILEGES ON DATABASE appdb TO app_user;
 5. **Severity/rule/standards** — all findings are `high`, `standards=["OWASP:A01",
    "SOC2:CC6.3"]`, with rule ids `db-role-privilege-excessive/role-<attrs>`,
    `db-role-privilege-excessive/schema-owner`, `db-role-privilege-excessive/broad-grant`,
-   `db-role-privilege-excessive/superuser-connection-string`.
+   `db-role-privilege-excessive/superuser-connection-string`, plus
+   `db-role-privilege-excessive/server-exec-role-grant` and `db-role-privilege-excessive/copy-program`
+   (standards `OWASP:A01`, `CWE-250`, `CWE-78`).
 
 ## When NOT to flag
 
@@ -137,6 +153,11 @@ GRANT ALL PRIVILEGES ON DATABASE appdb TO app_user;
 | `test_compose_scoped_app_role_connection_string_silent` | FP-bait: a dedicated app-role DSN stays silent |
 | `test_dev_compose_superuser_connection_string_is_out_of_scope` | dev compose files are out of scope for this check |
 | `test_compose_pragma_silences` | the compose pragma silences the connection-string finding |
+| `test_grant_server_exec_role_fires` (x3) / `test_grant_in_migration_directory_fires` / `test_grant_among_several_roles_and_grantees_fires` | each predefined server-exec role fires, in migrations and inside a multi-role grant |
+| `test_grant_to_platform_roles_is_silent` / `test_grant_unrelated_predefined_role_is_silent` / `test_grant_in_sql_comment_is_silent` | FP-bait: `postgres`/`supabase_admin`, `pg_monitor`, commented-out grants |
+| `test_copy_program_fires` (x5) / `test_copy_stdout_stdin_and_file_are_silent` | `COPY ... PROGRAM` forms fire; STDOUT/STDIN/file forms stay silent |
+| `test_copy_program_in_python_string_fires` / `test_copy_program_in_js_template_and_escaped_quote_forms_fire` / `test_grant_in_alembic_op_execute_fires` | string-literal bypass variants in code and Alembic |
+| `test_server_exec_in_comment_or_tests_or_prose_is_silent` / `test_server_exec_pragma_suppresses_sql_and_code` / `test_server_exec_applies_to_python_only_repo` | comments, tests, English prose, pragma, `applies()` |
 
 ## Known bypasses
 

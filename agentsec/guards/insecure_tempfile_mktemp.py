@@ -3,7 +3,7 @@
 `tempfile.mktemp()` generates a temporary filename and returns it **without creating
 the file** — there is a window between the name being generated and the caller opening
 it during which another process (or a malicious local user) can create a file at that
-same path first, a classic TOCTOU race condition (CWE-377, Insecure Temporary File).
+same path first, a classic TOCTOU race condition (CWE-367, Time-of-check Time-of-use Race Condition).
 The Python docs themselves say plainly: "Use of this function may introduce a security
 hole in your program." It has been effectively deprecated in favor of `mkstemp()` since
 Python 2.3.
@@ -30,7 +30,7 @@ from .base import CanaryPlant, Guard, iter_files, pragma_present, python_scan_di
 
 _PRAGMA = re.compile(r"#\s*security:\s*allow-insecure-tempfile-mktemp")
 
-_STANDARDS = ["CWE-377"]
+_STANDARDS = ["CWE-367"]
 
 # `(?<!\.)` guards against a rare `.mktemp(` on an unrelated object; the leading
 # `tempfile.` requirement already does most of the work.
@@ -83,7 +83,7 @@ class InsecureTempfileMktempGuard(Guard):
                     "`tempfile.mktemp()` returns a filename without creating the "
                     "file — a race window exists between name generation and the "
                     "caller opening it, during which another process or a malicious "
-                    "local user can create a file at that path first (CWE-377). The "
+                    "local user can create a file at that path first (CWE-367). The "
                     "Python docs describe this function as a potential security hole."
                 ),
                 remediation=(

@@ -99,7 +99,23 @@ _XFF = re.compile(
 _SEC_CTX = re.compile(r"rate.?limit|limiter|ip_addr|client_ip|allow.?list|ban\b|throttle", re.IGNORECASE)
 
 # Files that contain these signals are proxy-aware — skip them.
-_PROXY_AWARE = re.compile(r"ProxyHeadersMiddleware|forwarded_allow_ips|TrustedHostMiddleware")
+_PROXY_AWARE = re.compile(
+    r"ProxyHeadersMiddleware|forwarded_allow_ips|TrustedHostMiddleware|ProxyFix"
+    r"|trusted_proxies|TRUSTED_PROXIES|trusted_proxy|num_proxies|trusted_hops",
+)
+
+# A client-IP HELPER (`extract_remote_ip`, `get_client_ip`, `real_ip`...) that hands the raw header
+# back to its callers. The security decision (rate-limit key, allow-list) is made elsewhere, so the
+# helper itself carries no sink keyword -- the helper name is the signal. Mined from
+# GHSA-6j8g-rp8v-55vr.
+_IP_HELPER_NAME = re.compile(r"(?:client|remote|real)_ip|get_ip|origin_ip", re.IGNORECASE)
+_IP_HEADER_READ = re.compile(
+    r"""headers\s*(?:\.\s*(?:get|getlist)\s*\(\s*|\[\s*)['"]"""
+    r"""(?:X-Forwarded-For|X-Real-IP|CF-Connecting-IP|True-Client-IP)['"]""",
+    re.IGNORECASE,
+)
+# `[-1]` / a negative index takes the hop the nearest trusted proxy appended -- the hardening.
+_NEGATIVE_INDEX = re.compile(r"\[\s*-\s*\d+\s*\]")
 
 _CTX_WINDOW = 5  # fallback lines before/after the XFF access when no enclosing function is found
 
@@ -278,6 +294,10 @@ class ForwardedHeaderBlindTrustGuard(Guard):
                 "def apply_rate_limit(ip: str) -> bool:\n"
                 "    return True\n"
             ),
+            "cf_ip_helper.py": (
+                "def extract_remote_ip(request):\n"
+                "    return request.headers.get('CF-Connecting-IP')\n"
+            ),
         },
         expects=frozenset({"forwarded-header-blind-trust/xff-in-security-context"}),
     )
@@ -300,7 +320,7 @@ class ForwardedHeaderBlindTrustGuard(Guard):
                     continue
                 if _PROXY_AWARE.search(text):
                     continue
-                if not _XFF.search(text):
+                if not (_XFF.search(text) or _IP_HEADER_READ.search(text)):
                     continue
                 out.extend(self._check_file(root, f, text))
         return out
@@ -341,6 +361,7 @@ class ForwardedHeaderBlindTrustGuard(Guard):
                 ):
                     continue
             out.append(self._finding(root, f, i, header_match))
+        out.extend(self._helper_findings(root, f, text, tree, out))
         return out
 
     def _live_sink_exists(
@@ -410,6 +431,68 @@ class ForwardedHeaderBlindTrustGuard(Guard):
                 else:
                     live -= set(a.names)  # rebound to a non-header value: taint is dead
         return False
+
+    def _helper_findings(
+        self, root: Path, f: Path, text: str, tree: ast.AST, existing: list[Finding]
+    ) -> list[Finding]:
+        """`def *client_ip/remote_ip/real_ip/get_ip*` whose `return` hands back the raw forwarded
+        header (directly, or through a one-hop local such as `xff = headers.get(...)`)."""
+        reported = {int(f_.location.rsplit(":", 1)[1]) for f_ in existing}
+        out: list[Finding] = []
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not _IP_HELPER_NAME.search(node.name):
+                continue
+            end = node.end_lineno or node.lineno
+            if any(node.lineno <= ln <= end for ln in reported):
+                continue  # the sink-flow rule already reported this function
+            tainted: set[str] = set()
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Assign) and _IP_HEADER_READ.search(
+                    ast.get_source_segment(text, sub.value) or ""
+                ):
+                    tainted.update(t.id for t in sub.targets if isinstance(t, ast.Name))
+            for sub in ast.walk(node):
+                if not isinstance(sub, ast.Return) or sub.value is None:
+                    continue
+                seg = ast.get_source_segment(text, sub.value) or ""
+                if _NEGATIVE_INDEX.search(seg):
+                    continue
+                direct = _IP_HEADER_READ.search(seg) is not None
+                via_local = _root_name(sub.value) in tainted
+                if not (direct or via_local):
+                    continue
+                loc = f"{rel(root, f)}:{sub.lineno}"
+                m = _IP_HEADER_READ.search(seg)
+                header = (
+                    re.search(r"X-Forwarded-For|X-Real-IP|CF-Connecting-IP|True-Client-IP", seg, re.IGNORECASE)
+                    if m else None
+                )
+                name = header.group(0) if header else "X-Forwarded-For"
+                out.append(Finding(
+                    check_id=self.id,
+                    severity="medium",
+                    title=f"Client-IP helper `{node.name}` returns the raw `{name}` header",
+                    location=loc,
+                    message=(
+                        f"`{node.name}` returns the value of the `{name}` request header as the "
+                        "client IP. Callers use it as a rate-limit or allow-list key, and the header "
+                        "is attacker-controlled unless a trusted proxy overwrites it, so any caller "
+                        "can pick the IP it is counted as."
+                    ),
+                    remediation=(
+                        "Return `request.remote_addr` / `request.client.host` and let trusted-proxy "
+                        "middleware (`ProxyFix`, `ProxyHeadersMiddleware` with `forwarded_allow_ips`) "
+                        "rewrite it, or take the right-most hop appended by your own proxy (`[-1]`). "
+                        "Suppress with `# security: allow-forwarded-header-trust` when proxy "
+                        "validation is confirmed at the infrastructure layer."
+                    ),
+                    rule="forwarded-header-blind-trust/client-ip-helper-returns-header",
+                    standards=list(_STANDARDS),
+                ))
+                break  # one finding per helper
+        return out
 
     def _check_file_text(
         self, root: Path, f: Path, text: str, lines: list[str]

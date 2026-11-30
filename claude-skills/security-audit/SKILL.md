@@ -35,7 +35,8 @@ A thorough pass that saves an auditable, dated report and covers both automated 
    > foreign checkout stays pristine. Everything the skill emits then lives under `$ARTIFACTS`.
    >
    > Once you have redirected the waivers, **every later `audit` run must be told where they are**:
-   > add `--baseline "$ARTIFACTS/agentsec-exceptions.json"` to the commands above. `audit` only
+   > add `--baseline "$ARTIFACTS/agentsec-exceptions.json"` to the commands above, once that file
+   > exists (a `--baseline` file that is missing or unparseable stops the run with exit 2). `audit` only
    > auto-loads `./agentsec-exceptions.json` *inside the target*, so without the flag a re-run
    > re-reports every finding you just waived and the triage loop does not survive a second pass.
 3. **Check coverage** to see which manual items apply to this stack:

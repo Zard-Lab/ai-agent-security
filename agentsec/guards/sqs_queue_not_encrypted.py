@@ -10,8 +10,7 @@ TLS/SigV4 endpoints Terraform uses, since October 2022 — a queue with neither 
 set is NOT plaintext; it is encrypted, but with a key the account cannot independently
 audit, narrow, or revoke. That puts this guard in the same "AWS-owned-key-by-default,
 missing-CMK" bucket as DynamoDB, Secrets Manager, ECR, and CloudWatch Logs, not alongside
-guards for resources that ship genuinely unencrypted by default (EBS, SNS). CWE-320 (Key
-Management Errors), OWASP:A02.
+guards for resources that ship genuinely unencrypted by default (EBS, SNS). CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 Sourced from checkov's `SQSQueueEncryption` check (`CKV_AWS_27`, a `BaseResourceCheck`
 that fails unless `sqs_managed_sse_enabled` is truthy OR `kms_master_key_id` is set;
@@ -52,7 +51,7 @@ _MANAGED_SSE_TRUE = re.compile(r"\bsqs_managed_sse_enabled\s*=\s*true\b")
 _KMS_MASTER_KEY_ID = re.compile(r"\bkms_master_key_id\s*=\s*\S")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-sqs-unencrypted")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-1394"]
 
 
 class SqsQueueNotEncryptedGuard(Guard):

@@ -51,8 +51,17 @@ _GATE_KEYWORD = re.compile(r"\b(?:if|elif|while|assert)\b")
 # simple call suffix (#422 S7): `os.path.abspath(p).startswith(base)` is the textbook
 # CWE-22 shape and must match alongside the bare-name form.
 _STARTSWITH = re.compile(
-    r"(?P<receiver>[\w.\[\]\"']+(?:\([^()]*\))?)\s*\.\s*startswith\s*\(\s*(?P<arg>[^()]+?)\s*\)",
+    r"(?P<receiver>[\w.\[\]\"']+(?:\((?:[^()]|\([^()]*\))*\))?)\s*\.\s*startswith\s*\("
+    r"\s*(?P<arg>(?:[^()]|\((?:[^()]|\([^()]*\))*\))+?)\s*\)",
 )
+# Calls that only convert or normalise a path (`str(resolved)`, `os.path.realpath(p)`): the path
+# vocabulary is then looked for in what they wrap, so `str(resolved).startswith(str(root.resolve()))`
+# is seen as the prefix check it is (a nested-call receiver/argument used to hide it).
+_PATH_WRAPPER = frozenset({
+    "str", "fspath", "Path", "PurePath", "realpath", "abspath", "normpath", "expanduser", "resolve",
+})
+# `os.path.join(root, "")` appends a trailing separator, the same boundary fix as `+ os.sep`.
+_JOIN_TRAILING_SEP = re.compile(r"""\bjoin\s*\((?:[^()]|\([^()]*\))*,\s*(['"])\1\s*\)""")
 
 _PATH_RECEIVER = re.compile(
     r"^(?:.*[._])?(?:path|filepath|requested|target|resolved|dir)\b", re.IGNORECASE,
@@ -134,13 +143,19 @@ class PathPrefixAuthzBypassGuard(Guard):
             # Path vocabulary must be in the CALLEE, not a call's argument text:
             # `get_user(session_dir).startswith(prefix)` is not a path check just
             # because a parameter is *_dir-named (#437 review High-4).
-            if not _PATH_RECEIVER.search(m.group("receiver").split("(", 1)[0]):
+            receiver = m.group("receiver")
+            callee, _, inner = receiver.partition("(")
+            if callee.rsplit(".", 1)[-1] in _PATH_WRAPPER and inner:
+                # `str(resolved)` / `os.path.realpath(p)`: judge the wrapped value too
+                if not (_PATH_RECEIVER.search(callee) or _PATH_RECEIVER.search(inner.rstrip(")"))):
+                    continue
+            elif not _PATH_RECEIVER.search(callee):
                 continue
             if _LEAF_NAME_RECEIVER.search(m.group("receiver")):
                 continue  # a basename is a leaf, not a path — see _LEAF_NAME_RECEIVER
             if not _ROOT_ARG.search(m.group("arg")):
                 continue
-            if _BOUNDARY_SUFFIX.search(m.group("arg")):
+            if _BOUNDARY_SUFFIX.search(m.group("arg")) or _JOIN_TRAILING_SEP.search(m.group("arg")):
                 continue
             out.append(Finding(
                 check_id=self.id,

@@ -5,7 +5,7 @@ description: "Azure Key Vault key with no expiration date."
 timestamp: "2026-07-15T13:32:17+08:00"
 guard_id: "azure-keyvault-key-no-expiration"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02", "SOC2:CC6.1"]
+standards: ["CWE-324", "OWASP:A02", "SOC2:CC6.1"]
 ---
 
 # Azure Key Vault key with no expiration date
@@ -20,7 +20,7 @@ anywhere in its body — the key is created with no expiration at all.
 An Azure Key Vault key with no `expiration_date` never expires. Without a forced expiration
 point, there is nothing that makes an operator notice and rotate the key on a cadence — a
 compromised or leaked key stays valid indefinitely, and the blast radius of that compromise
-only grows the longer it goes unnoticed. This is CWE-320 (Key Management Errors), OWASP:A02
+only grows the longer it goes unnoticed. This is CWE-324 (Use of a Key Past its Expiration Date), OWASP:A02
 (Insecure Design — no enforced rotation control on a cryptographic key).
 
 checkov's own `CKV_AZURE_40` (`KeyExpirationDate.py`) exists specifically to catch this. It uses
@@ -105,7 +105,7 @@ inside the vault, not the vault itself).
 ## Standards
 
 - OWASP:A02 (Cryptographic Failures)
-- CWE-320 (Key Management Errors)
+- CWE-324 (Use of a Key Past its Expiration Date)
 
 ## Related guards
 
@@ -118,6 +118,6 @@ inside the vault, not the vault itself).
 # Citations
 
 [1] agentsec checklist item `7-azure-keyvault-key-no-expiration` (§7)
-[2] CWE-320
+[2] CWE-324
 [3] OWASP:A02
 [4] SOC2:CC6.1

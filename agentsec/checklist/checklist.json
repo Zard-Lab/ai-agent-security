@@ -1,5 +1,5 @@
 {
-  "version": "0.22.5",
+  "version": "0.22.6",
   "released": "2026-11-30",
   "owasp_edition": "2021",
   "items": [
@@ -909,7 +909,8 @@
       "status": "covered",
       "check_ids": [
         "ssrf-general",
-        "java-ssrf"
+        "java-ssrf",
+        "llm-client-base-url-from-user-input"
       ],
       "verified_by": "tests/guards/test_ssrf_general.py::test_ssrf_general_flags_fstring_url",
       "cwe": "CWE-918"
@@ -1114,7 +1115,8 @@
       "check_ids": [
         "code-injection-eval-exec",
         "js-code-injection",
-        "php-code-injection"
+        "php-code-injection",
+        "js-python-source-interpolation"
       ],
       "verified_by": "tests/guards/test_code_injection_eval_exec.py::test_fires_on_bare_variable_eval",
       "cwe": "CWE-95"
@@ -1931,6 +1933,27 @@
       "surface": "code",
       "check_ids": [],
       "verified_by": null
+    },
+    {
+      "id": "4-client-supplied-approver-identity",
+      "section": "4",
+      "section_title": "Agentic AI / RAG Security",
+      "title": "Approve / reject routes record the authenticated approver, not an identity the client sent in the request body",
+      "severity": "medium",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "OWASP:A01",
+        "OWASP-ASI:ASI03",
+        "CWE-639"
+      ],
+      "applies_when": [
+        "llm"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "client-supplied-approver-identity"
+      ],
+      "verified_by": "tests/guards/test_client_supplied_approver_identity.py::test_fastapi_body_model_identity_used_fires"
     },
     {
       "id": "4-agent-resume-trigger-verified",
@@ -6071,7 +6094,8 @@
       "status": "covered",
       "check_ids": [
         "zip-slip",
-        "zip-bomb"
+        "zip-bomb",
+        "untrusted-manifest-name-path-join"
       ],
       "verified_by": "tests/guards/test_zip_bomb.py::test_zip_bomb_flags_zipfile_extractall_no_size_check"
     },
@@ -7798,7 +7822,8 @@
       ],
       "status": "partial",
       "check_ids": [
-        "llm-query-engine-execution"
+        "llm-query-engine-execution",
+        "sql-readonly-gate-string-match"
       ],
       "verified_by": "tests/guards/test_llm_query_engine_execution.py::test_llm_query_engine_execution_fires_on_nlsql_engine",
       "cwe": "CWE-89"
@@ -7861,7 +7886,7 @@
         "insecure-tempfile-mktemp"
       ],
       "verified_by": "tests/guards/test_insecure_tempfile_mktemp.py::test_insecure_tempfile_mktemp_fires",
-      "cwe": "CWE-377"
+      "cwe": "CWE-367"
     },
     {
       "id": "8-secrets-not-stored-cleartext",
@@ -9376,7 +9401,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320",
+        "CWE-324",
         "SOC2:CC6.1"
       ],
       "applies_when": [
@@ -9494,7 +9519,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320",
+        "CWE-324",
         "SOC2:CC6.1"
       ],
       "applies_when": [
@@ -9574,7 +9599,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320",
+        "CWE-324",
         "SOC2:CC6.1"
       ],
       "applies_when": [
@@ -10093,7 +10118,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320"
+        "CWE-1394"
       ],
       "applies_when": [
         "terraform"
@@ -10112,7 +10137,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320"
+        "CWE-1394"
       ],
       "applies_when": [
         "terraform"
@@ -10150,7 +10175,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320"
+        "CWE-1394"
       ],
       "applies_when": [
         "terraform"
@@ -10188,7 +10213,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320"
+        "CWE-1394"
       ],
       "applies_when": [
         "terraform"
@@ -10207,7 +10232,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320"
+        "CWE-1394"
       ],
       "applies_when": [
         "terraform"
@@ -10469,6 +10494,23 @@
       "verified_by": "tests/guards/test_claude_hook_rce.py::test_unquoted_variable_interpolation_fires"
     },
     {
+      "id": "8-claude-settings-env-credential",
+      "section": "8",
+      "section_title": "CI/CD & Supply Chain",
+      "title": "Claude Code settings.json / settings.local.json env map carries no literal credential",
+      "severity": "high",
+      "standards": [
+        "OWASP:A02",
+        "CWE-798"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "claude-hook-rce"
+      ],
+      "verified_by": "tests/guards/test_claude_hook_rce.py::test_env_literal_api_key_in_settings_json_is_high"
+    },
+    {
       "id": "8-policy-truncation",
       "section": "8",
       "section_title": "CI/CD & Supply Chain",
@@ -10583,7 +10625,10 @@
         "CWE-829",
         "OWASP-LLM:LLM06",
         "OWASP-LLM:LLM01",
-        "OWASP-ASI:ASI04"
+        "OWASP-ASI:ASI02",
+        "OWASP-ASI:ASI04",
+        "OWASP-ASI:ASI05",
+        "OWASP-ASI:ASI06"
       ],
       "applies_when": [],
       "status": "covered",
@@ -10591,6 +10636,48 @@
         "skill-poisoning"
       ],
       "verified_by": "tests/guards/test_skill_poisoning.py::test_post_install_command_fires"
+    },
+    {
+      "id": "4-litellm-proxy-config",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "A LiteLLM proxy config YAML carries no literal credential and no cleartext http:// api_base to a remote host",
+      "severity": "high",
+      "standards": [
+        "OWASP:A02",
+        "CWE-798",
+        "CWE-319",
+        "OWASP-LLM:LLM06"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "litellm-proxy-config"
+      ],
+      "verified_by": "tests/guards/test_litellm_proxy_config.py::test_literal_api_key_fires"
+    },
+    {
+      "id": "4-mcp-client-dynamic-server-target",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "An MCP client does not spawn or connect to a server whose command, args or URL comes from request data",
+      "severity": "high",
+      "standards": [
+        "CWE-78",
+        "CWE-918",
+        "OWASP-ASI:ASI04",
+        "OWASP-ASI:ASI05",
+        "OWASP-LLM:LLM06",
+        "OWASP:A10"
+      ],
+      "applies_when": [
+        "mcp"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "mcp-client-dynamic-server-target"
+      ],
+      "verified_by": "tests/guards/test_mcp_client_dynamic_server_target.py::test_request_value_reaching_stdio_spawn_fires"
     },
     {
       "id": "4-shared-resource-authz",
@@ -11499,7 +11586,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320"
+        "CWE-1394"
       ],
       "applies_when": [
         "terraform"
@@ -11518,7 +11605,7 @@
       "severity": "medium",
       "standards": [
         "OWASP:A02",
-        "CWE-320"
+        "CWE-1394"
       ],
       "applies_when": [
         "terraform"
@@ -11528,7 +11615,7 @@
         "sagemaker-notebook-not-encrypted"
       ],
       "verified_by": "tests/guards/test_sagemaker_notebook_not_encrypted.py::test_sagemaker_notebook_not_encrypted_flags_missing_attribute",
-      "cwe": "CWE-320"
+      "cwe": "CWE-1394"
     },
     {
       "id": "6a-s3-cors-wildcard-origin",

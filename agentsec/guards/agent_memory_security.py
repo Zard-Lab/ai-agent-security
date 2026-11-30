@@ -102,16 +102,27 @@ _MEM_TOKENS = (
     r"(?:memor(?:y|ies)|memstore|vectorstore|vector_store|vector_db|vectordb|docstore|doc_store"
     r"|retriever|knowledge_?base|history|checkpoint|recall|redis|longterm|long_term)"
 )
+# Write verbs: the generic ones, plus the LangChain chat-history methods (`add_message(s)`,
+# `add_user_message`, `save_context`). Receivers: any memory-ish name, plus mem0 clients
+# (`mem0`, `mem0_client`, `mem_client`), whose names carry no `memory` token.
 _MEMORY_WRITE = re.compile(
-    r"\b\w*" + _MEM_TOKENS + r"\w*"
-    r"\.(?:add|save|put|store|append|upsert|insert)\s*\([^)]*\b"
+    r"\b\w*(?:" + _MEM_TOKENS + r"|mem0|mem_client)\w*"
+    r"\.(?:add|save|put|store|append|upsert|insert|add_messages?|add_user_message|save_context)\s*\([^)]*\b"
     r"(user_\w+|\w*input\w*|\w*message\w*|query|prompt)\b",
+    re.IGNORECASE,
+)
+# A mem0-style client call that already carries an identity scope kwarg (`user_id=`, `agent_id=`,
+# `run_id=`, `session_id=`) is the shape `agent-memory-user-scope` owns (its pragma and accepted
+# exceptions key on that guard's rule ids), so this guard stays out of it rather than double-report.
+_MEM0_SCOPED_WRITE = re.compile(
+    r"\b\w*(?:mem0|mem_client)\w*\.\w+\s*\([^)]*\b(?:user_id|agent_id|run_id|session_id)\s*=",
     re.IGNORECASE,
 )
 # Skip lines where the FIRST argument name suggests safe/sanitized output
 _MEMORY_WRITE_FP = re.compile(
-    r"\.(?:add|save|put|store|append|upsert)\s*\(\s*"
-    r"(?:sanitized|cleaned|normalized|validated|filtered|escaped|assistant|system|safe)\w*",
+    r"\.(?:add|save|put|store|append|upsert|add_messages?|add_user_message|save_context)\s*\(\s*"
+    r"(?:sanitized|cleaned|normalized|validated|filtered|escaped|assistant|system|safe"
+    r"|AIMessage|SystemMessage)\w*",
     re.IGNORECASE,
 )
 
@@ -216,6 +227,10 @@ class AgentMemorySecurityGuard(Guard):
                 "def save_user_turn(user_message: str) -> None:\n"
                 "    memory_store.append(user_message)\n"
             ),
+            "agent_memory_chat_history_write.py": (
+                "def remember(chat_history, user_input: str) -> None:\n"
+                "    chat_history.add_user_message(user_input)\n"
+            ),
         },
         expects=frozenset({
             "agent-memory/checkpoint-no-integrity",
@@ -290,7 +305,7 @@ class AgentMemorySecurityGuard(Guard):
 
                 # Rule 2: Unsanitized user input written to memory (strings blanked)
                 for i, line in enumerate(code_lines, start=1):
-                    if _MEMORY_WRITE_FP.search(line):
+                    if _MEMORY_WRITE_FP.search(line) or _MEM0_SCOPED_WRITE.search(line):
                         continue
                     if _MEMORY_WRITE.search(line):
                         out.append(

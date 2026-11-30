@@ -535,3 +535,64 @@ def test_forwarded_header_blind_trust_walrus_derivation_of_raw_header_fires(tmp_
     )
     findings = ForwardedHeaderBlindTrustGuard().run(tmp_path, _python_nodirs_prof(tmp_path))
     assert any(f.rule == "forwarded-header-blind-trust/xff-in-security-context" for f in findings)
+
+
+def _fh_run(tmp_path: Path, src: str) -> list:
+    (tmp_path / "helper.py").write_text(src, encoding="utf-8")
+    return ForwardedHeaderBlindTrustGuard().run(tmp_path, _python_nodirs_prof(tmp_path))
+
+
+_HELPER_RULE = "forwarded-header-blind-trust/client-ip-helper-returns-header"
+
+
+def test_fhbt_client_ip_helper_returning_header_fires(tmp_path: Path) -> None:
+    # Mined from GHSA-6j8g-rp8v-55vr: the helper only returns the header; the rate-limit key
+    # is built in another module, so no sink keyword sits in this function.
+    findings = _fh_run(
+        tmp_path,
+        "def extract_remote_ip(request):\n"
+        "    if request.headers.get('CF-Connecting-IP'):\n"
+        "        return request.headers.get('CF-Connecting-IP')\n"
+        "    return request.headers.getlist('X-Forwarded-For')[0]\n",
+    )
+    assert [f.rule for f in findings] == [_HELPER_RULE]
+
+
+def test_fhbt_client_ip_helper_one_hop_local_fires(tmp_path: Path) -> None:
+    findings = _fh_run(
+        tmp_path,
+        "def get_real_ip(request):\n"
+        "    xff = request.headers['True-Client-IP']\n"
+        "    return xff.split(',')[0].strip()\n",
+    )
+    assert [f.rule for f in findings] == [_HELPER_RULE]
+
+
+def test_fhbt_client_ip_helper_safe_shapes_silent(tmp_path: Path) -> None:
+    assert _fh_run(
+        tmp_path,
+        "def get_client_ip(request):\n"
+        "    return request.remote_addr\n"
+        "def real_ip(request):\n"
+        "    return request.headers.get('X-Forwarded-For').split(',')[-1].strip()\n"
+        "def build_user_agent(request):\n"
+        "    return request.headers.get('X-Forwarded-For')\n",
+    ) == []
+
+
+def test_fhbt_client_ip_helper_silent_with_proxyfix(tmp_path: Path) -> None:
+    assert _fh_run(
+        tmp_path,
+        "from werkzeug.middleware.proxy_fix import ProxyFix\n"
+        "def get_client_ip(request):\n"
+        "    return request.headers.get('X-Real-IP')\n",
+    ) == []
+
+
+def test_fhbt_client_ip_helper_pragma_silences(tmp_path: Path) -> None:
+    assert _fh_run(
+        tmp_path,
+        "# security: allow-forwarded-header-trust\n"
+        "def get_client_ip(request):\n"
+        "    return request.headers.get('X-Real-IP')\n",
+    ) == []

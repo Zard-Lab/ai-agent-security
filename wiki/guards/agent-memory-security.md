@@ -109,6 +109,13 @@ memory.add(user_message)                         # next turn writes raw input
      skips lines where the argument name contains `sanitized`, `cleaned`,
      `normalized`, `validated`, `filtered`, `escaped`, `assistant`, `system`,
      or `safe`.
+     The write verbs also include the LangChain chat-history methods
+     (`.add_message(s)`, `.add_user_message`, `.save_context`), and the receiver
+     may be a mem0 client (`mem0`, `mem0_client`, `mem_client`) as well as any
+     memory/history-named object. `AIMessage(...)` and `SystemMessage(...)`
+     arguments are skipped like `assistant`/`system` variables. A mem0 write that passes `user_id=` (or
+     `agent_id`/`run_id`) is scoped and left to the user-scope guard; only unscoped `mem0_client.add(user_message)`
+     fires here.
 
    - **Rule AIM009 (rule: `agent-memory/memory-to-system-prompt`, HIGH):**
      Phase 1: find all `var = <obj>.get/retrieve/search/recall/load/fetch(...)`
@@ -168,6 +175,8 @@ memory.add(user_message)                         # next turn writes raw input
 | `test_unsanitized_user_write_fires` | AIM007: `memory.add(user_input)` fires HIGH |
 | `test_unsanitized_message_write_fires` | AIM007: `memory.save({"content": user_message})` fires HIGH |
 | `test_sanitized_output_silent` | AIM007: `memory.add(sanitized_output)` is clean |
+| `test_ams_write_fires_on_history_methods_and_mem0` | AIM007: `add_user_message`, `add_message(HumanMessage(...))`, `add_messages`, `save_context` and `mem0_client.add` fire HIGH |
+| `test_ams_write_silent_on_safe_history_and_non_memory_receivers` | AIM007: `AIMessage`/`SystemMessage` writes, sanitized arguments and non-memory receivers stay silent |
 | `test_assistant_response_silent` | AIM007: `memory.save(assistant_response)` is clean |
 | `test_memory_to_system_prompt_fires` | AIM009: retrieval + unsanitized system_prompt f-string fires HIGH |
 | `test_memory_to_system_prompt_with_sanitize_silent` | AIM009: sanitize() call between retrieval and use is clean |

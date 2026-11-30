@@ -1,0 +1,7 @@
+{
+  "source": "MITRE CWE v5.0 (cwec_v5.0.xml), Mapping_Notes/Usage = Prohibited",
+  "ids": {
+    "CWE-377": "Insecure Temporary File (Deprecated); map to CWE-367, CWE-378 or CWE-379 by actual behaviour",
+    "CWE-320": "Key Management Errors (Obsolete grouping); map to a member such as CWE-324 or to a specific weakness"
+  }
+}

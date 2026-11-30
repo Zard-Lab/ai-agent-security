@@ -5,7 +5,7 @@ description: "DynamoDB table without customer-managed KMS encryption."
 timestamp: "2026-08-16T09:29:01+08:00"
 guard_id: "dynamodb-table-not-encrypted"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02"]
+standards: ["CWE-1394", "OWASP:A02"]
 ---
 
 # DynamoDB table without customer-managed KMS encryption
@@ -22,7 +22,7 @@ with at least an AWS-owned key — but the account has no visibility into or con
 that key: no separate audit trail, no ability to restrict or revoke access independently
 of the table's own IAM policy, no cross-account key-policy narrowing. Anyone who reaches
 the table via an over-broad IAM grant inherits full read access with no second control
-layer to stop them. CWE-320 (Key Management Errors), OWASP:A02.
+layer to stop them. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 ## Why this guard fits the stack
 
@@ -58,7 +58,7 @@ Sourced from checkov's `DynamoDBTablesEncrypted` check (`CKV_AWS_119`, a
 5. Severity: `medium` (data IS encrypted, just not with a customer-controlled key — see
    `kms-key-rotation-not-enabled`'s design doc for the same medium-vs-high reasoning).
    Rule id: `dynamodb-table-not-encrypted/missing-cmk-encryption`. Standards:
-   `["OWASP:A02", "CWE-320"]`.
+   `["OWASP:A02", "CWE-1394"]`.
 
 ## When NOT to flag
 
@@ -104,5 +104,5 @@ provisioned outside Terraform is using a CMK. This is a presence-based, source-o
 # Citations
 
 [1] agentsec checklist item `7-dynamodb-table-not-encrypted` (§7)
-[2] CWE-320
+[2] CWE-1394
 [3] OWASP:A02

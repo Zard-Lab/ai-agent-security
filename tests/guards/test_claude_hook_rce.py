@@ -126,3 +126,76 @@ def test_deeply_nested_json_file_does_not_hide_other_findings(tmp_path: Path) ->
     )
     findings = ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path))
     assert any(f.rule == "claude-hook-rce/unquoted-variable-interpolation" for f in findings)
+
+
+# ── env-credential-literal ───────────────────────────────────────────────────
+
+_LIVE_KEY = "sa_live_4f9c2d7e8a1b3c5d6e7f8091a2b3c4d5"
+
+
+def _env_rules(findings: list[Finding]) -> list[Finding]:
+    return [f for f in findings if f.rule == "claude-hook-rce/env-credential-literal"]
+
+
+def test_env_literal_api_key_in_settings_json_is_high(tmp_path: Path) -> None:
+    _write(tmp_path, {"env": {"SUPERAGENT_API_KEY": _LIVE_KEY}})
+    hits = _env_rules(ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path)))
+    assert len(hits) == 1
+    assert hits[0].severity == "high"
+    assert _LIVE_KEY not in hits[0].message  # the secret is never echoed
+
+
+def test_env_literal_in_settings_local_is_medium(tmp_path: Path) -> None:
+    _write(tmp_path, {"env": {"MY_AUTH_TOKEN": _LIVE_KEY}}, name="settings.local.json")
+    hits = _env_rules(ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path)))
+    assert [h.severity for h in hits] == ["medium"]
+
+
+def test_env_credential_name_variants_fire(tmp_path: Path) -> None:
+    env = {
+        "DB_PASSWORD": "Zx9!kLm2#pQr7vWn4TbY",
+        "stripeSecret": "k9Qw3Er5Ty7Ui1Op2As4Df",
+        "github_token": "ghp_a1B2c3D4e5F6g7H8i9J0k1L2",
+    }
+    _write(tmp_path, {"env": env})
+    hits = _env_rules(ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path)))
+    assert len(hits) == 3
+
+
+def test_env_placeholders_are_silent(tmp_path: Path) -> None:
+    """FP-bait: the docs' own placeholder, variable references, angle-bracket and change-me forms."""
+    env = {
+        "SUPERAGENT_API_KEY": "your_api_key_here",
+        "A_API_KEY": "${SUPERAGENT_API_KEY}",
+        "B_AUTH_TOKEN": "$SUPERAGENT_API_KEY_VALUE",
+        "C_SECRET": "<paste your secret key here>",
+        "D_PASSWORD": "changeme-changeme-changeme",
+        "E_API_KEY": "xxxxxxxxxxxxxxxxxxxxxxxx",
+        "F_TOKEN": "aaaaaaaaaaaaaaaaaaaa",
+    }
+    _write(tmp_path, {"env": env})
+    assert _env_rules(ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path))) == []
+
+
+def test_env_non_credential_names_and_short_values_are_silent(tmp_path: Path) -> None:
+    env = {
+        "ANTHROPIC_BASE_URL": "https://gateway.internal.example.net/v1/anthropic",
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000000000000000000",
+        "MAX_THINKING_TOKENS": "31999999999999999999",
+        "API_KEY": "short",
+        "SSH_KEY_FILE": "/home/dev/.ssh/id_ed25519_work_key",
+        "TLS_KEY": "certs/server-private.key",
+        "DEBUG": True,
+    }
+    _write(tmp_path, {"env": env})
+    assert _env_rules(ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path))) == []
+
+
+def test_env_pragma_suppresses(tmp_path: Path) -> None:
+    _write(tmp_path, {"env": {"X_API_KEY": _LIVE_KEY}, "//": "security: allow-claude-hook-rce"})
+    assert ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path)) == []
+
+
+def test_env_not_a_mapping_does_not_crash(tmp_path: Path) -> None:
+    _write(tmp_path, {"env": ["X_API_KEY", _LIVE_KEY]})
+    assert ClaudeHookRceGuard().run(tmp_path, _prof(tmp_path)) == []

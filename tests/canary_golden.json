@@ -61,6 +61,7 @@
     "agent-tool-overpermission": [
       "agent-tool-overpermission/allow-dangerous-requests",
       "agent-tool-overpermission/dangerous-tool-imported",
+      "agent-tool-overpermission/filemanagement-toolkit-unscoped",
       "agent-tool-overpermission/subprocess-in-agent-tool",
       "agent-tool-overpermission/unscoped-toolkit-load",
       "agent-tool-overpermission/wildcard-tools-literal"
@@ -295,6 +296,7 @@
       "claude-code-compromise/reverse-shell"
     ],
     "claude-hook-rce": [
+      "claude-hook-rce/env-credential-literal",
       "claude-hook-rce/unquoted-variable-interpolation"
     ],
     "claude-routines-security": [
@@ -313,6 +315,9 @@
       "client-side-secret-literal/google-key-not-public",
       "client-side-secret-literal/hardcoded-api-key-literal",
       "client-side-secret-literal/public-browser-key"
+    ],
+    "client-supplied-approver-identity": [
+      "client-supplied-approver-identity/approver-from-request-body"
     ],
     "cloud-metadata-endpoint-literal": [
       "cloud-metadata-endpoint-literal/hardcoded-reference"
@@ -418,7 +423,9 @@
       "datastore-auth-absent/no-authentication"
     ],
     "db-role-privilege-excessive": [
-      "db-role-privilege-excessive/role-superuser"
+      "db-role-privilege-excessive/copy-program",
+      "db-role-privilege-excessive/role-superuser",
+      "db-role-privilege-excessive/server-exec-role-grant"
     ],
     "debug-default-off": [
       "debug-default-off/debug-enabled"
@@ -794,6 +801,9 @@
       "js-prototype-pollution/tainted-key-assign",
       "js-prototype-pollution/tainted-merge"
     ],
+    "js-python-source-interpolation": [
+      "js-python-source-interpolation/interpolated-python-source"
+    ],
     "js-regex-injection-dos": [
       "js-regex-injection-dos/user-controlled-regex-sink"
     ],
@@ -983,6 +993,13 @@
     "lethal-trifecta": [
       "lethal-trifecta/no-defense"
     ],
+    "litellm-proxy-config": [
+      "litellm-proxy-config/cleartext-api-base",
+      "litellm-proxy-config/hardcoded-credential"
+    ],
+    "llm-client-base-url-from-user-input": [
+      "llm-client-base-url-from-user-input/user-controlled-base-url"
+    ],
     "llm-input-size-cap": [
       "llm-input-size-cap/no-max-tokens"
     ],
@@ -1034,6 +1051,10 @@
     ],
     "mcp-apps-ui-isolation": [
       "mcp-apps-ui-isolation/iframe-no-hardening-sandbox"
+    ],
+    "mcp-client-dynamic-server-target": [
+      "mcp-client-dynamic-server-target/remote-url",
+      "mcp-client-dynamic-server-target/stdio-spawn"
     ],
     "mcp-config-security": [
       "mcp-config/consent-bypass-auto-approve",
@@ -1583,6 +1604,9 @@
       "shared-resource-authz/no-per-actor-authz"
     ],
     "skill-poisoning": [
+      "skill-poisoning/allowed-tools-unscoped-bash",
+      "skill-poisoning/context-file-persistence",
+      "skill-poisoning/load-time-command-injection",
       "skill-poisoning/trusted-name-typosquat"
     ],
     "skill-untrusted-exec-path": [
@@ -1596,6 +1620,9 @@
     ],
     "sql-race-check-then-insert": [
       "sql-race-check-then-insert/check-then-insert"
+    ],
+    "sql-readonly-gate-string-match": [
+      "sql-readonly-gate-string-match/string-gate-then-execute"
     ],
     "sqlalchemy-text-parameterized": [
       "sqlalchemy-text-parameterized/string-built-sql"
@@ -1692,6 +1719,7 @@
     ],
     "tool-callback-enforcement": [
       "tool-callback-enforcement/no-interrupt-before",
+      "tool-callback-enforcement/preapproved-dangerous-tool-list",
       "tool-callback-enforcement/trust-config-wildcard-bypass"
     ],
     "tool-chaining-exfil": [
@@ -1719,6 +1747,9 @@
       "unsafe-deserialization/haystack-pipeline-load",
       "unsafe-deserialization/trust-remote-code-rce",
       "unsafe-deserialization/untrusted-load"
+    ],
+    "untrusted-manifest-name-path-join": [
+      "untrusted-manifest-name-path-join/manifest-name-reaches-fs-sink"
     ],
     "untrusted-package-install-source": [
       "untrusted-package-install-source/pip-url-source"
@@ -1827,6 +1858,7 @@
     "agent_dynamic_dispatch.py": "62e3ff081e529244206f033b78011bb57fa3525284c22db1dc3d18f87db59238",
     "agent_execution_policy.json": "518e2f3534de76bf9a98f6d4fda6ff8fea11feaa78534c28fd20b219ffca4d5d",
     "agent_executor.py": "71e52b67d89b78cf66e7df2d4685f257c6406ea639a1a9a9958bde49f7113ca4",
+    "agent_memory_chat_history_write.py": "60cbedc2576524a8a572de654b5da8a8c69157e6d500036107c63320fc83d4dc",
     "agent_memory_checkpoint.py": "d00e491d876db47ec5274e714f0409f9b045be6d8b4aed067cf9fc95fd32a5fe",
     "agent_memory_history.py": "3ddabef56e68d1ff029df1021cd411be3526ec905337ff75a0990d06fe0b591b",
     "agent_memory_prompt.py": "15c6cc518ba427ec20e20274b1a9297783c82d606a875dbd50d9316fd5127a31",
@@ -1841,6 +1873,7 @@
     "app/actions.ts": "e8303214d1dc8d7e9842a39e0a4d2df5980cda5bc764e37d9bcdcca2f2e5db64",
     "app/api/orders/route.ts": "7e5d74be3e5961e76ba9ba11c267c6d381756858f1a4a6b1b893312f7200a41c",
     "approval.py": "6992df53e8c4771a325118627382eeda72121965b38382c7e25d873c18974dc8",
+    "approver_identity_canary/routes.py": "cf4700ebd43ec7c0ae0d512bbba76eda2a920b4b288c2beeb7f463f9d335c3fe",
     "argv_runner.py": "33cfb4b19fe9fd5943c667db88aac29e4c23444e4f89b9142748ca70c4aece23",
     "arm_aks.json": "3d81e84ab2c331f92af217180a07c4de64b782d8a3948a56bfb919c949d542fc",
     "arm_apim_backend.json": "b3735c1dc7fa7e3fcfe35ea480a5c5283f5f3fb26b3e01b87b2a2e358f7e74a7",
@@ -1887,6 +1920,7 @@
     "canary-sagemaker.tf": "d11e85a77ee8768e64a0edd2411a42ca789187165532674fc89e5246ad3231b0",
     "canary-tool-exec.json": "21adeeec753a91e3cf019b8a6598e8ffc213450f2d94c75e8c81de9d982f9190",
     "canary-weights.pkl": "717c61d54589c17c2c4196dcdd551fe4d9c0f0f3c157cf351009122a0c37d00d",
+    "cf_ip_helper.py": "2501b98c6e9b32deb933a0d4ab8c8cc195fb21cc6f6b869053a12b50d6519979",
     "cfn_authentication.yaml": "12998927d3364bbcf01d5896079271b0280c31c1b5eecc0073f93d7bd45bb52c",
     "cfn_batch_job.yaml": "d25148ca5f7216bee85f4b0cc9854ea7e3aa9825b9571b205d62fe9c5ea4b26e",
     "cfn_cognito_identity_pool.yaml": "7bc5273b572a47e92766ebcfd324e484a2937ec5361359ef7f62e838ff8ddfe1",
@@ -1910,6 +1944,7 @@
     "chatml_templates.py": "f2a03596793deb6e9085422048d4dd6358ce3f74ff8b7ad6500636a1fb7efa05",
     "checksum.rb": "99b1f82a15ec348591d4f6795aca15e9d57b17244a9e4fa4f1a693f6f0152630",
     "claude-hook-rce-canary/.claude/settings.json": "5d84621a32aa75d951e203d6792d2be5b2a7d7710722128dea6eec79fb0b5e18",
+    "claude-hook-rce-canary/env-literal/.claude/settings.json": "efbd99a8b491906959dad30d379c6fd10763ee8b2fe21223aa57b90d184b3c38",
     "cleartext_secret.py": "7eb8aba8084541bed37a7ab96d0a76ff27e4da4bb3ba3001d1a932cc4f6daa2f",
     "cli_tool.py": "1587d156f5554f5ec9f1a748f02270f59af1ad34c57957a670a72f88dbb128ec",
     "client_redirect.js": "a664420e72cb3fcd24c4413636d8d001be0b900a0a6e8bd5bfb733f5c27f67d5",
@@ -1940,6 +1975,7 @@
     "crew_tools.py": "d3d9e182a8dcf4c3e6f0b1e5b4f57f865fa5b89837de36b343da43169ea37233",
     "cron_systemd_persist.py": "ac7c9ec23e97a6f06ee59955d4528e1bbf4f77697898054204f88f712ebdc82e",
     "crypto.py": "db9057ff99651d88d49aff5ab328f33a61f07f44a6acb48bb2080687a6053202",
+    "csv_agent_pyodide.ts": "48f1b12f61cd0b198db96590a8b0e3de34f23627d02e6d13a45080bc088a76f6",
     "custom_loop_agent.py": "e76f6125c6ffd36e4bfb3a2ec02df6b2a4cc897fd5f3d62a26c9bf48c0fb8654",
     "db.py": "3cf3e9d255b858b1cc9b22feb02c0688c92d550d28f02a7fdf411ae4a8cdb061",
     "db_helper.py": "e77532307baca2fe33225571b618066127abb8b63b99c7d7b05e33eb10151545",
@@ -2032,6 +2068,7 @@
     "fetch_pkg.sh": "e58e9e36f1136d72329dc20a6fb48f72577557895564bb6d210865de960bdce8",
     "fetcher.py": "ec36857b45cfbef1f7381f93c7524296e1c911575fd8343052f946bf6282bf05",
     "file_permissions.py": "ec7736c7f7e2d4b085baac6e865917ac50924f236095efc342f3785efcf44606",
+    "filemanagement_toolkit.py": "a73a8ce8b1ee33ff0a88967d15126c6bfc770174d52fc1be386d34352f7ad154",
     "flow_lookup.py": "c5461e94c7041ea1cd9e8bb9d7d37471eb477b988e4e659b8dd692fdd7d99eb4",
     "format_inject.py": "0b20a43517c5f520b284f59b00c4c782b0fc1e8174d2e46ae33bce81ecd8f933",
     "frontend/Dockerfile": "b98f1601699109ba701090ce73f21ece956c3eb61626302424bf0ba96f88dc96",
@@ -2119,6 +2156,8 @@
     "ldap_auth.py": "85fd088b2a739962f476d8c0580406dd7764835fbd66faa28d3afa695e595efb",
     "leaked_key.pem": "67ec52705af40d733fc3ac3c520b9166d57c1ad5a2dc05f2aec28a48da2733b6",
     "limiter.py": "90968233198956874a2ce971beccb2dba0d4a1b27063b3ce9b4be02b01bb7a9e",
+    "litellm_config.yaml": "d8959ee6ac2842887477e3e7820f14afdeec4464d10abb96fc06bdcacea96c24",
+    "llm_base_url_route.py": "17521018e8901bc9eea5001b049b0e6fc2656b3f804cec96d722986b7a0907e2",
     "llm_eval_sink.py": "2ac25731c9222f03e3e78a669e338514f18ad61d7172e07d3c58d057dd662de8",
     "llm_file_path.py": "cec2e627f90ed783fa2b09c5f26d94b7be7dd4920acb25d658e41bd1386a8923",
     "llm_json_unvalidated.py": "5b9007e774db531226ab828a86a872348d2a5f6de59043ea1b2287d223764d65",
@@ -2144,6 +2183,7 @@
     "mcp.json": "9710ff31cc51232f3530bb73f21fbc5b679087ce682b9f97e6c38bb77c92f823",
     "mcp_auth_launch.py": "eb94a03cb10c0e1886e3587b31f549344255cee2930e9bd5c7bd77bd83fe7713",
     "mcp_client.py": "47d16d60842df6549a202af8bbbe79ea8c0d7ec2de5f83c36123061c6c829e29",
+    "mcp_dynamic_target_gateway.py": "eda15e7b03b4df42abed201f88c1a09c6c28cc562cf1b5757d9f12d188d48db6",
     "mcp_gateway.py": "e2f4aee07a84ce6a8f3708748d99616b573f407ca70c731bcd863fd5e6db1318",
     "mcp_http_server.js": "eccee61e4d99687c81ee32ea3e55d75030273d4080eeb23d0fc2dcb922d9ce26",
     "mcp_http_server.py": "7729d93b1c9473ff61fbc6a4f43ef19001923400ffdb4827fbf74a703ed233cf",
@@ -2182,6 +2222,7 @@
     "multi_agent_relay.py": "d0fc58994a030e493983dbd7d32bb08fc6d7ec21b70c4b1fc326478aaa3235ae",
     "next.config.js": "8222b8169ee86f25cdccd84d340340060ae3f0cff55e2ea9d344d7c332733b71",
     "nginx.conf": "63b080364931b9afefcabcf86ab6e7e61aa69fadf6930c3fe3e0ee651e094d22",
+    "nl2sql_readonly_gate.py": "4669461b088b77e6a7498cdd59195b3864d2015162ded49d4caaac5ff37b3bd0",
     "node_db_hardcoded_password.js": "d367368cea7999e5ff0fd68e33c63af9bb872f46cb7ff23bca3f0f258c952219",
     "nosql_query.js": "0a0b2885d4607d6995ccf95f247ed27c5a5cfb0b7375abadb12ea5189a1d05db",
     "notes.md": "2a54a35353354af6a7a36fff325678303c294d7af7c347e1ddd5b00ed229fe88",
@@ -2210,6 +2251,7 @@
     "plugin_shared_identity.py": "71215c479ba40eb24fe3e767192b96116535c7924abc000375e24f04e575014d",
     "plugin_tools.py": "a141cde65b9deb34a93b531061931cbbafbaa8f53df77d5fec89df03fda9cc5e",
     "policy_check.py": "0e2733b83ee2b73bb9c0314210a38c36482c50c267d29229653e4d8f830ed9a4",
+    "preapproved-canary/agents.yaml": "53502bb086c6e67936103664cdbcd30f92018373348a21bc0fe13251e9a995b6",
     "profile_routes.py": "eed1e36d3d4ed1239795f01f8eaa19d9e5800f401b8938ff01ebc76d78dadfa4",
     "prompt_concat_output.py": "6f7399df9d63596da087570cbf8c8a568737c0d820d76d06b1a88a4e4523a082",
     "prompt_interp.py": "44a98d014aa9da1ee3eff9511efac8c45ea19b0a4635d2648771769feadc9352",
@@ -2233,6 +2275,7 @@
     "s3_access.tf": "ce970b5c5ec19964064bd6f77faa71d81f49e387b4169a4d75a21e235cb69e71",
     "s3_canned_acl.tf": "06d1459f746f1c096918a433fcde1f4cc52d6e81d1e911ff7d9d41ab287c0f41",
     "s3_cors_wildcard.tf": "e6659cbbfc8157077ac8add36e3705873518bdff3f88232e28e98498e4edd0de",
+    "s3_directory_download.ts": "9d6d02ecda91f7617a27a6ba955a494de84f3a806167efc215104a6d1d037fe2",
     "s3_insecure_transport.tf": "4fd276fe5c895ff940056387a9bb54d6da2d855a37bc007c764fcb7b46138f65",
     "s3_mfa_delete.tf": "3e1b19ed09696924261c5c6b1a7b5d3375a95020507e2adde74a4cc5b19e1654",
     "s3_policy.tf": "cea2628bd1686c92999002607e7195dafaf5e135f65b61c52eeaf9daf68c0cf9",
@@ -2256,8 +2299,12 @@
     "site.yml": "bc90a556088928f8cecdbad8f0c04718b6b101381a01ef4d903930e59c0c0b76",
     "site_password_loop.yml": "0e30be37e9182d185734dbab54022dee97cf3a1462d2d3b675164334ee74cc48",
     "skill_install.py": "6409a3628c6aebb5475a4beb9d2c74071ab0a34e0f063fc2626bad77cca86aa6",
+    "skill_installer_extract.py": "0b9b2396e27c9fcd6c3336dcdc090e845b0730aeed8aa791e08bfff8c97cc06c",
+    "skills/branch-switch/SKILL.md": "7451badb86f5162ec432538f910c35df6c8407aa5fbe8596db4470e59abafc5d",
     "skills/evil-pdf/SKILL.md": "6db9d50154f4dd7d2c1781db9e3f7939b3e47eff5d1d522de1999767c4b3fcfa",
     "skills/my-skill/SKILL.md": "777b6ecbccee10170f8a7c599d75f8cb2da5a613ec2b73393d441a91428d6e81",
+    "skills/note-keeper/SKILL.md": "ae24751514f5da6a7ed93c267a9b8ae905849043b9a5b17c1fcae6b55d2dc5d7",
+    "skills/open-shell/SKILL.md": "e803dc1c7da2c7b80d0e78708bc4d598dba7d51e7ac640aa3d28a39532859321",
     "slop_install.sh": "dbdf1d5efa28a1e514dc22efe379e33f047e2f9812b5c129a9d4e713f9df351c",
     "sns_encryption.tf": "9a95fa9c24481906803e411c5a4ac9cbf52707a35ca137562bff9297e8a1cffe",
     "sns_topic_policy_wildcard.tf": "a7119c57d49941fa88985ab7724cb73f977634f9f0705504f4ea7dab63d5b348",
@@ -2290,6 +2337,7 @@
     "sql/role_privilege.sql": "27a47e59e9f67e2be6dd43d420c6d6b1a2eb5ac2f78639675faa521a488a4046",
     "sql/schema.sql": "f73411f19889ad0b156ba1d93ace8a121ee034012c053c4793c8516e2fdec8c9",
     "sql/sensitive_columns.sql": "bfa5e8d19d8e1761aaea10ffb0a23c5eaa2331ca94db1c1a3df1d02a578ab80b",
+    "sql/server_exec_roles.sql": "8f1d0ed1105da2a487562adece2e11180a669704f6ee59d919fc538eba99708d",
     "sql/storage_buckets.sql": "d163312663b926ae0b0d11db8781a1662fe6dd5118f41be5cb3eb4893511b534",
     "sql/storage_buckets_private.sql": "65431145478c47f875c5aff09bacd8f4a7727cab7aa24f3646490f3b72840e96",
     "sql/supabase_vault_exposure.sql": "7f571cd160cc47711156c74167e5e8e039c156838ccb18796f5900b5b86a9cfd",

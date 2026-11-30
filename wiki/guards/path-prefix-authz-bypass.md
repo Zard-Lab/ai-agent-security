@@ -113,11 +113,13 @@ happens to extend an existing prefix) and easy to miss in review, because the co
   helper that internally uses `startswith()` isn't textually visible at the call site —
   the guard only sees the direct `.startswith(` call, not through function-call
   resolution.
-- **Tuple argument / wrapped receiver**: `_STARTSWITH`'s operand classes exclude
-  parentheses, so the multi-root `requested_path.startswith((root_a, root_b))` tuple
-  form and a wrapped receiver `os.path.normpath(requested_path).startswith(base_dir)`
-  are missed. Widening the arg class to tolerate one level of nesting is a natural
-  follow-up if these shapes show up in the field (deferred from the #303 review).
+- **Tuple argument**: the multi-root `requested_path.startswith((root_a, root_b))` tuple form
+  is still missed. Calls nested up to two levels inside the receiver or argument
+  (`str(resolved).startswith(str(self._root.resolve()))`,
+  `os.path.realpath(p).startswith(os.path.realpath(base_dir))`) are inspected: transparent
+  wrappers (`str`, `Path`, `realpath`, `abspath`, `normpath`, `resolve`...) are looked through
+  for the path vocabulary. Mined from GHSA-qrjx-72xx-xhmh. `os.path.join(root, "")` is
+  suppressed like `+ os.sep`.
 - **Compound receiver names without a separator**: `_PATH_RECEIVER` needs the path
   keyword at a `.`/`_` boundary or the start of the name, so `dirpath` (the `os.walk()`
   loop-variable idiom) and `pathname` don't match (deferred from the #303 review).

@@ -9,7 +9,7 @@ ECR repositories are encrypted at rest by default using AES256 with an AWS-owned
 the account has no visibility into or control over it. Container images can embed
 secrets, private source, or proprietary model weights; a repository without an explicit
 `encryption_configuration { encryption_type = "KMS" }` block has no independently
-auditable key for that data. CWE-320 (Key Management Errors), OWASP:A02.
+auditable key for that data. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 Sourced from checkov's `ECRRepositoryEncrypted` check (`CKV_AWS_136`, a
 `BaseResourceValueCheck` requiring `encryption_configuration/[0]/encryption_type ==
@@ -52,7 +52,7 @@ _DYNAMIC_ENC_CONFIG_BLOCK = re.compile(
 _ENCRYPTION_TYPE_KMS = re.compile(r'\bencryption_type\s*=\s*"KMS"')
 _PRAGMA = re.compile(r"#\s*security:\s*allow-ecr-non-kms-encryption")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-1394"]
 
 
 class EcrRepositoryNotKmsEncryptedGuard(Guard):

@@ -5,7 +5,7 @@ description: "Customer-managed KMS key without rotation enabled."
 timestamp: "2026-07-15T13:36:23+08:00"
 guard_id: "kms-key-rotation-not-enabled"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02", "SOC2:CC6.1"]
+standards: ["CWE-324", "OWASP:A02", "SOC2:CC6.1"]
 ---
 
 # Customer-managed KMS key without rotation enabled
@@ -23,7 +23,7 @@ ever compromised. A leaked key, an over-broad IAM grant on the key, or a misissu
 to a compromised principal decrypts *everything* that key ever touched, not just data
 encrypted after the compromise. Anyone who reaches the key (via IAM, a snapshot restore
 path, or a supply-chain compromise of a principal holding `kms:Decrypt`) inherits the
-entire historical blast radius. CWE-320 (Key Management Errors), OWASP:A02
+entire historical blast radius. CWE-324 (Use of a Key Past its Expiration Date), OWASP:A02
 (Cryptographic Failures / insecure design).
 
 ## Why it's often introduced
@@ -74,7 +74,7 @@ attribute fires exactly like an explicit `false`.
    (checked against the comment-only view of the body text, #424, since the pragma itself is a
    comment).
 6. Severity: `medium`. Rule id: `kms-key-rotation-not-enabled/missing-rotation`.
-   Standards: `["OWASP:A02", "CWE-320"]`.
+   Standards: `["OWASP:A02", "CWE-324"]`.
 
 ### Deliberate divergence from real checkov
 
@@ -135,6 +135,6 @@ rotating. This is a presence-based, source-only check.
 # Citations
 
 [1] agentsec checklist item `7-kms-key-rotation-not-enabled` (§7)
-[2] CWE-320
+[2] CWE-324
 [3] OWASP:A02
 [4] SOC2:CC6.1

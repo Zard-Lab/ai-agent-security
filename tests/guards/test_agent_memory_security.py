@@ -374,3 +374,48 @@ def test_redis_bare_call_in_a_comment_silent(tmp_path: Path) -> None:  # type: i
     )
     rules = {f.rule for f in _guard().run(tmp_path, _prof(tmp_path))}
     assert "agent-memory/redis-no-tls" not in rules
+
+
+# ---------------------------------------------------------------------------
+# Chat-history method sinks and mem0 clients (the LangChain `add_*message` methods and mem0 `.add`)
+# ---------------------------------------------------------------------------
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "chat_history.add_user_message(user_input)",
+        "history.add_message(HumanMessage(content=user_input))",
+        "message_history.add_messages([user_message])",
+        "conversation_memory.save_context({'input': user_input}, {'output': out})",
+        "mem0_client.add(user_message)",
+        "mem0.add(user_input)",
+    ],
+)
+def test_ams_write_fires_on_history_methods_and_mem0(tmp_path: Path, line: str) -> None:  # type: ignore[name-defined]
+    (tmp_path / "m.py").write_text(f"import redis\n{line}\n", encoding="utf-8")
+    assert len([f for f in _ams_run(tmp_path) if "unsanitized" in f.rule]) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # Assistant / system turns and sanitized input are not an unsanitized user write.
+        "history.add_message(AIMessage(content=reply))",
+        "history.add_message(SystemMessage(content=prompt_text))",
+        "chat_history.add_user_message(sanitized_input)",
+        "mem0_client.add(validated_message)",
+        # A scoped mem0 call is agent-memory-user-scope's territory, not a second finding here.
+        "mem0_client.add(messages, user_id=DEFAULT_USER_ID)",
+        "mem0.add(user_input, user_id=uid)",
+        # A receiver that is not memory-ish stays silent, as does a non-mem0 client's `add`.
+        "ledger.add_user_message(user_input)",
+        "client.add(user_message)",
+        "analytics_client.add(user_message)",
+    ],
+)
+def test_ams_write_silent_on_safe_history_and_non_memory_receivers(tmp_path: Path, line: str) -> None:  # type: ignore[name-defined]
+    (tmp_path / "m.py").write_text(f"import redis\n{line}\n", encoding="utf-8")
+    assert [f for f in _ams_run(tmp_path) if "unsanitized" in f.rule] == []

@@ -13,7 +13,7 @@ during that window. `purge_protection_enabled` is the attribute that closes that
 opt-in and defaults to `false` if never set. Without it, a compromised or over-privileged
 identity (or an operator fat-fingering a Terraform apply/CLI command) can purge the vault with
 no recovery path: every secret, signing key, and certificate it held is gone for good.
-CWE-320 (Key Management Errors), OWASP:A04 (Insecure Design).
+CWE-1188 (Initialization of a Resource with an Insecure Default), OWASP:A04 (Insecure Design).
 
 Sourced from checkov's `KeyVaultEnablesPurgeProtection` (`CKV_AZURE_110`), which has no
 override on `missing_block_result` — the default `FAILED` applies, so an omitted attribute
@@ -51,7 +51,7 @@ from .base import (
 _PURGE_PROTECTION_TRUE = re.compile(r"\bpurge_protection_enabled\s*=\s*true\b")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-azure-keyvault-purge-protection")
 
-_STANDARDS = ["OWASP:A05", "CWE-320"]
+_STANDARDS = ["OWASP:A05", "CWE-1188"]
 
 
 class AzureKeyvaultPurgeProtectionDisabledGuard(Guard):

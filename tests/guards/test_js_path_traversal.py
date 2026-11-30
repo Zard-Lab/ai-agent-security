@@ -414,3 +414,96 @@ def test_pragma_still_suppresses_a_code_anchored_sink(tmp_path: Path) -> None:
     # Both directions (PR #1131 round-1 L1): the shape fires without the pragma.
     assert len(_run_handler(tmp_path, sink + "\n")) == 1
     assert _run_handler(tmp_path, sink + "  // security: allow-js-path-traversal\n") == []
+
+
+_REMOTE_RULE = "js-path-traversal/remote-object-key-path"
+
+
+def _remote(tmp_path: Path, body: str) -> list[Finding]:
+    (tmp_path / "s3dir.ts").write_text(body, encoding="utf-8")
+    return JsPathTraversalGuard().run(tmp_path, mkprofile(tmp_path, features={"typescript"}))
+
+
+_S3_HEAD = (
+    "import * as fs from 'fs';\nimport * as path from 'path';\n"
+    "async function dl(client, tempDir) {\n"
+    "  const out = await client.send(new ListObjectsV2Command({ Bucket: 'b' }));\n"
+)
+
+
+def test_remote_key_joined_and_written_fires(tmp_path: Path) -> None:
+    # Mined from GHSA-88pr-878c-24wf (S3 directory loader).
+    findings = _remote(
+        tmp_path,
+        _S3_HEAD
+        + "  const keys = (out?.Contents ?? []).map((item) => item.Key!);\n"
+        "  for (const key of keys) {\n"
+        "    const filePath = path.join(tempDir, key);\n"
+        "    fs.writeFileSync(filePath, await body(key));\n"
+        "  }\n}\n",
+    )
+    assert [f.rule for f in findings] == [_REMOTE_RULE]
+
+
+def test_remote_key_loop_over_contents_and_inline_write_fires(tmp_path: Path) -> None:
+    # Bypass shapes: item.Key used directly, join passed straight into the write sink.
+    findings = _remote(
+        tmp_path,
+        _S3_HEAD
+        + "  for (const o of out.Contents) {\n"
+        "    fs.createWriteStream(path.join(tempDir, o.Key)).end(data);\n"
+        "  }\n}\n",
+    )
+    assert [f.rule for f in findings] == [_REMOTE_RULE]
+
+
+def test_remote_key_basename_or_safe_resolver_or_check_is_silent(tmp_path: Path) -> None:
+    assert _remote(
+        tmp_path,
+        _S3_HEAD
+        + "  const keys = (out?.Contents ?? []).map((item) => item.Key!);\n"
+        "  for (const key of keys) {\n"
+        "    const a = path.join(tempDir, path.basename(key));\n"
+        "    fs.writeFileSync(a, await body(key));\n"
+        "  }\n}\n",
+    ) == []
+    assert _remote(
+        tmp_path,
+        _S3_HEAD
+        + "  for (const o of out.Contents) {\n"
+        "    const filePath = getSafeFilePath(tempDir, o.Key);\n"
+        "    fs.writeFileSync(filePath, data);\n"
+        "  }\n}\n",
+    ) == []
+    assert _remote(
+        tmp_path,
+        _S3_HEAD
+        + "  for (const o of out.Contents) {\n"
+        "    const p = path.join(tempDir, o.Key);\n"
+        "    if (!path.resolve(p).startsWith(path.resolve(tempDir) + path.sep)) throw new Error('x');\n"
+        "    fs.writeFileSync(p, data);\n"
+        "  }\n}\n",
+    ) == []
+
+
+def test_remote_key_needs_a_listing_and_a_write(tmp_path: Path) -> None:
+    # `.Key` outside any remote listing, and a join that never reaches a write, stay silent.
+    assert _remote(
+        tmp_path,
+        "function f(e, dir) {\n  const p = path.join(dir, e.Key);\n  fs.writeFileSync(p, 'x');\n}\n",
+    ) == []
+    assert _remote(
+        tmp_path,
+        _S3_HEAD + "  for (const o of out.Contents) {\n    log(path.join(tempDir, o.Key));\n  }\n}\n",
+    ) == []
+
+
+def test_remote_key_pragma_silences(tmp_path: Path) -> None:
+    assert _remote(
+        tmp_path,
+        "// security: allow-js-path-traversal\n"
+        + _S3_HEAD
+        + "  for (const o of out.Contents) {\n"
+        "    fs.writeFileSync(path.join(tempDir, o.Key), data);\n"
+        "  }\n}\n",
+    ) == []

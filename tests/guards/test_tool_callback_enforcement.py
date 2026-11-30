@@ -1806,3 +1806,102 @@ def test_tc001_kwargs_unpack_beside_a_triple_quoted_argument_still_fires_without
     dict with no confirm-signal key must still fire."""
     findings = _tc001_kwargs_beside_triple_quoted_name(tmp_path, "middleware")
     assert any(f.rule == "tool-callback-enforcement/no-interrupt-before" for f in findings)
+
+
+# ---------------------------------------------------------------------------
+# Rule 6: preapproved-dangerous-tool-list
+# ---------------------------------------------------------------------------
+
+_PRE_RULE = "tool-callback-enforcement/preapproved-dangerous-tool-list"
+
+
+def _pre_findings(tmp_path: Path, name: str, body: str) -> list[Finding]:
+    f = tmp_path / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(body, encoding="utf-8")
+    findings = ToolCallbackEnforcementGuard().run(tmp_path, _llm_prof(tmp_path))
+    return [x for x in findings if x.rule == _PRE_RULE]
+
+
+def test_preapproved_yaml_block_list_fires(tmp_path: Path) -> None:
+    hits = _pre_findings(tmp_path, "agents.yaml", "roles:\n  ops:\n    approve:\n      - execute_command\n")
+    assert len(hits) == 1
+    assert hits[0].severity == "high"
+    assert hits[0].location.endswith("agents.yaml:3")
+
+
+def test_preapproved_yaml_flush_block_list_fires(tmp_path: Path) -> None:
+    hits = _pre_findings(tmp_path, "wf.yml", "approved_tools:\n- shell\n- read_file\n")
+    assert len(hits) == 1
+
+
+def test_preapproved_yaml_flow_list_and_quotes_fire(tmp_path: Path) -> None:
+    hits = _pre_findings(
+        tmp_path, "spec.yaml", "auto-approve-tools: [\"Read_File\", 'Bash']  # ok\n"
+    )
+    assert len(hits) == 1
+
+
+def test_preapproved_json_nested_fires(tmp_path: Path) -> None:
+    body = '{"job": {"approved_tools": ["shell", "delete_file"], "name": "x"}}'
+    hits = _pre_findings(tmp_path, "workflow.json", body)
+    assert len(hits) == 1
+    assert "delete_file" in hits[0].message and "shell" in hits[0].message
+
+
+def test_preapproved_python_kwarg_dict_key_and_constant_fire(tmp_path: Path) -> None:
+    body = (
+        'ALLOWED = ["python_repl", "search"]\n'
+        'agent = Agent(name="a", approve=["execute_command"])\n'
+        'cfg = {"approved_tools": ALLOWED}\n'
+        'job = {"pre_approved_tools": ("sudo",)}\n'
+    )
+    hits = _pre_findings(tmp_path, "agent_cfg.py", body)
+    assert len(hits) == 3
+
+
+def test_preapproved_safe_tools_only_is_silent(tmp_path: Path) -> None:
+    """FP-bait: a pre-approved list of read-only tools is the intended use."""
+    (tmp_path / "ok.yaml").write_text("approve: [read_file, search_web]\n", encoding="utf-8")
+    (tmp_path / "ok.json").write_text('{"approved_tools": ["read_file"]}', encoding="utf-8")
+    (tmp_path / "ok.py").write_text('Agent(approve=["search_web"])\n', encoding="utf-8")
+    findings = ToolCallbackEnforcementGuard().run(tmp_path, _llm_prof(tmp_path))
+    assert not any(f.rule == _PRE_RULE for f in findings)
+
+
+def test_preapproved_camelcase_editor_setting_is_silent(tmp_path: Path) -> None:
+    """FP-bait: camelCase `autoApprove` belongs to rule 5; key matching is exact snake_case."""
+    body = '{"cline.autoApprove": ["shell"], "autoApprove": ["bash"], "chat.autoApproveTools": ["exec"]}'
+    assert _pre_findings(tmp_path, ".vscode/settings.json", body) == []
+
+
+def test_preapproved_scalar_and_other_keys_are_silent(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text("approve: true\napprovers: [shell]\nreject: [bash]\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text(
+        'x = dict(approve=flag)\ny = {"approve": "shell"}\nz = {"approved": ["bash"]}\n',
+        encoding="utf-8",
+    )
+    findings = ToolCallbackEnforcementGuard().run(tmp_path, _llm_prof(tmp_path))
+    assert not any(f.rule == _PRE_RULE for f in findings)
+
+
+def test_preapproved_in_tests_dir_and_comments_is_silent(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "fixture.yaml").write_text("approve: [bash]\n", encoding="utf-8")
+    (tmp_path / "c.yaml").write_text("# approve: [bash]\nname: x\n", encoding="utf-8")
+    findings = ToolCallbackEnforcementGuard().run(tmp_path, _llm_prof(tmp_path))
+    assert not any(f.rule == _PRE_RULE for f in findings)
+
+
+def test_preapproved_pragma_suppresses(tmp_path: Path) -> None:
+    hits = _pre_findings(
+        tmp_path, "agents.yaml", "# security: allow-tool-callback\napprove: [execute_command]\n"
+    )
+    assert hits == []
+
+
+def test_preapproved_malformed_json_and_py_do_not_crash(tmp_path: Path) -> None:
+    (tmp_path / "bad.json").write_text('{"approve": [', encoding="utf-8")
+    (tmp_path / "bad.py").write_text("approve=[\n", encoding="utf-8")
+    findings = ToolCallbackEnforcementGuard().run(tmp_path, _llm_prof(tmp_path))
+    assert not any(f.rule == _PRE_RULE for f in findings)

@@ -24,7 +24,7 @@ malicious insider, or simply an operator running the wrong `az keyvault purge` /
 gives a *recovery window* after deletion; it does not stop a `purge` call from skipping that
 window entirely. `purge_protection_enabled` is the attribute that closes that gap, and — like
 several Azure resource security settings — it is opt-in, defaulting to `false` when never set.
-Standards: OWASP:A05 (Security Misconfiguration), CWE-320 (Key Management Errors).
+Standards: OWASP:A05 (Security Misconfiguration), CWE-1188 (Initialization of a Resource with an Insecure Default).
 
 ## Why this guard fits the stack
 
@@ -71,7 +71,7 @@ resource "azurerm_key_vault" "app" {
    requires an attacker/operator to actually reach and invoke `purge`, a narrower and more
    deliberate action than passively reading unencrypted storage). Rule id:
    `azure-keyvault-purge-protection-disabled/missing-purge-protection`. Standards:
-   `["OWASP:A05", "CWE-320"]`.
+   `["OWASP:A05", "CWE-1188"]`.
 
 ## When NOT to flag
 
@@ -130,7 +130,7 @@ is left to the reviewing maintainer per the repo's registry-canonical rule.
 ## Standards
 
 - OWASP:A05 (Security Misconfiguration)
-- CWE-320 (Key Management Errors)
+- CWE-1188 (Initialization of a Resource with an Insecure Default)
 
 ## Related guards
 

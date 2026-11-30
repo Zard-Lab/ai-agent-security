@@ -236,7 +236,7 @@ agentsec audit . --format sarif --out findings.sarif   # SARIF for GitHub code-s
 | `--fail-on {critical,high,medium,low,info}` | minimum severity that fails the run (default `high`) |
 | `--no-fail` | always exit 0 (report only) |
 | `--guards-only` | skip external scanners; run only the dependency-free guards (fast, hermetic) |
-| `--baseline FILE` | apply an [exception registry](#14-exceptions--baselines) (default: `./agentsec-exceptions.json` if present) |
+| `--baseline FILE` | apply an [exception registry](#14-exceptions--baselines) (default: `./agentsec-exceptions.json` if present); a FILE named here must exist and parse, or the run stops with exit 2 |
 | `--ingest KIND=PATH` | merge an [external report](#15-ingesting-external-reports) (repeatable) |
 | `--write-baseline FILE` | snapshot current findings as accepted exceptions so only NEW ones surface later |
 
@@ -298,7 +298,7 @@ agentsec trifecta .
 
 ## 8. `coverage` — checklist score card
 
-The machine-readable security checklist (604 items, versioned + sha-stamped into every report) rendered as
+The machine-readable security checklist (608 items, versioned + sha-stamped into every report) rendered as
 a per-section score card for your detected stack, plus your remaining manual to-do list.
 
 ```bash
@@ -493,6 +493,17 @@ Accept a finding with an **expiring** decision — no silent forever-ignores. Cr
 - `location` is exact **or** a prefix (`src/legacy/` accepts everything under it); omit to match anywhere.
 - `review_by` is the expiry — once it passes, the exception **lapses** and the finding re-surfaces (the
   report flags the lapse). Omit for no expiry.
+
+**A registry that cannot be read.** A file you name with `--baseline` is part of the run's input: if it
+is missing, is not valid UTF-8 JSON, or has no `exceptions` list, `audit`, `scan` and `live` stop with
+exit 2 and an error naming the file, rather than running as if no baseline was given (which would
+re-report every waived finding). `{"exceptions": []}` is a valid empty registry; an empty file is not. The auto-loaded
+`agentsec-exceptions.json` and `.agentsec/suppress.json` stay optional: when absent nothing is said,
+and when present but unreadable the run continues with a coverage notice in the report footer and the
+SARIF (`toolExecutionNotifications`) naming the file and why. A registry that loads but holds entries with neither a `rule` nor a
+`fingerprint` (they can never match) applies its other entries and adds a notice counting the ones it
+ignored; this applies to a `--baseline` FILE too, except that a `--baseline` FILE in which
+no entry is usable stops the run with exit 2, like an unreadable one.
 
 **Waivers that have gone dead.** When a waived finding is fixed at source — you fixed the code, or an
 agentsec upgrade retired a false positive — the waiver stops matching anything. The footer names it:
@@ -813,7 +824,8 @@ you `--exclude` or archive are left out.
 
 SARIF output (`--format sarif`) carries the **coverage** half of that disclosure — scanners not installed,
 tier-skipped, reduced or errored, and Python files that could not be parsed — as
-`toolExecutionNotifications`. The **waiver** half (suppressed counts,
+`toolExecutionNotifications`, as does an auto-loaded exception registry that is present but could not be
+read. The **waiver** half (suppressed counts,
 broad waivers, lapsed, unused) currently reaches the markdown/summary footer only; a SARIF-only CI run
 does not see it. Tracked as issue #708.
 
@@ -821,7 +833,7 @@ does not see it. Tracked as issue #708.
 
 | command | exit 0 | non-zero |
 |---|---|---|
-| `audit` / `live` / `scan` | no findings at/above `--fail-on` (or `--no-fail`) | findings hit the gate → exit 1 |
+| `audit` / `live` / `scan` | no findings at/above `--fail-on` (or `--no-fail`) | findings hit the gate → exit 1; `2` = the `--baseline` FILE is missing or unreadable (nothing was scanned) |
 | `ci add` | installed (or dry-run) cleanly | `1` = file conflict / N-A for stack; `2` = unknown component |
 | `detect` / `trifecta` / `doctor` / `coverage` / `report-gap` / `ci list` / `ci show` | always informational (0) | — |
 

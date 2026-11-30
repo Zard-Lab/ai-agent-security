@@ -5,7 +5,7 @@ access, or capability than it needs for its specific task. When combined with pr
 injection (LLM01), excessive agency turns a content-manipulation attack into host
 RCE, data exfiltration, or lateral movement.
 
-Five statically detectable patterns:
+Six statically detectable patterns:
 
   1. **`dangerous-tool-imported`** (HIGH): A known high-risk LangChain/langchain-
      experimental tool class is imported — `ShellTool`, `PythonREPLTool`,
@@ -46,7 +46,20 @@ Five statically detectable patterns:
      all. Sourced from `llmarmor/llmarmor`'s LLM08 "Excessive Agency" static rule
      (`src/llmarmor/rules/llm08_excessive_agency.py`).
 
-**Why HIGH?** All five patterns give a prompt-injection attacker a direct path to
+  6. **`filemanagement-toolkit-unscoped`** (HIGH / MEDIUM): an AST check on
+     `FileManagementToolkit(...)` (LangChain's read/write/copy/move/delete filesystem toolkit)
+     built with no `root_dir`, `root_dir=None`, or a `root_dir` of `/`, `~`, `Path.home()`,
+     `os.path.expanduser("~")` or another top-level system path (`/etc`, `/home`, `C:/`...).
+     Without a scoped `root_dir` every file operation is resolved against the whole filesystem,
+     so a prompt-injected agent can read `~/.ssh` or overwrite arbitrary files. HIGH when
+     `selected_tools` is absent (all tools) or names a write-capable tool (`write_file`,
+     `file_delete`, `move_file`, `copy_file`); MEDIUM when it is read-only or not a literal.
+     A scoped subdirectory (`root_dir=str(WORKDIR / "sandbox")`, `"/srv/agent/work"`) stays
+     silent, as does a call that unpacks `**kwargs` (root_dir may be inside). Aliased imports
+     and a module-level constant holding the root are resolved. Mined from agentic-radar's tool
+     registry, which lists the toolkit as the "File System" tool.
+
+**Why HIGH?** All six patterns give a prompt-injection attacker a direct path to
 RCE (patterns 1 and 3), unrestricted outbound network access (pattern 2), or the
 toolkit's/agent's full capability surface (patterns 4 and 5). The attacker's payload
 arrives through a retrieval source, a user message, or a third-party API response and
@@ -76,9 +89,11 @@ scoped (e.g. sandboxed REPL with no filesystem access, firewalled outbound netwo
 """
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
+from agentsec.astutil import safe_ast_parse
 from agentsec.detect import StackProfile
 from agentsec.findings import Finding
 
@@ -145,6 +160,120 @@ _WILDCARD_TOOLS_LITERAL = re.compile(
 )
 
 
+# FileManagementToolkit (langchain_community.agent_toolkits). `root_dir=None` (the default) leaves every
+# file operation unconfined; these `selected_tools` names can modify or remove files.
+_FM_TOOLKIT = "FileManagementToolkit"
+_FM_WRITE_TOOLS = frozenset({"write_file", "file_delete", "move_file", "copy_file"})
+_FM_UNSCOPED_ROOTS = frozenset({
+    "/", "~", "/home", "/root", "/etc", "/usr", "/var", "/bin", "/sbin", "/opt", "/lib", "/sys",
+    "/proc", "/boot", "/dev", "/mnt", "/media", "/srv", "/users", "/private", "/system", "/library",
+    "/volumes", "c:", "c:/", "c:/users", "c:/windows", "c:/program files",
+})
+
+
+def _fm_root_is_unscoped(value: str) -> bool:
+    norm = value.strip().replace("\\", "/")
+    if norm in ("~", "~/"):
+        return True
+    if len(norm) > 1:
+        norm = norm.rstrip("/")
+    return norm.lower() in _FM_UNSCOPED_ROOTS
+
+
+def _fm_string_constants(tree: ast.AST) -> dict[str, str]:
+    """Module-level `NAME = "literal"` assignments, so `root_dir=ROOT` resolves."""
+    out: dict[str, str] = {}
+    for node in getattr(tree, "body", []):
+        if (
+            isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+        ):
+            out[node.targets[0].id] = node.value.value
+    return out
+
+
+def _fm_toolkit_names(tree: ast.AST) -> set[str]:
+    """Local names bound to FileManagementToolkit (the class name plus any `import ... as alias`)."""
+    names = {_FM_TOOLKIT}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if a.name == _FM_TOOLKIT and a.asname:
+                    names.add(a.asname)
+    return names
+
+
+def _callee_name(call: ast.Call) -> str:
+    fn = call.func
+    if isinstance(fn, ast.Attribute):
+        return fn.attr
+    return fn.id if isinstance(fn, ast.Name) else ""
+
+
+def _fm_root_is_open(node: ast.expr, consts: dict[str, str]) -> bool:
+    """True when the root_dir expression is statically unscoped."""
+    if isinstance(node, ast.Constant):
+        if node.value is None:
+            return True
+        return isinstance(node.value, str) and _fm_root_is_unscoped(node.value)
+    if isinstance(node, ast.Name):
+        v = consts.get(node.id)
+        return v is not None and _fm_root_is_unscoped(v)
+    if isinstance(node, ast.Call):
+        name = _callee_name(node)
+        if name == "home":  # Path.home() / pathlib.Path.home()
+            return True
+        if name == "expanduser" and node.args:
+            arg = node.args[0]
+            return (
+                isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                and arg.value.strip() in ("~", "~/")
+            )
+        if name in ("str", "Path", "fspath") and len(node.args) == 1 and not node.keywords:
+            return _fm_root_is_open(node.args[0], consts)
+    return False
+
+
+def _fm_selected_tools(call: ast.Call) -> tuple[str, set[str]]:
+    """('absent'|'literal'|'dynamic', names)."""
+    for kw in call.keywords:
+        if kw.arg == "selected_tools":
+            v = kw.value
+            if isinstance(v, ast.Constant) and v.value is None:
+                return "absent", set()
+            if isinstance(v, (ast.List, ast.Tuple, ast.Set)) and all(
+                isinstance(e, ast.Constant) and isinstance(e.value, str) for e in v.elts
+            ):
+                return "literal", {str(e.value) for e in v.elts if isinstance(e, ast.Constant)}
+            return "dynamic", set()
+    return "absent", set()
+
+
+def _filemanagement_unscoped_calls(text: str, filename: Path) -> list[tuple[int, str]]:
+    """(lineno, severity) for every unscoped FileManagementToolkit(...) call in `text`."""
+    if _FM_TOOLKIT not in text:
+        return []
+    tree = safe_ast_parse(text, filename=filename)
+    if tree is None:
+        return []
+    names = _fm_toolkit_names(tree)
+    consts = _fm_string_constants(tree)
+    hits: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or _callee_name(node) not in names:
+            continue
+        if any(kw.arg is None for kw in node.keywords):  # **kwargs: root_dir may be inside
+            continue
+        root = next((kw.value for kw in node.keywords if kw.arg == "root_dir"), None)
+        if root is not None and not _fm_root_is_open(root, consts):
+            continue
+        mode, selected = _fm_selected_tools(node)
+        risky = mode == "absent" or bool(selected & _FM_WRITE_TOOLS)
+        hits.append((node.lineno, "high" if risky else "medium"))
+    return hits
+
+
 class AgentToolOverpermissionGuard(Guard):
     id = "agent-tool-overpermission"
     title = "LLM agent granted excessive tool permissions"
@@ -156,12 +285,20 @@ class AgentToolOverpermissionGuard(Guard):
     # agent_tools.py: ShellTool import (dangerous-tool-imported), allow_dangerous_requests=True
     # (allow-dangerous-requests), @agent.tool + subprocess.run (subprocess-in-agent-tool),
     # tools=mail_toolkit.get_tools() (unscoped-toolkit-load), tools=["*"] (wildcard-tools-literal).
-    canary_plant = CanaryPlant(expects=frozenset({
+    # filemanagement_toolkit.py (own file): FileManagementToolkit(root_dir="/") -> filemanagement-toolkit-unscoped.
+    canary_plant = CanaryPlant(files={
+        "filemanagement_toolkit.py": (
+            "from langchain_community.agent_toolkits import FileManagementToolkit\n"
+            "\n"
+            "fs_toolkit = FileManagementToolkit(root_dir=\"/\")\n"
+        ),
+    }, expects=frozenset({
         "agent-tool-overpermission/dangerous-tool-imported",
         "agent-tool-overpermission/allow-dangerous-requests",
         "agent-tool-overpermission/subprocess-in-agent-tool",
         "agent-tool-overpermission/unscoped-toolkit-load",
         "agent-tool-overpermission/wildcard-tools-literal",
+        "agent-tool-overpermission/filemanagement-toolkit-unscoped",
     }))
 
     def applies(self, profile: StackProfile) -> bool:
@@ -188,6 +325,37 @@ class AgentToolOverpermissionGuard(Guard):
         out += self._check_subprocess_in_tool(root, files)
         out += self._check_unscoped_toolkit_load(root, files)
         out += self._check_wildcard_tools_literal(root, files)
+        out += self._check_filemanagement_unscoped(root, files)
+        return out
+
+    def _check_filemanagement_unscoped(
+        self, root: Path, files: list[tuple[Path, str]]
+    ) -> list[Finding]:
+        out: list[Finding] = []
+        for f, text in files:
+            for lineno, severity in _filemanagement_unscoped_calls(text, f):
+                out.append(Finding(
+                    check_id=self.id,
+                    severity="high" if severity == "high" else "medium",
+                    title="FileManagementToolkit has no scoped root_dir (whole-filesystem agent access)",
+                    location=f"{rel(root, f)}:{lineno}",
+                    message=(
+                        "`FileManagementToolkit(...)` is built with no `root_dir`, or with a root of "
+                        "`/`, `~` or another system path, so every file tool resolves against the whole "
+                        "filesystem. A prompt-injected agent can read credentials (`~/.ssh`, `.env`, "
+                        "cloud config) and, when write tools are enabled (`write_file`, `file_delete`, "
+                        "`move_file`, `copy_file`, or `selected_tools` left unset), modify or delete "
+                        "arbitrary files."
+                    ),
+                    remediation=(
+                        "Pass `root_dir=` a dedicated sandbox directory, and set `selected_tools=` to "
+                        "the read-only subset (`read_file`, `list_directory`, `file_search`) unless the "
+                        "task needs writes. Suppress with `# security: allow-dangerous-agent-tool` only "
+                        "when the process itself is confined (container or chroot)."
+                    ),
+                    rule="agent-tool-overpermission/filemanagement-toolkit-unscoped",
+                    standards=list(_STANDARDS),
+                ))
         return out
 
     def _check_dangerous_import(

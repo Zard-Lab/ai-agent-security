@@ -19,7 +19,7 @@ def test_azure_keyvault_key_no_expiration_flags_missing_attribute(tmp_path: Path
     assert len(findings) == 1
     assert findings[0].rule == "azure-keyvault-key-no-expiration/missing-expiration-date"
     assert findings[0].severity == "medium"
-    assert findings[0].standards == ["OWASP:A02", "CWE-320"]
+    assert findings[0].standards == ["OWASP:A02", "CWE-324"]
 
 
 def test_azure_keyvault_key_no_expiration_silent_when_set(tmp_path: Path) -> None:

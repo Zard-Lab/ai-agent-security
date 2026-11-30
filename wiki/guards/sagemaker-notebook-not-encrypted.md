@@ -5,7 +5,7 @@ description: "SageMaker notebook instance without a customer-managed encryption 
 timestamp: "2026-10-25T10:00:00+08:00"
 guard_id: "sagemaker-notebook-not-encrypted"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02"]
+standards: ["CWE-1394", "OWASP:A02"]
 ---
 
 # SageMaker notebook instance without a customer-managed encryption key
@@ -27,7 +27,7 @@ staged on it.
 That puts it in the default-key family (`ecr-repository-not-kms-encrypted`,
 `cloudwatch-log-group-not-kms-encrypted`, `secrets-manager-default-kms`), distinct from the
 no-encryption-at-all family (`ebs-volume-not-encrypted`, `efs-file-system-not-encrypted`), and
-it carries that family's mapping: CWE-320 (Key Management Errors), OWASP:A02. An earlier
+it carries that family's mapping: CWE-1394 (Use of Default Cryptographic Key), OWASP:A02. An earlier
 version mapped it to CWE-311 (Missing Encryption), which overclaimed (PR #1162 round-1 M9).
 
 ## Why this guard fits the stack
@@ -61,7 +61,7 @@ source).
 4. Inline opt-out: `# security: allow-sagemaker-unencrypted` anywhere in the block.
 5. Severity: `medium`, the same as the other default-key guards it sits with.
    Rule id: `sagemaker-notebook-not-encrypted/missing-kms-key`. Standards:
-   `["OWASP:A02", "CWE-320"]`.
+   `["OWASP:A02", "CWE-1394"]`.
 
 ## When NOT to flag
 
@@ -79,7 +79,7 @@ source).
 | `test_sagemaker_notebook_not_encrypted_pragma_silences` | Suppress pragma → silent. |
 | `test_sagemaker_notebook_not_encrypted_comment_does_not_suppress_finding` | A commented `# kms_key_id = ...` does NOT suppress a genuine finding. |
 | `test_sagemaker_notebook_not_encrypted_flags_empty_or_null_key` | `kms_key_id = ""` and `kms_key_id = null` fire like an omitted key. |
-| `test_sagemaker_notebook_not_encrypted_standards_are_default_key_family` | The finding maps to CWE-320 / OWASP:A02, not CWE-311. |
+| `test_sagemaker_notebook_not_encrypted_standards_are_default_key_family` | The finding maps to CWE-1394 / OWASP:A02, not CWE-311. |
 | `test_sagemaker_notebook_not_encrypted_applies_gate` / `test_sagemaker_notebook_not_encrypted_applies_with_terraform` | `applies()` gate. |
 
 ## Known bypasses
@@ -116,7 +116,7 @@ resource "aws_sagemaker_notebook_instance" "experiments" {
 # Citations
 
 [1] agentsec checklist item `7-sagemaker-notebook-not-encrypted` (§7)
-[2] CWE-320
+[2] CWE-1394
 [3] OWASP:A02
 [4] AWS, "Notebook instances, SageMaker AI jobs, and Endpoints" (encryption at rest),
 https://docs.aws.amazon.com/sagemaker/latest/dg/encryption-at-rest-nbi.html

@@ -16,7 +16,7 @@ independent control over, or audit trail for, who can decrypt the notebook's own
 training artifacts, and the credentials often staged on it. It belongs to the same
 default-key family as `ecr-repository-not-kms-encrypted`,
 `cloudwatch-log-group-not-kms-encrypted` and `secrets-manager-default-kms`, and carries their
-mapping and severity: CWE-320 (Key Management Errors), OWASP:A02 (PR #1162 round-1 M9 -- the
+mapping and severity: CWE-1394 (Use of Default Cryptographic Key), OWASP:A02 (PR #1162 round-1 M9 -- the
 earlier CWE-311 "Missing Encryption" mapping overclaimed).
 
 Sourced from checkov's `SageMakerNotebookEncryption` check (`CKV_AWS_32`, a
@@ -57,7 +57,7 @@ from .base import (
 _KMS_KEY_ID = re.compile(r'\bkms_key_id\s*=\s*(?!""|null\b)\S')
 _PRAGMA = re.compile(r"#\s*security:\s*allow-sagemaker-unencrypted")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-1394"]
 
 
 class SagemakerNotebookNotEncryptedGuard(Guard):

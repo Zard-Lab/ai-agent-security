@@ -110,6 +110,26 @@ app.get("/download/:filename", (req, res) => {
 8. **Severity / rule / standards** — fires **HIGH**, `rule = "js-path-traversal/tainted-fs-path"`,
    `standards = ["OWASP:A01", "CWE-22"]`.
 
+## Remote object keys as a taint source
+
+Second rule, `js-path-traversal/remote-object-key-path` (HIGH), mined from GHSA-88pr-878c-24wf.
+The names an S3 `ListObjectsV2` page, a blob listing, an SFTP/FTP directory listing or an archive
+entry list returns are chosen by whoever wrote the object, so `path.join(tempDir, key)` followed by a
+write lets `../../app/.env` escape the download directory. The request-taint rule cannot see it, because
+the key never touches `req.`/`params.`.
+
+- Gate: the file must also perform a remote listing (`listObjects[V2]`, `ListObjects[V2]Command`,
+  `listBlobs*`, `.Contents`, `getEntries(`, `sftp/ftp.list|readdir(`), so a stray `event.key` stays quiet.
+- Source: `x.Key`/`x.key`, or `entry|item|blob|object|obj|file` `.name|.path|.entryName`, plus names
+  bound from them (`const keys = ...map((o) => o.Key!)`, `for (const key of keys)`, `.forEach((k) => ...)`).
+- Sink: `path.join|resolve(base, <key>)` whose result (or the call inline) reaches a write
+  (`writeFile*`, `createWriteStream`, `appendFile*`, `mkdir*`, `copyFile*`, `rename*`, `unlink*`, `rm*`,
+  `outputFile`, `ensureDir`) within 30 lines.
+- Suppressed by: `path.basename(key)` or a `getSafe*/safe*/sanitize*` wrapper on the key, a nearby
+  `getSafe*`/`isPathInside`/`isWithin*`/`assertInside*` call, a separator-aware `.startsWith(...)`, a checked
+  `path.relative(...)`, or the file pragma.
+- Known gap: keys carried across functions or modules (the key is a parameter) are not followed.
+
 ## When NOT to flag
 
 - **Fully static path** — `fs.readFile("./config/app.json", cb)` — no tainted reference, silent.
@@ -133,6 +153,7 @@ app.get("/download/:filename", (req, res) => {
 | Test | What it checks |
 |---|---|
 | `test_flags_template_literal_interpolation` | `` fs.readFile(`./uploads/${req.params.filename}`, cb) `` fires HIGH |
+| `test_remote_key_*` | Remote-key rule: fires on the S3 loop and an inline write; silent on basename / getSafe / startsWith+sep, without a listing or a write, and with the pragma. |
 | `test_flags_concatenation` | `fs.createReadStream("/data/" + req.query.path)` fires |
 | `test_flags_write_sink` | `fs.writeFileSync` with a tainted template literal fires |
 | `test_silent_with_nearby_path_resolve_check` | a `path.resolve`/`.startsWith` containment check 2 lines above the sink silences it |

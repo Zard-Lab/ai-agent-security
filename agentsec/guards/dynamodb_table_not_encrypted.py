@@ -11,8 +11,7 @@ DynamoDB tables are encrypted at rest by default using an AWS-owned key (free, b
 account has no visibility into or control over it — no separate audit trail, no ability
 to restrict or revoke access to the key itself, no cross-account key-policy narrowing).
 A table holding session/user data without a customer-managed key means the account can't
-independently prove or control who can decrypt the table's storage layer. CWE-320 (Key
-Management Errors), OWASP:A02.
+independently prove or control who can decrypt the table's storage layer. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 Sourced from checkov's `DynamoDBTablesEncrypted` check (`CKV_AWS_119`, a `BaseResourceCheck`
 requiring `server_side_encryption[0].enabled == [True]` AND `kms_key_arn` both present;
@@ -57,7 +56,7 @@ _ENABLED_TRUE = re.compile(r"\benabled\s*=\s*true\b")
 _KMS_KEY_ARN = re.compile(r"\bkms_key_arn\s*=\s*\S")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-dynamodb-unencrypted")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-1394"]
 
 
 class DynamodbTableNotEncryptedGuard(Guard):

@@ -1157,6 +1157,9 @@ def _meta_lines(result: AuditResult, extra_meta: list[str]) -> list[str]:
     if (unparsed := result.unparsed_python_notice()) is not None:
         # #1001: a file the AST-based checks could not parse used to read exactly like a clean one.
         meta.append(f"_⚠ {unparsed[0]}:_ {unparsed[1]}")
+    # #1194: a present registry that could not be read applied no waivers, so the findings it
+    # would have accepted are back above; without this line they read as new findings.
+    meta.extend(f"_⚠ {note}_" for note in result.registry_notices())
     if result.guards_budget_exceeded:
         # #677: harder than every disclosure above — these guards were KILLED mid-run, so
         # their checks did not complete and the gate fails unconditionally (see _gate).
@@ -1493,6 +1496,44 @@ def _cmd_network(args: argparse.Namespace) -> int:
     return 0
 
 
+def _is_devnull(path: str) -> bool:
+    """`os.devnull` is the codebase's own spelling of "no registry". Compared case-folded, so a typed
+    `NUL` on Windows counts."""
+    return os.path.normcase(path) == os.path.normcase(os.devnull)
+
+
+def _baseline_error(args: argparse.Namespace) -> str | None:
+    """Why the explicit `--baseline FILE` cannot be used, or None when it can (or none was given).
+
+    #1194: a registry the user NAMED is part of the run's input, so a missing, unparseable or
+    wrongly shaped one is a could-not-run state (exit 2), not "no baseline". Running on would
+    re-report every waived finding: a red gate for the wrong reason, or a green advisory summary
+    full of findings that were already triaged. The implicit `./agentsec-exceptions.json` stays
+    lenient (absent is normal; present-but-unreadable is a coverage notice, see `audit()`).
+    `os.devnull` means "no registry" and is accepted as such (`_is_devnull`)."""
+    from agentsec.exceptions import read_exceptions
+
+    if not args.baseline or _is_devnull(args.baseline):
+        return None
+    loaded = read_exceptions(Path(args.baseline))
+    if loaded.status == "ok" and loaded.skipped and not loaded.exceptions:
+        # Readable, but every entry lacks a `rule` and a `fingerprint`: no waiver can apply, which
+        # is the same "ran as no baseline" state as an unreadable file. `{"exceptions": []}` (no
+        # entries at all) is still the valid empty registry.
+        why = ("its only entry has neither a `rule` nor a `fingerprint`" if loaded.skipped == 1 else
+               f"none of its {loaded.skipped} entries has a `rule` or a `fingerprint`")
+        return (f"agentsec: --baseline {args.baseline} could not be used: {why}. "
+                "No waivers would apply, so the scan was not run.")
+    if loaded.status == "ok":
+        return None
+    if loaded.status == "absent":
+        why = "not a regular file" if Path(args.baseline).exists() else "no such file"
+    else:
+        why = loaded.detail
+    return (f"agentsec: --baseline {args.baseline} could not be used: {why}. "
+            "No waivers would apply, so the scan was not run.")
+
+
 def _cmd_audit(args: argparse.Namespace) -> int:
     extra = _ingest_findings(args.ingest)
     baseline = Path(args.baseline) if args.baseline else None
@@ -1524,6 +1565,15 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     if args.write_baseline:
         from agentsec.exceptions import write_baseline
 
+        # The snapshot records every current finding unfiltered, so a --baseline beside it is never
+        # read. Same path = creating the baseline the gate will read (fine), and `os.devnull` already
+        # means "no registry"; any other one was probably meant to filter, and silently dropping it
+        # would hide that (#1194 review M3).
+        if (args.baseline and not _is_devnull(args.baseline)
+                and Path(args.baseline).resolve() != Path(args.write_baseline).resolve()):
+            print(f"agentsec: --baseline {args.baseline} is not read with --write-baseline: the new "
+                  "baseline records every current finding.", file=sys.stderr)
+
         raw = run_audit(repo, run_scanners=not args.guards_only,
                         exceptions_path=Path(os.devnull), extra_findings=extra,
                         excludes=args.exclude, changed_paths=changed_paths,
@@ -1544,6 +1594,12 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         n = write_baseline(raw.findings, Path(args.write_baseline), date.today())
         print(f"Wrote baseline with {n} accepted exception(s) → {args.write_baseline}")
         return 0
+
+    # After --write-baseline, which never reads the registry: `--baseline X --write-baseline X`
+    # is how a first baseline gets created at the path the gate will read (#1194).
+    if (err := _baseline_error(args)) is not None:
+        print(err, file=sys.stderr)
+        return 2
 
     tier, kev_on, epss_on = _resolve_network(args, repo)
     result = run_audit(repo, run_scanners=not args.guards_only,
@@ -1809,6 +1865,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     'just run it' entrypoint. Honors `--fail-on`/`--no-fail` so it is CI-usable too."""
     from agentsec.detect import detect
 
+    if (err := _baseline_error(args)) is not None:  # #1194: before any artifact is written
+        print(err, file=sys.stderr)
+        return 2
     repo = Path(args.path)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2023,6 +2082,9 @@ def _cmd_live(args: argparse.Namespace) -> int:
         run_zap,
     )
 
+    if (err := _baseline_error(args)) is not None:  # #1194: before a slow live scanner starts
+        print(err, file=sys.stderr)
+        return 2
     token = _resolve_api_token(args)
 
     if not any([args.target_url, args.db_url, args.schemathesis_url, args.jwt_url,
@@ -2366,7 +2428,8 @@ def _add_audit_args(p: argparse.ArgumentParser) -> None:
     _add_scanner_selection_args(p)
     p.add_argument(
         "--baseline", metavar="FILE",
-        help="Exception registry to apply (default: ./agentsec-exceptions.json if present)",
+        help="Exception registry to apply (default: ./agentsec-exceptions.json if present). "
+             "A FILE named here must exist and parse, or the run stops with exit 2",
     )
     p.add_argument(
         "--exclude", action="append", metavar="PATTERN",
@@ -2932,7 +2995,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_scan.add_argument(
         "--baseline", metavar="FILE",
-        help="Exception registry to apply (default: ./agentsec-exceptions.json if present)",
+        help="Exception registry to apply (default: ./agentsec-exceptions.json if present). "
+             "A FILE named here must exist and parse, or the run stops with exit 2",
     )
     p_scan.add_argument(
         "--ingest", action="append", metavar="KIND=PATH",

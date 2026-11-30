@@ -117,9 +117,9 @@ def test_sagemaker_notebook_not_encrypted_silent_on_reference_or_interpolated_ke
 
 def test_sagemaker_notebook_not_encrypted_standards_are_default_key_family(tmp_path: Path) -> None:
     # PR #1162 round-1 M9: AWS encrypts the volume with a system-managed key when `kms_key_id`
-    # is omitted, so this is a key-management finding (CWE-320), not missing encryption
+    # is omitted, so this is a default-key finding (CWE-1394), not missing encryption
     # (CWE-311) -- the same mapping as the ECR / CloudWatch / Secrets Manager default-key guards.
     findings = _sagemaker_findings(tmp_path, "")
     assert len(findings) == 1
-    assert findings[0].standards == ["OWASP:A02", "CWE-320"]
+    assert findings[0].standards == ["OWASP:A02", "CWE-1394"]
     assert findings[0].severity == "medium"

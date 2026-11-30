@@ -5,7 +5,7 @@ description: "ECR repository without KMS encryption."
 timestamp: "2026-08-16T09:29:01+08:00"
 guard_id: "ecr-repository-not-kms-encrypted"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02"]
+standards: ["CWE-1394", "OWASP:A02"]
 ---
 
 # ECR repository without KMS encryption
@@ -21,7 +21,7 @@ A Terraform `aws_ecr_repository` without an `encryption_configuration { encrypti
 the account has no independently auditable key for the images stored in it. Container
 images can embed secrets, private source, or proprietary model weights in a FastAPI +
 LLM/RAG deployment pipeline — a repository without a customer-managed CMK has no second
-control layer over who can decrypt that history. CWE-320 (Key Management Errors),
+control layer over who can decrypt that history. CWE-1394 (Use of Default Cryptographic Key),
 OWASP:A02.
 
 ## Why this guard fits the stack
@@ -56,7 +56,7 @@ Sourced from checkov's `ECRRepositoryEncrypted` check (`CKV_AWS_136`, a
 5. Severity: `medium` (data IS encrypted by default, just not with a customer-controlled
    key — same reasoning as `dynamodb-table-not-encrypted`). Rule id:
    `ecr-repository-not-kms-encrypted/missing-kms-encryption`. Standards:
-   `["OWASP:A02", "CWE-320"]`.
+   `["OWASP:A02", "CWE-1394"]`.
 
 ## When NOT to flag
 
@@ -99,5 +99,5 @@ outside Terraform uses KMS encryption. This is a presence-based, source-only che
 # Citations
 
 [1] agentsec checklist item `7-ecr-repository-not-kms-encrypted` (§7)
-[2] CWE-320
+[2] CWE-1394
 [3] OWASP:A02

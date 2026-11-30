@@ -34,10 +34,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from agentsec.findings import Finding, location_matches, sanitize_finding, strip_line_suffix
 
 DEFAULT_REGISTRY = "agentsec-exceptions.json"
+LOCAL_REGISTRY = ".agentsec/suppress.json"  # project-local, see load_local_exceptions
 # Default review_by window for write_baseline (`audit --write-baseline`, `ci add --with-baseline`):
 # an accepted baseline lapses after this many days and re-surfaces, forcing a deliberate re-review
 # rather than a forever-ignore. 30d keeps the re-review cadence tight; overridable per call via
@@ -356,25 +358,75 @@ class ExceptionOutcome:
         return out
 
 
-def load_exceptions(path: Path) -> list[Exception_]:
+# Why a registry did or did not load (#1194). Only "ok" applies waivers. "absent" and "unreadable"
+# both apply none, and before this they were the same `[]`: an explicit `--baseline` that was
+# mistyped or half-edited ran as "no baseline", with every waived finding back and nothing saying why.
+RegistryStatus = Literal["ok", "absent", "unreadable"]
+
+
+@dataclass(frozen=True)
+class LoadedRegistry:
+    status: RegistryStatus
+    exceptions: list[Exception_] = field(default_factory=list)
+    detail: str = ""          # why an "unreadable" file could not be used, for the report
+    skipped: int = 0          # entries with neither `rule` nor `fingerprint`: they can never match
+
+
+def read_exceptions(path: Path) -> LoadedRegistry:
+    """Load an exception registry and say whether it is usable (`status == "ok"`) or why not.
+
+    The mirror of `drift.read_snapshot`, with one difference: a non-UTF-8 file is "unreadable"
+    here, not a crash. A registry only ever removes findings, so a file that cannot be decoded
+    applies none and the findings stay visible; the callers turn the status into a hard error
+    (an explicit `--baseline`) or a coverage notice (the implicit registries), never into silence.
+    `{}`, a non-list `exceptions` and an empty or whitespace-only file are unreadable too;
+    `{"exceptions": []}` is the valid empty registry."""
     if not path.is_file():
-        return []
+        return LoadedRegistry("absent")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return []
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:  # a ValueError, not an OSError: caught on its own
+        return LoadedRegistry("unreadable", detail="not UTF-8 text")
+    except OSError as err:
+        return LoadedRegistry("unreadable", detail=f"could not be read ({err.strerror or type(err).__name__})")
+    if not text.strip():
+        # Strict, unlike `merge_exceptions`' fresh start: that one is about to WRITE the file, while a
+        # reader that took a truncated-to-nothing registry as "no waivers" is the #1194 failure again.
+        return LoadedRegistry("unreadable", detail='the file is empty (an empty registry is {"exceptions": []})')
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as err:
+        return LoadedRegistry(
+            "unreadable", detail=f"not valid JSON ({err.msg} at line {err.lineno}, column {err.colno})"
+        )
+    if not isinstance(data, dict):
+        return LoadedRegistry("unreadable", detail="the top level is not a JSON object")
+    raw = data.get("exceptions")
+    if not isinstance(raw, list):
+        return LoadedRegistry(
+            "unreadable", detail="no `exceptions` list" if raw is None else "`exceptions` is not a list"
+        )
     out: list[Exception_] = []
-    for e in data.get("exceptions", []) if isinstance(data, dict) else []:
-        # A usable exception needs a `rule` OR a `fingerprint` to match on.
-        if isinstance(e, dict) and (e.get("rule") or e.get("fingerprint")):
-            out.append(Exception_(
-                rule=str(e.get("rule") or ""),
-                location=str(e.get("location") or ""),
-                reason=str(e.get("reason") or ""),
-                review_by=str(e.get("review_by") or ""),
-                fingerprint=str(e.get("fingerprint") or ""),
-            ))
-    return out
+    skipped = 0
+    for e in raw:
+        # A usable exception needs a `rule` OR a `fingerprint` to match on. One without either
+        # matches nothing, so it is ignored, and counted so the report can say so.
+        if not (isinstance(e, dict) and (e.get("rule") or e.get("fingerprint"))):
+            skipped += 1
+            continue
+        out.append(Exception_(
+            rule=str(e.get("rule") or ""),
+            location=str(e.get("location") or ""),
+            reason=str(e.get("reason") or ""),
+            review_by=str(e.get("review_by") or ""),
+            fingerprint=str(e.get("fingerprint") or ""),
+        ))
+    return LoadedRegistry("ok", out, skipped=skipped)
+
+
+def load_exceptions(path: Path) -> list[Exception_]:
+    """The usable waivers in `path`: none when it is absent or unreadable (`read_exceptions` says which)."""
+    return read_exceptions(path).exceptions
 
 
 def apply_exceptions(
@@ -443,10 +495,15 @@ def load_local_exceptions(repo_root: Path) -> list[Exception_]:
     file can't become the silent forever-ignore the global Tier-A entries are
     allowed to be.
     """
-    exceptions = load_exceptions(repo_root / ".agentsec" / "suppress.json")
-    for e in exceptions:
+    return read_local_exceptions(repo_root).exceptions
+
+
+def read_local_exceptions(repo_root: Path) -> LoadedRegistry:
+    """`load_local_exceptions` with its load status, for `audit()`'s unreadable-registry notice."""
+    loaded = read_exceptions(repo_root / LOCAL_REGISTRY)
+    for e in loaded.exceptions:
         e.local = True
-    return exceptions
+    return loaded
 
 
 def write_baseline(findings: list[Finding], path: Path, today: date, ttl_days: int = DEFAULT_TTL_DAYS) -> int:

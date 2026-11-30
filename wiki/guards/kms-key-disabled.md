@@ -77,7 +77,6 @@ key-management) checklist item alongside the other checkov-sourced Terraform gua
 ## Standards
 
 - OWASP:A05 (Security Misconfiguration)
-- CWE-320 (Key Management Errors)
 
 ## Related guards
 

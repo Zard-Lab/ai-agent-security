@@ -5,7 +5,7 @@ description: "Secrets Manager secret without a customer-managed KMS key."
 timestamp: "2026-08-16T09:29:01+08:00"
 guard_id: "secrets-manager-default-kms"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02"]
+standards: ["CWE-1394", "OWASP:A02"]
 ---
 
 # Secrets Manager secret without a customer-managed KMS key
@@ -22,7 +22,7 @@ policy is controlled by AWS, not the account — there is no way to write a narr
 add a deny condition, or audit access to the key independently of the secret's own IAM
 policy. A customer-managed CMK adds a second, independently auditable control point for
 what is often the single most sensitive resource type in a stack (database passwords, API
-keys, LLM provider credentials). CWE-320 (Key Management Errors), OWASP:A02.
+keys, LLM provider credentials). CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 ## Why this guard fits the stack
 
@@ -60,7 +60,7 @@ source).
 4. Inline opt-out: `# security: allow-secrets-manager-default-kms` anywhere in the block.
 5. Severity: `medium` (encrypted by default, just not with a customer-controlled key).
    Rule id: `secrets-manager-default-kms/default-aws-managed-key`. Standards:
-   `["OWASP:A02", "CWE-320"]`.
+   `["OWASP:A02", "CWE-1394"]`.
 
 ## When NOT to flag
 
@@ -111,5 +111,5 @@ presence-based, source-only check.
 # Citations
 
 [1] agentsec checklist item `7-secrets-manager-default-kms` (§7)
-[2] CWE-320
+[2] CWE-1394
 [3] OWASP:A02

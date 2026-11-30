@@ -9,7 +9,7 @@ A customer-managed `aws_kms_key` that never rotates its key material means the s
 cryptographic key protects data indefinitely — the longer a single key is used, the
 larger the blast radius if it is ever compromised (a leaked key, an over-broad IAM grant,
 a misissued grant to a compromised principal all decrypt everything the key ever touched,
-not just data encrypted after the compromise). CWE-320 (Key Management Errors), OWASP:A04.
+not just data encrypted after the compromise). CWE-324 (Use of a Key Past its Expiration Date), OWASP:A04.
 
 Sourced from checkov's `KMSRotation` check (`CKV_AWS_7`), a `BaseResourceValueCheck` whose
 default `missing_block_result` is FAILED — an omitted `enable_key_rotation` attribute fires
@@ -61,7 +61,7 @@ _ROTATION_TRUE = re.compile(r"\benable_key_rotation\s*=\s*true\b")
 _CMKS_VALUE = re.compile(r"\bcustomer_master_key_spec\s*=\s*\"([^\"]*)\"")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-kms-key-rotation")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-324"]
 
 
 class KmsKeyRotationNotEnabledGuard(Guard):

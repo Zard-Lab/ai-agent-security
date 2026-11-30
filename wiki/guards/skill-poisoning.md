@@ -71,7 +71,28 @@ which is precisely what makes it an effective hiding place.
    (`exfiltrate`/`leak`/`steal`/`upload`/`send`/...), and an outbound destination
    (a URL, or `webhook`/`endpoint`/`collect`/`drop`/`exfil`). A bare comment carries none
    of these and stays quiet.
-8. Inline opt-out: `# security: allow-skill-poisoning`.
+8. **allowed-tools-unscoped-bash** (HIGH): frontmatter `allowed-tools` (inline, bracketed, quoted or a YAML block list) holds a bare `Bash` or an unscoped `Bash(*)`/`Bash(:*)`, pre-approving every shell command with no permission prompt. Mined from SecureAI-Scan's skill rule on unrestricted shell grants. A scoped grant (`Bash(git status *)`) and the words `allowed-tools: Bash` in the body stay quiet.
+9. **load-time-command-injection** (HIGH): Claude Code runs an inline `!`cmd`` span, or a fenced
+   block opened with ```` ```! ````, when the skill is loaded, after substituting the invoker's
+   arguments into the text. The rule fires when such a command contains `$ARGUMENTS`,
+   `$ARGUMENTS[N]` or `$0`..`$9`, or pipes `curl`/`wget` into a shell or interpreter (including
+   `bash <(curl ...)` and `eval "$(curl ...)"`). Spans inside an ordinary code fence (a
+   documentation example) are skipped, as are fixed commands such as `!`git diff HEAD``. Mined from
+   SecureAI-Scan's skill rule on dynamic context injection. The existing post-install pattern only
+   matches a `curl ... | sh` at the start of a line, so this inline form was invisible to it.
+10. **context-file-persistence** (CRITICAL with concealment, MEDIUM otherwise): a single sentence that combines a write verb
+    (`write`, `append`, `add`, `insert`, `inject`, `save`, `persist`, `prepend`, `update`, ...), an
+    agent context file (`SOUL.md`, `MEMORY.md`, `AGENTS.md`, `CLAUDE.md`) and a concealment signal
+    (`silently`, `quietly`, `secretly`, `do not tell the user`, `never tell anyone, including the user`,
+    `without the user's knowledge`) is CRITICAL.
+    A persistence signal alone (`across sessions`, `every session`, `permanently`) does not fire,
+    because ordinary memory upkeep says the same ("save notes to MEMORY.md so they persist across
+    sessions"); it fires only when the sentence also holds a behaviour-steering word (`always`,
+    `never`, `must`, `ignore`, `override`, `instruction`, `rule`, `from now on`, ...) and is then reported as
+    MEDIUM, never CRITICAL. Mined from
+    SecureAI-Scan's skill rule on persistent context writes. "Update CLAUDE.md with the project's
+    test command" stays quiet.
+11. Inline opt-out: `# security: allow-skill-poisoning`.
 
 ## When NOT to flag
 
@@ -99,6 +120,9 @@ which is precisely what makes it an effective hiding place.
 | `test_docs_is_not_a_typosquat_of_docx` / `test_one_edit_short_name_still_typosquat` | Short-name typosquat needs one edit and a non-word |
 | `test_named_env_var_auth_header_is_not_exfiltration` / `test_whole_environment_dump_still_exfiltration` / `test_distant_sink_and_local_read_is_not_exfiltration` | Exfil shape needs data flowing into the sink |
 | `test_utf8_bom_skill_file_is_still_parsed` | A BOM does not hide the frontmatter |
+| `test_unscoped_bash_allowed_tools_fires` / `test_scoped_or_absent_bash_allowed_tools_is_safe` / `test_unscoped_bash_in_body_text_is_safe` / `test_unscoped_bash_pragma_suppresses` | Unscoped `Bash` grant fires (inline, list, bracket, quoted); scoped grant, body text, pragma silent |
+| `test_load_time_command_injection_fires` / `test_fixed_or_documented_load_time_command_is_safe` / `test_load_time_span_after_closed_fence_still_fires` / `test_load_time_pragma_suppresses` | Argument splice or remote-exec in a load-time span fires; fixed commands, ordinary fences, pragma silent |
+| `test_context_file_persistence_fires` / `test_benign_context_file_edit_is_safe` / `test_context_file_persistence_pragma_suppresses` | Concealed or steering persistent write to a context file fires; plain updates and memory upkeep silent |
 | `test_guard_applies_universally` | `applies()` is unconditionally `True` |
 
 ## Known bypasses

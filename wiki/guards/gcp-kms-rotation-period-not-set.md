@@ -5,7 +5,7 @@ description: "GCP KMS crypto key without a rotation period."
 timestamp: "2026-07-15T13:32:13+08:00"
 guard_id: "gcp-kms-rotation-period-not-set"
 checklist_section: ["7"]
-standards: ["CWE-320", "OWASP:A02", "SOC2:CC6.1"]
+standards: ["CWE-324", "OWASP:A02", "SOC2:CC6.1"]
 ---
 
 # GCP KMS crypto key without a rotation period
@@ -23,8 +23,7 @@ automatically — the same key version stays in use indefinitely. If that key ve
 ever leaked or compromised (an over-broad IAM grant, an insider, a misconfigured
 service account), every ciphertext ever produced under it, past and future, is exposed
 until someone notices and rotates manually. checkov's own `CKV_GCP_43`
-(`GoogleKMSRotationPeriod.py`) exists specifically to catch this. CWE-320 (Key
-Management Errors), OWASP:A02 (Cryptographic Failures).
+(`GoogleKMSRotationPeriod.py`) exists specifically to catch this. CWE-324 (Use of a Key Past its Expiration Date), OWASP:A02 (Cryptographic Failures).
 
 Asymmetric keys (`purpose = "ASYMMETRIC_SIGN"` / `"ASYMMETRIC_DECRYPT"`) are excluded:
 GCP KMS does not support automatic rotation for asymmetric key purposes at all, so
@@ -128,7 +127,7 @@ checklist wiring are handled separately).
 ## Standards
 
 - OWASP:A02 (Cryptographic Failures)
-- CWE-320 (Key Management Errors)
+- CWE-324 (Use of a Key Past its Expiration Date)
 
 ## Related guards
 
@@ -142,6 +141,6 @@ checklist wiring are handled separately).
 # Citations
 
 [1] agentsec checklist item `7-gcp-kms-rotation-period-not-set` (§7)
-[2] CWE-320
+[2] CWE-324
 [3] OWASP:A02
 [4] SOC2:CC6.1

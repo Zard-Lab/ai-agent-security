@@ -17,7 +17,7 @@ the volume is still encrypted, with an AWS-managed key: this is NOT a missing-en
 finding. The gap is key control, the same default-key family as
 `sagemaker-notebook-not-encrypted`, `ecr-repository-not-kms-encrypted` and
 `secrets-manager-default-kms`: the account has no independent control over, or audit trail
-for, who can decrypt the endpoint's data. CWE-320 (Key Management Errors), OWASP:A02.
+for, who can decrypt the endpoint's data. CWE-1394 (Use of Default Cryptographic Key), OWASP:A02.
 
 Mined from KICS's `sagemaker_endpoint_configuration_encryption_disabled` query (KICS rates it
 HIGH; MEDIUM here, matching the sibling notebook guard, because AWS-managed encryption is on
@@ -53,7 +53,7 @@ from .base import (
 _KMS_KEY_ARN = re.compile(r'\bkms_key_arn\s*=\s*(?!""|null\b)\S')
 _PRAGMA = re.compile(r"#\s*security:\s*allow-sagemaker-endpoint-unencrypted")
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-1394"]
 
 
 def _top_level_kms_key_set(view: str) -> bool:

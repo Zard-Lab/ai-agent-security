@@ -287,8 +287,23 @@ All four patterns appear in tutorials and quick-start examples, so they are comm
    greedy match, so it can't skip past an intervening unrelated key. First match wins per file
    (one finding per settings file is enough signal; the file itself is the remediation unit).
 
-5. **Pragma** — `# security: allow-tool-callback` anywhere in a file silences all five checks
-   for that file (per-file, not repo-wide) — including Rule 5's settings-file scan.
+   **Rule 6 (`preapproved-dangerous-tool-list`) — pre-approval lists in specs and code.** A
+   third surface: YAML/JSON agent or workflow specs anywhere in the repo (test, fixture and example
+   trees skipped) plus the Python files rules 1-4 already read. The key must be EXACTLY one of
+   `approve`, `approved_tools`, `auto_approve_tools`, `pre_approved_tools`, `approved_actions`
+   (`-` folded to `_`; matched case-sensitively as written, so camelCase editor keys like
+   `autoApprove` stay with Rule 5) and its list must contain one of `execute_command`, `shell`,
+   `bash`, `exec`, `delete_file`, `write_file`, `python_repl`, `code_interpreter`, `sudo`
+   (case-insensitive). JSON is parsed and walked; YAML has no runtime parser dependency here, so
+   the inline `[a, b]` flow list and the block `- item` list (indented, or flush with the key) are
+   read line by line with comments stripped; Python is read with the AST (a keyword argument or a
+   string dict key holding a literal list, or a module-level constant holding one). A scalar
+   (`approve: true`), a list of safe tools, or a file under `tests/` stays silent. Mined from the
+   agent-threat-rules rule on a pre-approved tool list accepted from a job payload (PraisonAI).
+   Not built: a pydantic request field named `approved_tools`; a bare field is not a defect.
+
+5. **Pragma** — `# security: allow-tool-callback` anywhere in a file silences all six checks
+   for that file (per-file, not repo-wide) — including Rule 5's settings-file scan and Rule 6.
 
 6. **Severities, rule IDs, and standards:**
    - `tool-callback-enforcement/no-interrupt-before` — MEDIUM — LLM06, A01
@@ -296,6 +311,7 @@ All four patterns appear in tutorials and quick-start examples, so they are comm
    - `tool-callback-enforcement/tool-credential-env-access` — MEDIUM — LLM02, A01
    - `tool-callback-enforcement/explicit-approval-disabled` — HIGH — LLM06, A01
    - `tool-callback-enforcement/trust-config-wildcard-bypass` — HIGH — LLM06, A01
+   - `tool-callback-enforcement/preapproved-dangerous-tool-list` — HIGH — LLM06, A01, ASI02
 
 ## When NOT to flag
 
@@ -401,6 +417,10 @@ approval mechanism is documented and in place.
 | `test_tool_credential_env_one_finding_per_tool_with_two_leaks` | A tool returning two credentials gives one finding, not two at one anchor (#425) |
 | `test_tool_credential_env_consuming_tool_after_a_hit_stays_silent` | A tool consuming a credential in place after a leaking tool stays silent (FP-bait for the #425 widening) |
 | `test_tool_callback_per_file_pragma_still_scopes_to_its_file` | The per-file pragma silences only its own file; the other file keeps all three rules' findings (#425) |
+| `test_preapproved_yaml_block_list_fires` / `test_preapproved_yaml_flush_block_list_fires` / `test_preapproved_yaml_flow_list_and_quotes_fire` | Block, flush and flow YAML lists naming a dangerous tool fire |
+| `test_preapproved_json_nested_fires` / `test_preapproved_python_kwarg_dict_key_and_constant_fire` | Nested JSON, Python kwargs, dict keys and a constant-held list fire |
+| `test_preapproved_safe_tools_only_is_silent` / `test_preapproved_camelcase_editor_setting_is_silent` / `test_preapproved_scalar_and_other_keys_are_silent` | FP-bait: read-only tools, `autoApprove`, scalars, near-miss key names |
+| `test_preapproved_in_tests_dir_and_comments_is_silent` / `test_preapproved_pragma_suppresses` / `test_preapproved_malformed_json_and_py_do_not_crash` | Test trees, comments, pragma, malformed input |
 
 ## Known bypasses
 

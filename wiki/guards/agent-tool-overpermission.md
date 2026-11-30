@@ -12,7 +12,7 @@ standards: ["OWASP-LLM:LLM05", "OWASP-LLM:LLM06"]
 
 **Guard ID:** `agent-tool-overpermission`
 **Module:** `agentsec/guards/agent_tool_overpermission.py`
-**Severity:** HIGH (all five checks)
+**Severity:** HIGH (the first five checks); HIGH or MEDIUM (`filemanagement-toolkit-unscoped`)
 **Standards:** OWASP-LLM:LLM06
 
 ## Threat
@@ -53,7 +53,8 @@ same trifecta-architecture signal, not a claim that this guard is the only LLM06
 
 ## Detection design
 
-Five independent checks, each emitting at most one finding:
+Six independent checks. The first five each emit at most one finding; check 6 reports every
+unscoped call, each at its own line:
 
 ### 1. `dangerous-tool-imported` (HIGH)
 
@@ -266,6 +267,36 @@ full tool surface is exposed to a successful prompt injection — but reached vi
 explicit, hardcoded configuration choice rather than an unfiltered dynamic call,
 which if anything signals *more* deliberate intent to grant unrestricted access.
 
+### 6. `filemanagement-toolkit-unscoped` (HIGH / MEDIUM)
+
+**Signal (AST, not regex):** a `FileManagementToolkit(...)` call (LangChain's read, write, copy,
+move and delete filesystem toolkit) whose `root_dir` is missing, `None`, or statically a whole-
+filesystem root: `"/"`, `"~"`, `Path.home()`, `os.path.expanduser("~")`, or a top-level system
+path (`/etc`, `/home`, `/root`, `/usr`, `/var`, `C:/`, ...). Aliased imports
+(`... import FileManagementToolkit as FMT`), attribute calls (`agent_toolkits.FileManagementToolkit()`)
+and a module-level string constant holding the root are resolved.
+
+**Severity:** HIGH when `selected_tools` is absent (every tool is enabled) or names a
+write-capable tool (`write_file`, `file_delete`, `move_file`, `copy_file`); MEDIUM when the unscoped
+toolkit is limited to read-only tools or `selected_tools` is not a literal.
+
+```python
+# Fires (HIGH):
+fs = FileManagementToolkit()
+fs = FileManagementToolkit(selected_tools=["write_file", "file_delete"])
+# Fires (MEDIUM):
+fs = FileManagementToolkit(root_dir="/", selected_tools=["read_file"])
+
+# Silent:
+fs = FileManagementToolkit(root_dir=str(WORKDIR / "sandbox"), selected_tools=["read_file"])
+fs = FileManagementToolkit(**cfg)   # root_dir may be inside the unpacked mapping
+```
+
+**Why:** without a scoped `root_dir` the agent's file tools resolve against the whole filesystem,
+so a prompt injection can read credentials under the home directory or overwrite and delete
+arbitrary files. Mined from agentic-radar's tool registry, which lists the toolkit as the
+"File System" tool.
+
 ## Detection scope
 
 The guard walks `python_scan_dirs()` (src, app, api, agentsec, etc. — the standard
@@ -274,7 +305,7 @@ the file list to each sub-check.
 
 ## Severity rationale
 
-All five patterns are HIGH because they provide a direct path from a successful
+The first five patterns are HIGH because they provide a direct path from a successful
 prompt injection to either RCE, unrestricted network access, or the agent's/toolkit's
 full capability surface. The combination of tool-registration and shell capability in
 one file is the amplification factor — without registered tool access, a prompt
@@ -295,6 +326,8 @@ injection cannot escape the model's output.
 | Bare assignment `tools = toolkit.get_tools()` **then filtered on a later line** (`tools = [t for t in tools if …]` reassigning the same name before it reaches `tools=`) | Fires (FP) | Accepted false positive. The check is line-local (per `splitlines()`) with no cross-statement lookahead, matching the KISS/regex design of every check in this file. The inline-filter idiom (`tools = [t for t in toolkit.get_tools() if …]`) is correctly silent; only the rarer assign-raw-then-reassign-filtered form trips it. Remedy: filter inline, or suppress with the pragma |
 | `tools=["*"]` with a sibling `allowed_tools=[...]` kwarg in the same call | Fires (by design, not a bug) | See `wildcard-tools-literal`'s "Design decision" note above — a literal wildcard is unconditional; no library convention lets a sibling kwarg narrow it, so this check does not attempt cross-argument suppression |
 | `tools: list[str] = ["*"]` (type-annotated assignment) | No (FN) | The regex requires `[:=]` immediately before the wildcard list; a type annotation inserts tokens between the colon and the value. Same regex-only-no-dataflow limitation as the rest of this guard |
+| `FileManagementToolkit(root_dir=<variable set elsewhere / from config>)` | No (FN) | Only literals, module-level string constants, `Path.home()` and `expanduser("~")` are resolved; a root computed at runtime is treated as scoped to avoid noise |
+| `FileManagementToolkit` constructed in a file that fails to parse | No (FN) | The check is AST-based and skips unparseable files |
 | `tools=["*", "extra"]` or other multi-element lists containing `"*"` | No (by design) | Only the exact single-element wildcard list is treated as the "grant everything" idiom; a mixed list reads as an (unusual) explicit enumeration, out of scope for this check |
 
 ## Checklist items flipped
@@ -330,6 +363,12 @@ injection cannot escape the model's output.
 | `test_agent_tool_overpermission_silent_for_named_tool_list_not_wildcard` | `tools=["search", "calculator"]` → no findings (not the wildcard idiom) |
 | `test_agent_tool_overpermission_flags_wildcard_tools_dict_colon_form` | `"tools": ["*"]` dict/kwarg-colon form fires |
 | `test_agent_tool_overpermission_pragma_silences_wildcard_tools_literal` | Pragma silences the new check too |
+| `test_filemanagement_no_root_dir_all_tools_is_high` / `test_filemanagement_write_tools_no_root_is_high` | No `root_dir` with all or write-capable tools fires HIGH |
+| `test_filemanagement_root_slash_is_flagged` / `test_filemanagement_home_and_system_roots_are_flagged` | `/`, `~`, `expanduser`, `Path.home()`, `/etc`, `None` all fire |
+| `test_filemanagement_read_only_unscoped_is_medium` | Unscoped but read-only is MEDIUM |
+| `test_filemanagement_aliased_import_and_constant_root_still_fire` / `test_filemanagement_attribute_call_fires` | Bypass variants: alias, constant root, attribute call |
+| `test_filemanagement_scoped_root_is_silent` / `test_filemanagement_kwargs_unpack_is_silent` | FP-bait: scoped subdirectory, `**kwargs` |
+| `test_filemanagement_mention_in_comment_or_string_is_silent` / `test_filemanagement_pragma_silences` / `test_filemanagement_unparseable_file_does_not_crash` | Comments, pragma, syntax errors |
 
 # Citations
 

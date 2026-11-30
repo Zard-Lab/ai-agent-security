@@ -41,7 +41,7 @@ _ROTATION_TRUE = re.compile(r'"?EnableKeyRotation"?\s*:\s*true\b', re.IGNORECASE
 _KEY_SPEC_VALUE = re.compile(r'"?KeySpec"?\s*:\s*["\']?([A-Za-z0-9_]+)["\']?')
 _PRAGMA = "security: allow-kms-key-rotation"
 
-_STANDARDS = ["OWASP:A02", "CWE-320"]
+_STANDARDS = ["OWASP:A02", "CWE-324"]
 
 
 class CfnKmsKeyRotationNotEnabledGuard(Guard):
