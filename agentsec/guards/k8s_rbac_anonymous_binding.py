@@ -13,7 +13,8 @@ This guard targets a DIFFERENT manifest family than the other `k8s-*` guards in 
 provides, since RBAC bindings carry a `subjects` list, never a pod spec).
 
 Fires CRITICAL once per RBAC binding manifest document whose `subjects` block contains
-`system:anonymous`. See `agentsec/k8s.py`'s module docstring for the document-scoped precision
+`system:anonymous` / `system:unauthenticated`, and separately (rule `subject-is-system-masters`)
+when it names the `system:masters` group, which the API server hard-wires to cluster-admin. See `agentsec/k8s.py`'s module docstring for the document-scoped precision
 tradeoff (no per-container path precision, no PyYAML).
 
     subjects:
@@ -35,9 +36,44 @@ from .base import CanaryPlant, Guard, iter_files, pragma_present, read, rel, str
 # `system:unauthenticated` is the *group* every unauthenticated request belongs to — binding to
 # either is the identical authentication bypass (kubesec flags both).
 _ANONYMOUS_NAME = re.compile(
-    r"^\s*name:\s*['\"]?system:(anonymous|unauthenticated)['\"]?\s*$", re.IGNORECASE,
+    r"^\s*(?:-\s*)?name:\s*['\"]?system:(anonymous|unauthenticated)['\"]?\s*$", re.IGNORECASE,
 )
+# `system:masters` is the built-in group the API server maps to cluster-admin and that bypasses
+# RBAC authorization entirely (it is hard-wired, not granted through a role), so a binding naming it
+# as a subject is almost always a leaked or hand-built break-glass credential path. Mined from
+# Kyverno's `restrict-binding-system-groups`. Matched only inside the `subjects` block and only on
+# the exact subject name, so `metadata.name: system:masters-reader` (or a binding merely named
+# `system:masters`) stays silent. The `-\s*` tolerates the `- name: ...` first-key list form.
+_MASTERS_NAME = re.compile(r"^\s*(?:-\s*)?name:\s*['\"]?system:masters['\"]?\s*$", re.IGNORECASE)
+_MASTERS_INLINE = re.compile(r"\bname:\s*['\"]?system:masters['\"]?\s*[,}\]]", re.IGNORECASE)
+_SUBJECTS_KEY = re.compile(r"^(?P<indent>\s*)subjects:\s*(?P<inline>.*)$")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-k8s-rbac-anonymous-binding")
+
+
+def _subject_lines(lines: list[str]) -> list[str]:
+    """Lines inside each `subjects:` block (block-list form), plus an inline flow-style
+    `subjects: [{...}]` value if present."""
+    found: list[str] = []
+    i, n = 0, len(lines)
+    while i < n:
+        m = _SUBJECTS_KEY.match(lines[i])
+        i += 1
+        if not m:
+            continue
+        inline = m.group("inline").strip()
+        if inline:
+            found.append(inline)
+            continue
+        base = len(m.group("indent"))
+        while i < n:
+            line = lines[i]
+            if line.strip():
+                indent = len(line) - len(line.lstrip())
+                if indent < base or (indent == base and not line.lstrip().startswith("-")):
+                    break
+                found.append(line)
+            i += 1
+    return found
 
 
 class K8sRbacAnonymousBindingGuard(Guard):
@@ -64,8 +100,25 @@ class K8sRbacAnonymousBindingGuard(Guard):
                 "  name: cluster-admin\n"
                 "  apiGroup: rbac.authorization.k8s.io\n"
             ),
+            "k8s-rbac-system-masters-binding.yaml": (
+                "apiVersion: rbac.authorization.k8s.io/v1\n"
+                "kind: ClusterRoleBinding\n"
+                "metadata:\n"
+                "  name: canary-masters-binding\n"
+                "subjects:\n"
+                "- kind: Group\n"
+                "  name: system:masters\n"
+                "  apiGroup: rbac.authorization.k8s.io\n"
+                "roleRef:\n"
+                "  kind: ClusterRole\n"
+                "  name: view\n"
+                "  apiGroup: rbac.authorization.k8s.io\n"
+            ),
         },
-        expects=frozenset({"k8s-rbac-anonymous-binding/subject-is-system-anonymous"}),
+        expects=frozenset({
+            "k8s-rbac-anonymous-binding/subject-is-system-anonymous",
+            "k8s-rbac-anonymous-binding/subject-is-system-masters",
+        }),
     )
 
     def applies(self, profile: StackProfile) -> bool:
@@ -76,31 +129,64 @@ class K8sRbacAnonymousBindingGuard(Guard):
         for f in iter_files(root, (".yaml", ".yml")):
             for doc in k8s_rbac_binding_documents(read(f)):
                 lines = strip_hash_comments(doc).splitlines()
-                if not any(_ANONYMOUS_NAME.match(line) for line in lines):
+                has_anonymous = any(_ANONYMOUS_NAME.match(line) for line in lines)
+                has_masters = any(
+                    _MASTERS_NAME.match(line) or _MASTERS_INLINE.search(line)
+                    for line in _subject_lines(lines)
+                )
+                if not (has_anonymous or has_masters):
                     continue
                 if pragma_present(_PRAGMA, doc, dialect="yaml"):
                     continue
-                out.append(
-                    Finding(
-                        check_id=self.id,
-                        severity="critical",
-                        title="RBAC binding grants a role to an anonymous/unauthenticated subject",
-                        location=f"{rel(root, f)}",
-                        message=(
-                            "This ClusterRoleBinding/RoleBinding's `subjects` list includes "
-                            "`system:anonymous` or `system:unauthenticated` — the role it binds is "
-                            "granted to ANYONE who can reach the API server, authenticated or not. "
-                            "This defeats authentication entirely, not just over-authorization."
-                        ),
-                        remediation=(
-                            "Remove the `system:anonymous`/`system:unauthenticated` subject. "
-                            "Bind the role to a specific "
-                            "ServiceAccount, User, or Group instead. Suppress a reviewed, "
-                            "intentional case (e.g. a deliberately public health-check endpoint "
-                            "role) with `# security: allow-k8s-rbac-anonymous-binding`."
-                        ),
-                        rule="k8s-rbac-anonymous-binding/subject-is-system-anonymous",
-                        standards=["OWASP:A01", "CIS:Kubernetes"],
+                if has_anonymous:
+                    out.append(
+                        Finding(
+                            check_id=self.id,
+                            severity="critical",
+                            title=(
+                                "RBAC binding grants a role to an anonymous/unauthenticated subject"
+                            ),
+                            location=f"{rel(root, f)}",
+                            message=(
+                                "This ClusterRoleBinding/RoleBinding's `subjects` list includes "
+                                "`system:anonymous` or `system:unauthenticated` — the role it "
+                                "binds is granted to ANYONE who can reach the API server, "
+                                "authenticated or not. This defeats authentication entirely, not "
+                                "just over-authorization."
+                            ),
+                            remediation=(
+                                "Remove the `system:anonymous`/`system:unauthenticated` subject. "
+                                "Bind the role to a specific ServiceAccount, User, or Group "
+                                "instead. Suppress a reviewed, intentional case (e.g. a "
+                                "deliberately public health-check endpoint role) with "
+                                "`# security: allow-k8s-rbac-anonymous-binding`."
+                            ),
+                            rule="k8s-rbac-anonymous-binding/subject-is-system-anonymous",
+                            standards=["OWASP:A01", "CIS:Kubernetes"],
+                        )
                     )
-                )
+                if has_masters:
+                    out.append(
+                        Finding(
+                            check_id=self.id,
+                            severity="critical",
+                            title="RBAC binding names the system:masters group as a subject",
+                            location=f"{rel(root, f)}",
+                            message=(
+                                "This ClusterRoleBinding/RoleBinding's `subjects` list includes "
+                                "the `system:masters` group. That group is hard-wired to "
+                                "unrestricted cluster-admin by the API server and bypasses RBAC "
+                                "authorization entirely, so binding it hands out an "
+                                "unrevokable super-user path."
+                            ),
+                            remediation=(
+                                "Remove the `system:masters` subject. Bind a purpose-scoped role "
+                                "to a specific User, Group or ServiceAccount instead. Suppress a "
+                                "reviewed break-glass case with "
+                                "`# security: allow-k8s-rbac-anonymous-binding`."
+                            ),
+                            rule="k8s-rbac-anonymous-binding/subject-is-system-masters",
+                            standards=["OWASP:A01", "CIS:Kubernetes"],
+                        )
+                    )
         return out

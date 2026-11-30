@@ -411,3 +411,153 @@ def test_pragma_comment_reaches_only_its_own_document(tmp_path: Path) -> None:
     manifest = doc.format(name="a", tail="  # security: allow-k8s-rbac-dangerous-verb") + "---\n" + doc.format(name="b", tail="")
     findings = _run(tmp_path, manifest)
     assert len([f for f in findings if f.rule == _ESCALATE_RULE]) == 1
+
+
+# --- nodes/proxy ---------------------------------------------------------------------
+
+_NODES_PROXY_RULE = "k8s-rbac-dangerous-verb/nodes-proxy"
+
+
+def _clusterrole(rule: str) -> str:
+    return (
+        "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\n"
+        f"metadata:\n  name: r\nrules:\n{rule}"
+    )
+
+
+def test_nodes_proxy_fires_for_any_verb(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole('- apiGroups: [""]\n  resources: ["nodes/proxy"]\n  verbs: ["get"]\n'),
+    )
+    matches = [f for f in findings if f.rule == _NODES_PROXY_RULE]
+    assert len(matches) == 1
+    assert matches[0].severity == "high"
+
+
+def test_nodes_proxy_block_list_and_mixed_resources_fire(tmp_path: Path) -> None:
+    # Indirect forms: block-style lists, apiGroups omitted, proxy among other resources.
+    findings = _run(
+        tmp_path,
+        _clusterrole(
+            "- apiGroups:\n  - ''\n  resources:\n  - nodes\n  - nodes/proxy\n  verbs:\n  - get\n"
+        ),
+    )
+    assert any(f.rule == _NODES_PROXY_RULE for f in findings)
+
+
+def test_nodes_metrics_and_stats_stay_silent(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole(
+            '- apiGroups: [""]\n  resources: ["nodes", "nodes/metrics", "nodes/stats"]\n'
+            '  verbs: ["get", "list", "watch"]\n'
+        ),
+    )
+    assert not any(f.rule == _NODES_PROXY_RULE for f in findings)
+
+
+def test_nodes_proxy_in_non_core_group_stays_silent(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole(
+            '- apiGroups: ["example.io"]\n  resources: ["nodes/proxy"]\n  verbs: ["get"]\n'
+        ),
+    )
+    assert not any(f.rule == _NODES_PROXY_RULE for f in findings)
+
+
+def test_nodes_proxy_pragma_opt_out(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole(
+            '- apiGroups: [""]\n  resources: ["nodes/proxy"]\n'
+            '  verbs: ["get"]  # security: allow-k8s-rbac-dangerous-verb\n'
+        ),
+    )
+    assert not any(f.rule == _NODES_PROXY_RULE for f in findings)
+
+
+# --- secrets list/watch without resourceNames -----------------------------------------
+
+_SECRETS_RULE = "k8s-rbac-dangerous-verb/secrets-list-watch-unscoped"
+
+
+def test_secrets_list_unscoped_fires_medium(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole('- apiGroups: [""]\n  resources: ["secrets"]\n  verbs: ["list"]\n'),
+    )
+    matches = [f for f in findings if f.rule == _SECRETS_RULE]
+    assert len(matches) == 1
+    assert matches[0].severity == "medium"
+
+
+def test_secrets_watch_and_wildcard_verbs_fire(tmp_path: Path) -> None:
+    for i, verbs in enumerate(('["get", "watch"]', '["*"]')):
+        d = tmp_path / str(i)
+        d.mkdir()
+        findings = _run(
+            d,
+            _clusterrole(f'- apiGroups: [""]\n  resources: ["pods", "secrets"]\n  verbs: {verbs}\n'),
+        )
+        assert any(f.rule == _SECRETS_RULE for f in findings), verbs
+
+
+def test_secrets_get_only_stays_silent(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole('- apiGroups: [""]\n  resources: ["secrets"]\n  verbs: ["get"]\n'),
+    )
+    assert not any(f.rule == _SECRETS_RULE for f in findings)
+
+
+def test_secrets_scoped_by_resource_names_stays_silent(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole(
+            '- apiGroups: [""]\n  resources: ["secrets"]\n  resourceNames: ["my-tls"]\n'
+            '  verbs: ["get", "list", "watch"]\n'
+        ),
+    )
+    assert not any(f.rule == _SECRETS_RULE for f in findings)
+
+
+def test_secrets_in_other_group_or_app_namespace_role_stays_silent(tmp_path: Path) -> None:
+    other = tmp_path / "o"
+    other.mkdir()
+    findings = _run(
+        other,
+        _clusterrole('- apiGroups: ["example.io"]\n  resources: ["secrets"]\n  verbs: ["list"]\n'),
+    )
+    assert not any(f.rule == _SECRETS_RULE for f in findings)
+    app = tmp_path / "a"
+    app.mkdir()
+    findings = _run(
+        app,
+        "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\n"
+        "metadata:\n  name: r\n  namespace: my-app\nrules:\n"
+        '- apiGroups: [""]\n  resources: ["secrets"]\n  verbs: ["list"]\n',
+    )
+    assert not any(f.rule == _SECRETS_RULE for f in findings)
+
+
+def test_secrets_list_in_kube_system_role_fires(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\n"
+        "metadata:\n  name: r\n  namespace: kube-system\nrules:\n"
+        '- apiGroups: [""]\n  resources: ["secrets"]\n  verbs: ["list"]\n',
+    )
+    assert any(f.rule == _SECRETS_RULE for f in findings)
+
+
+def test_secrets_pragma_opt_out(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        _clusterrole(
+            '- apiGroups: [""]\n  resources: ["secrets"]\n'
+            '  verbs: ["list"]  # security: allow-k8s-rbac-dangerous-verb\n'
+        ),
+    )
+    assert not any(f.rule == _SECRETS_RULE for f in findings)

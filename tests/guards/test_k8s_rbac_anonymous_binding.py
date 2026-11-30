@@ -99,3 +99,68 @@ def test_k8s_rbac_anonymous_binding_pragma_opt_out(tmp_path: Path) -> None:
 def test_k8s_rbac_anonymous_binding_not_applicable_without_k8s_feature() -> None:
     prof = mkprofile(Path("/tmp"), features={"docker"})
     assert K8sRbacAnonymousBindingGuard().applies(prof) is False
+
+
+def _binding(subjects: str, name: str = "b") -> str:
+    return (
+        "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\n"
+        f"metadata:\n  name: {name}\nsubjects:\n{subjects}"
+        "roleRef:\n  kind: ClusterRole\n  name: view\n  apiGroup: rbac.authorization.k8s.io\n"
+    )
+
+
+def test_k8s_rbac_system_masters_fires(tmp_path: Path) -> None:
+    (tmp_path / "b.yaml").write_text(
+        _binding("- kind: Group\n  name: system:masters\n  apiGroup: rbac.authorization.k8s.io\n"),
+        encoding="utf-8",
+    )
+    findings = K8sRbacAnonymousBindingGuard().run(tmp_path, _k8s_prof(tmp_path))
+    assert [f.rule for f in findings] == ["k8s-rbac-anonymous-binding/subject-is-system-masters"]
+    assert findings[0].severity == "critical"
+
+
+def test_k8s_rbac_system_masters_first_key_and_flow_forms_fire(tmp_path: Path) -> None:
+    a = tmp_path / "a"
+    a.mkdir()
+    (a / "b.yaml").write_text(
+        _binding("- name: 'system:masters'\n  kind: Group\n"), encoding="utf-8"
+    )
+    assert len(K8sRbacAnonymousBindingGuard().run(a, _k8s_prof(a))) == 1
+    b = tmp_path / "b"
+    b.mkdir()
+    (b / "b.yaml").write_text(
+        "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\n"
+        "metadata:\n  name: b\nsubjects: [{kind: Group, name: system:masters}]\n"
+        "roleRef: {kind: ClusterRole, name: view, apiGroup: rbac.authorization.k8s.io}\n",
+        encoding="utf-8",
+    )
+    assert len(K8sRbacAnonymousBindingGuard().run(b, _k8s_prof(b))) == 1
+
+
+def test_k8s_rbac_system_masters_lookalike_names_stay_silent(tmp_path: Path) -> None:
+    # metadata.name and a different subject name must not trip the subject-name match.
+    (tmp_path / "b.yaml").write_text(
+        _binding(
+            "- kind: Group\n  name: system:masters-reader\n  apiGroup: rbac.authorization.k8s.io\n",
+            name="system:masters",
+        ),
+        encoding="utf-8",
+    )
+    assert K8sRbacAnonymousBindingGuard().run(tmp_path, _k8s_prof(tmp_path)) == []
+
+
+def test_k8s_rbac_anonymous_first_key_form_fires(tmp_path: Path) -> None:
+    (tmp_path / "b.yaml").write_text(
+        _binding("- name: system:anonymous\n  kind: User\n"), encoding="utf-8"
+    )
+    assert len(K8sRbacAnonymousBindingGuard().run(tmp_path, _k8s_prof(tmp_path))) == 1
+
+
+def test_k8s_rbac_system_masters_pragma_opt_out(tmp_path: Path) -> None:
+    (tmp_path / "b.yaml").write_text(
+        _binding(
+            "- kind: Group\n  name: system:masters  # security: allow-k8s-rbac-anonymous-binding\n"
+        ),
+        encoding="utf-8",
+    )
+    assert K8sRbacAnonymousBindingGuard().run(tmp_path, _k8s_prof(tmp_path)) == []

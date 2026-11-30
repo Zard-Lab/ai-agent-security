@@ -119,10 +119,12 @@ _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "js-path-traversal", "js-prototype-pollution", "js-sql-injection", "js-ssrf",
     "js-system-prompt-injection", "jsx-href-scheme", "jwt-claims-validated", "jwt-key-source-allowlist",
     "k8s-allow-privilege-escalation", "k8s-automount-serviceaccount-token", "k8s-default-namespace",
-    "k8s-docker-sock-mount", "k8s-host-namespace-sharing", "k8s-hostpath-writable-mount",
+    "k8s-docker-sock-mount", "k8s-host-namespace-sharing", "k8s-hostpath-writable-mount", "k8s-hostport", "k8s-selinux-options", "k8s-hostpath-sensitive-path", "k8s-image-mutable-tag",
+    "k8s-ingress-no-tls", "k8s-ingress-wildcard-host",
     "k8s-privileged-capabilities", "k8s-privileged-container", "k8s-rbac-anonymous-binding",
     "k8s-rbac-cluster-admin-binding", "k8s-rbac-wildcard-rule", "k8s-readonly-root-filesystem",
     "k8s-resource-limits-absent", "k8s-run-as-non-root", "k8s-seccomp-apparmor-unconfined",
+    "k8s-service-external-ips", "k8s-service-nodeport",
     "k8s-unmasked-proc-mount", "k8s-unsafe-sysctl", "keylogging-pattern",
     "langchain-prompt-template-injection",
     "langchain-serialization", "langchain-unsafe-chain", "llm-input-size-cap",
@@ -156,7 +158,9 @@ _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "tool-chaining-exfil", "trusted-host-absent", "truthy-ownership-check", "unawaited-async-truthy",
     "upload-no-size-limit", "upstream-response-unvalidated", "vite-client-secret", "vite-sourcemap-prod",
     "webhook-signature-not-verified", "websocket-no-auth", "websocket-origin", "xpath-injection",
-    "zip-bomb", "zip-slip"
+    "zip-bomb", "zip-slip",
+    "k8s-credential-env-literal",
+    "k8s-ingress-nginx-snippet-annotation", "k8s-rbac-binds-default-serviceaccount",
 }) | frozenset({
     # The #1000 (E6) guards: whole-file scope as measured when they were pinned at E0's landing.
     # E6 anchored them and kept it (rule 4); python-supply-chain is partial, pinned below.
@@ -557,6 +561,7 @@ _ANCHOR_STRING_FILE_LEVEL_ONLY: frozenset[str] = frozenset({
     "fail-safe-exception", "mcp-noauth-default",
     "mcp-raw-execution-tool-name", "mcp-ssrf-unvalidated-destination", "no-cache-on-sensitive",
     "truthy-ownership-check",
+    "k8s-rbac-binds-default-serviceaccount",
 })
 _ANCHOR_COMMENT_FILE_LEVEL_ONLY: frozenset[str] = frozenset({
     "compose-shared-mount-propagation", "compose-tmpfs-insecure-options", "docker-latest-base-tag",

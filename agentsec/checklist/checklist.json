@@ -1,6 +1,6 @@
 {
-  "version": "0.22.3",
-  "released": "2026-11-26",
+  "version": "0.22.4",
+  "released": "2026-11-30",
   "owasp_edition": "2021",
   "items": [
     {
@@ -1656,8 +1656,8 @@
       ],
       "verified_by": "tests/guards/test_system_prompt_leak.py::test_system_prompt_leak_flags_unfiltered_prompt",
       "atlas_techniques": [
-        "AML.T0056",
-        "AML.T0057"
+        "AML.T0069",
+        "AML.T0136"
       ]
     },
     {
@@ -1678,7 +1678,7 @@
       ],
       "verified_by": "tests/guards/test_system_prompt_exposure.py::test_system_prompt_exposure_flags_logged_at_debug",
       "atlas_techniques": [
-        "AML.T0057",
+        "AML.T0069",
         "AML.T0084"
       ]
     },
@@ -1700,8 +1700,9 @@
       ],
       "verified_by": "tests/guards/test_system_prompt_exposure.py::test_system_prompt_exposure_flags_in_error_response",
       "atlas_techniques": [
-        "AML.T0057",
-        "AML.T0084"
+        "AML.T0069",
+        "AML.T0084",
+        "AML.T0136"
       ]
     },
     {
@@ -1722,7 +1723,7 @@
       ],
       "verified_by": "tests/guards/test_system_prompt_exposure.py::test_system_prompt_exposure_flags_hardcoded_literal",
       "atlas_techniques": [
-        "AML.T0057",
+        "AML.T0069",
         "AML.T0084"
       ]
     },
@@ -9005,6 +9006,82 @@
       "verified_by": "tests/guards/test_k8s_rbac_wildcard_rule.py::test_k8s_rbac_wildcard_rule_fires_inline_resources"
     },
     {
+      "id": "6c-k8s-service-external-ips",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes Service does not set spec.externalIPs",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-service-external-ips"
+      ],
+      "verified_by": "tests/guards/test_k8s_service_external_ips.py::test_external_ips_inline_list_fires"
+    },
+    {
+      "id": "6c-k8s-service-nodeport",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes Service is not exposed as a NodePort",
+      "severity": "low",
+      "standards": [
+        "OWASP:A05",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-service-nodeport"
+      ],
+      "verified_by": "tests/guards/test_k8s_service_nodeport.py::test_nodeport_fires_low"
+    },
+    {
+      "id": "6c-k8s-ingress-wildcard-host",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes Ingress does not route a wildcard host",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-ingress-wildcard-host"
+      ],
+      "verified_by": "tests/guards/test_k8s_ingress_wildcard_host.py::test_wildcard_host_fires"
+    },
+    {
+      "id": "6c-k8s-ingress-no-tls",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes Ingress defines TLS",
+      "severity": "low",
+      "standards": [
+        "OWASP:A02",
+        "CWE-319"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-ingress-no-tls"
+      ],
+      "verified_by": "tests/guards/test_k8s_ingress_no_tls.py::test_no_tls_fires_low"
+    },
+    {
       "id": "6c-arm-aks-rbac-disabled",
       "section": "6c",
       "section_title": "Container & Network",
@@ -9079,6 +9156,83 @@
         "k8s-hostpath-writable-mount"
       ],
       "verified_by": "tests/guards/test_k8s_hostpath_writable_mount.py::test_k8s_hostpath_writable_mount_fires_without_readonly"
+    },
+    {
+      "id": "6c-k8s-hostport",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes container does not bind a hostPort",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-hostport"
+      ],
+      "verified_by": "tests/guards/test_k8s_hostport.py::test_k8s_hostport_fires"
+    },
+    {
+      "id": "6c-k8s-image-mutable-tag",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes container images are pinned to a version tag or digest, not :latest",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A06",
+        "CWE-1104",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-image-mutable-tag"
+      ],
+      "verified_by": "tests/guards/test_k8s_image_mutable_tag.py::test_k8s_image_no_tag_fires"
+    },
+    {
+      "id": "6c-k8s-hostpath-sensitive-path",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes hostPath volumes do not target sensitive node directories",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-hostpath-sensitive-path"
+      ],
+      "verified_by": "tests/guards/test_k8s_hostpath_sensitive_path.py::test_sensitive_hostpath_fires_for_each_path"
+    },
+    {
+      "id": "6c-k8s-selinux-options",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes workload does not override the SELinux type, user or role",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-selinux-options"
+      ],
+      "verified_by": "tests/guards/test_k8s_selinux_options.py::test_selinux_type_not_allowed_fires"
     },
     {
       "id": "7-kms-key-rotation-not-enabled",
@@ -11158,6 +11312,23 @@
       "verified_by": "tests/guards/test_dockerfile_credential_in_instruction.py::test_registry_auth_exposure_fires"
     },
     {
+      "id": "1-actions-unsecure-commands-enabled",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "GitHub Actions workflow does not set ACTIONS_ALLOW_UNSECURE_COMMANDS (re-enables ::set-env / ::add-path)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A03",
+        "CWE-94"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-allow-unsecure-commands"
+      ],
+      "verified_by": "tests/guards/test_actions_allow_unsecure_commands.py::test_workflow_level_env_fires"
+    },
+    {
       "id": "6c-dockerfile-workdir-sensitive-path",
       "section": "6c",
       "section_title": "Container & Network",
@@ -11175,6 +11346,64 @@
         "dockerfile-workdir-sensitive-path"
       ],
       "verified_by": "tests/guards/test_dockerfile_workdir_sensitive_path.py::test_sensitive_workdir_fires"
+    },
+    {
+      "id": "6c-k8s-credential-env-literal",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "No credential-shaped Kubernetes container env var holds a literal value (use secretKeyRef)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A02",
+        "CWE-798",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-credential-env-literal"
+      ],
+      "verified_by": "tests/guards/test_k8s_credential_env_literal.py::test_literal_credential_fires"
+    },
+    {
+      "id": "6c-k8s-ingress-nginx-snippet-annotation",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "NGINX Ingress does not use a *-snippet annotation (raw nginx config injection, CVE-2021-25742)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A03",
+        "CWE-94",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "k8s-ingress-nginx-snippet-annotation"
+      ],
+      "verified_by": "tests/guards/test_k8s_ingress_nginx_snippet_annotation.py::test_snippet_annotation_fires_high"
+    },
+    {
+      "id": "6c-k8s-rbac-default-serviceaccount-binding",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "No RoleBinding/ClusterRoleBinding grants a role to the default ServiceAccount",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A01",
+        "CWE-269",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-rbac-binds-default-serviceaccount"
+      ],
+      "verified_by": "tests/guards/test_k8s_rbac_binds_default_serviceaccount.py::test_default_sa_fires"
     }
   ]
 }

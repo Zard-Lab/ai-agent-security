@@ -36,12 +36,18 @@ RBAC-bound API), not the raw host socket.
 1. `applies()` gates on `"k8s" in profile.features`.
 2. Scans `.yaml`/`.yml` files, matches Pod-shaped documents via `k8s_manifest_documents()`.
 3. Within a matched document (hash-comments stripped), checks for a `path:` value line equal to
-   `/var/run/docker.sock` (optionally quoted) — this is the `hostPath.path` value in a real
+   `/var/run/docker.sock` or `/run/docker.sock` (optionally quoted) — this is the `hostPath.path` value in a real
    manifest's YAML indentation, matched here without full indentation-tree awareness (see "What
    this guard does NOT prove").
 4. Inline opt-out: `# security: allow-k8s-docker-sock-mount` anywhere in the document.
 5. Severity: `critical`. Rule: `k8s-docker-sock-mount/hostpath-docker-sock`.
    Standards: `["OWASP:A05", "CIS:Kubernetes"]`.
+6. Container-runtime sockets: a `path:` value of `/var/run/containerd/containerd.sock`,
+   `/var/run/crio/crio.sock` or `/var/run/cri-dockerd.sock` (also the `/run/...` spelling `/var/run`
+   symlinks to) fires a second rule, `k8s-docker-sock-mount/hostpath-cri-socket`, same severity and
+   standards. Mined from Kyverno's `disallow-cri-sock-mount` forbidden-socket list. Only the
+   `hostPath.path` value line is matched, so the runtime directory used as a container `mountPath`
+   stays silent.
 
 ## When NOT to flag
 
@@ -56,6 +62,10 @@ literal docker.sock path fires.
 | `test_k8s_docker_sock_mount_passes_other_hostpath` | an unrelated hostPath stays silent |
 | `test_k8s_docker_sock_mount_pragma_opt_out` | the inline pragma suppresses |
 | `test_k8s_docker_sock_mount_not_applicable_without_k8s_feature` | `applies()` gates correctly |
+| `test_k8s_cri_sock_mount_fires_for_each_runtime_socket` | containerd, CRI-O, cri-dockerd, `/run/` and quoted spellings fire the CRI rule |
+| `test_k8s_cri_sock_mount_ignores_runtime_dir_as_container_mountpath` | runtime path only as a `mountPath` stays silent |
+| `test_k8s_cri_sock_mount_ignores_non_socket_runtime_path` | the bare runtime directory as a hostPath stays silent |
+| `test_k8s_cri_sock_mount_pragma_opt_out` | the inline pragma suppresses the CRI rule |
 
 ## Known bypasses
 

@@ -48,6 +48,24 @@ _K8S_RBAC_ROLE_KIND = re.compile(
     r"^[^\S\n]*kind:\s*['\"]?(Role|ClusterRole)['\"]?\s*(?:#.*)?$", re.MULTILINE,
 )
 
+# FOURTH and FIFTH distinct recognizers: core `Service` and networking `Ingress` documents. They
+# carry `spec.type`/`spec.externalIPs` and `spec.rules[]`/`spec.tls[]` respectively, never a pod
+# spec, so they must not be folded into `_K8S_KIND`. Each also pins the `apiVersion` family: a
+# bare `kind: Service` is also the Knative Serving / Istio / Consul shape, which has none of the
+# core-Service fields, and `kind: Ingress` is also used by non-networking.k8s.io CRDs. The `$`
+# anchors keep `IngressRoute`/`IngressClass`/`ServiceAccount`/`ServiceMonitor` out.
+_K8S_SERVICE_KIND = re.compile(
+    r"^[^\S\n]*kind:\s*['\"]?Service['\"]?\s*(?:#.*)?$", re.MULTILINE,
+)
+_K8S_SERVICE_API_VERSION = re.compile(r"^[^\S\n]*apiVersion:\s*['\"]?v1['\"]?\s*(?:#.*)?$", re.MULTILINE)
+_K8S_INGRESS_KIND = re.compile(
+    r"^[^\S\n]*kind:\s*['\"]?Ingress['\"]?\s*(?:#.*)?$", re.MULTILINE,
+)
+_K8S_INGRESS_API_VERSION = re.compile(
+    r"^[^\S\n]*apiVersion:\s*['\"]?(?:networking\.k8s\.io|extensions)/v1(?:beta1)?['\"]?\s*(?:#.*)?$",
+    re.MULTILINE,
+)
+
 
 def k8s_manifest_documents(text: str) -> list[str]:
     """`---`-separated YAML documents in `text` that look like a Pod-shaped K8s workload
@@ -73,13 +91,31 @@ def k8s_rbac_role_documents(text: str) -> list[str]:
     return [d for d in _DOC_SEP.split(text) if _K8S_RBAC_ROLE_KIND.search(d) and _K8S_API_VERSION.search(d)]
 
 
+def k8s_service_documents(text: str) -> list[str]:
+    """`---`-separated YAML documents in `text` that look like a core `v1` `Service` manifest. A
+    fourth distinct family (no pod spec): carries `spec.type` / `spec.externalIPs` / `spec.ports`.
+    Requires `apiVersion: v1` so Knative/Istio/Consul `kind: Service` CRDs stay out."""
+    return [d for d in _DOC_SEP.split(text) if _K8S_SERVICE_KIND.search(d) and _K8S_SERVICE_API_VERSION.search(d)]
+
+
+def k8s_ingress_documents(text: str) -> list[str]:
+    """`---`-separated YAML documents in `text` that look like a `networking.k8s.io`/`extensions`
+    `Ingress` manifest. A fifth distinct family (no pod spec): carries `spec.rules[]` / `spec.tls[]`.
+    `IngressRoute`/`IngressClass` (other kinds) never match."""
+    return [d for d in _DOC_SEP.split(text) if _K8S_INGRESS_KIND.search(d) and _K8S_INGRESS_API_VERSION.search(d)]
+
+
 def is_k8s_manifest_text(text: str) -> bool:
-    """True if `text` contains at least one Pod-shaped workload, RBAC-binding, or RBAC-role K8s
-    manifest document — any is sufficient to turn on the `"k8s"` stack feature (a repo could ship
-    only RBAC manifests, e.g. a Helm chart's templates/rbac.yaml, with workloads defined
-    elsewhere)."""
+    """True if `text` contains at least one Pod-shaped workload, RBAC-binding, RBAC-role, Service or
+    Ingress K8s manifest document — any is sufficient to turn on the `"k8s"` stack feature (a repo
+    could ship only RBAC or exposure manifests, e.g. a Helm chart's templates/service.yaml, with
+    workloads defined elsewhere). Turning the feature on is safe for the older guards: each one
+    iterates only its own recognizer's documents, so Service/Ingress documents are invisible to
+    them."""
     return (
         bool(k8s_manifest_documents(text))
         or bool(k8s_rbac_binding_documents(text))
         or bool(k8s_rbac_role_documents(text))
+        or bool(k8s_service_documents(text))
+        or bool(k8s_ingress_documents(text))
     )

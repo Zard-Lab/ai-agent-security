@@ -8,6 +8,7 @@ from __future__ import annotations
 from agentsec.checkmeta import CheckMeta
 from agentsec.detect import StackProfile
 from agentsec.guards.acp_vulnerabilities import AcpVulnerabilitiesGuard
+from agentsec.guards.actions_allow_unsecure_commands import ActionsAllowUnsecureCommandsGuard
 from agentsec.guards.actions_script_injection import ActionsScriptInjectionGuard
 from agentsec.guards.actions_sha_pin import ActionsShaPinGuard
 from agentsec.guards.agent_headless_trust_surface import AgentHeadlessTrustSurfaceGuard
@@ -274,13 +275,21 @@ from agentsec.guards.jwt_exp_too_long import JwtExpTooLongGuard
 from agentsec.guards.jwt_key_source_allowlist import JwtKeySourceAllowlistGuard
 from agentsec.guards.k8s_allow_privilege_escalation import K8sAllowPrivilegeEscalationGuard
 from agentsec.guards.k8s_automount_serviceaccount_token import K8sAutomountServiceaccountTokenGuard
+from agentsec.guards.k8s_credential_env_literal import K8sCredentialEnvLiteralGuard
 from agentsec.guards.k8s_default_namespace import K8sDefaultNamespaceGuard
 from agentsec.guards.k8s_docker_sock_mount import K8sDockerSockMountGuard
 from agentsec.guards.k8s_host_namespace_sharing import K8sHostNamespaceSharingGuard
+from agentsec.guards.k8s_hostpath_sensitive_path import K8sHostpathSensitivePathGuard
 from agentsec.guards.k8s_hostpath_writable_mount import K8sHostpathWritableMountGuard
+from agentsec.guards.k8s_hostport import K8sHostportGuard
+from agentsec.guards.k8s_image_mutable_tag import K8sImageMutableTagGuard
+from agentsec.guards.k8s_ingress_nginx_snippet_annotation import K8sIngressNginxSnippetAnnotationGuard
+from agentsec.guards.k8s_ingress_no_tls import K8sIngressNoTlsGuard
+from agentsec.guards.k8s_ingress_wildcard_host import K8sIngressWildcardHostGuard
 from agentsec.guards.k8s_privileged_capabilities import K8sPrivilegedCapabilitiesGuard
 from agentsec.guards.k8s_privileged_container import K8sPrivilegedContainerGuard
 from agentsec.guards.k8s_rbac_anonymous_binding import K8sRbacAnonymousBindingGuard
+from agentsec.guards.k8s_rbac_binds_default_serviceaccount import K8sRbacBindsDefaultServiceAccountGuard
 from agentsec.guards.k8s_rbac_cluster_admin_binding import K8sRbacClusterAdminBindingGuard
 from agentsec.guards.k8s_rbac_dangerous_verb import K8sRbacDangerousVerbGuard
 from agentsec.guards.k8s_rbac_wildcard_rule import K8sRbacWildcardRuleGuard
@@ -288,6 +297,9 @@ from agentsec.guards.k8s_readonly_root_filesystem import K8sReadonlyRootFilesyst
 from agentsec.guards.k8s_resource_limits_absent import K8sResourceLimitsAbsentGuard
 from agentsec.guards.k8s_run_as_non_root import K8sRunAsNonRootGuard
 from agentsec.guards.k8s_seccomp_apparmor_unconfined import K8sSeccompApparmorUnconfinedGuard
+from agentsec.guards.k8s_selinux_options import K8sSelinuxOptionsGuard
+from agentsec.guards.k8s_service_external_ips import K8sServiceExternalIpsGuard
+from agentsec.guards.k8s_service_nodeport import K8sServiceNodeportGuard
 from agentsec.guards.k8s_unmasked_proc_mount import K8sUnmaskedProcMountGuard
 from agentsec.guards.k8s_unsafe_sysctl import K8sUnsafeSysctlGuard
 from agentsec.guards.keylogging_pattern import KeyloggingPatternGuard
@@ -554,6 +566,7 @@ from agentsec.runners.trivy import TrivyRunner
 ALL_GUARDS: list[Guard] = [
     AcpVulnerabilitiesGuard(),
     ActionsShaPinGuard(),
+    ActionsAllowUnsecureCommandsGuard(),
     ActionsScriptInjectionGuard(),
     AiInstructionPoisoningGuard(),
     AiDockerGuard(),
@@ -674,6 +687,7 @@ ALL_GUARDS: list[Guard] = [
     JwtClaimsValidatedGuard(),
     JwtExpTooLongGuard(),
     JwtKeySourceAllowlistGuard(),
+    K8sCredentialEnvLiteralGuard(),
     K8sPrivilegedContainerGuard(),
     K8sHostNamespaceSharingGuard(),
     K8sHostpathWritableMountGuard(),
@@ -686,9 +700,19 @@ ALL_GUARDS: list[Guard] = [
     K8sSeccompApparmorUnconfinedGuard(),
     K8sUnmaskedProcMountGuard(),
     K8sUnsafeSysctlGuard(),
+    K8sSelinuxOptionsGuard(),
+    K8sHostpathSensitivePathGuard(),
+    K8sImageMutableTagGuard(),
+    K8sHostportGuard(),
     K8sRbacAnonymousBindingGuard(),
     K8sRbacClusterAdminBindingGuard(),
+    K8sRbacBindsDefaultServiceAccountGuard(),
+    K8sIngressNginxSnippetAnnotationGuard(),
     K8sRbacWildcardRuleGuard(),
+    K8sIngressNoTlsGuard(),
+    K8sIngressWildcardHostGuard(),
+    K8sServiceNodeportGuard(),
+    K8sServiceExternalIpsGuard(),
     K8sRbacDangerousVerbGuard(),
     ServiceRoleKeyGuard(),
     LethalTrifectaGuard(),

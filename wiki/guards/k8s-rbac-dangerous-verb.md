@@ -33,7 +33,21 @@ combo):
 5. **`update`/`patch` on `pods`, scoped to a privileged namespace** (`kube-system` etc.) — lets a
    subject modify pods likely running with powerful service accounts, a path to code execution.
 
-Standards: `OWASP:A01` (1-4), `OWASP:A05` (5), `CIS:Kubernetes` (all).
+6. **Any verb on `nodes/proxy` (core API group)** — the subresource forwards to the kubelet API,
+   including its exec endpoints, so even `get` lets the holder run commands in any pod on that
+   node. Mined from Kyverno's `restrict-clusterrole-nodesproxy`. `nodes`, `nodes/metrics` and
+   `nodes/stats` (monitoring agents) stay silent; a CRD in a non-core `apiGroups` entry also does.
+   Rule `k8s-rbac-dangerous-verb/nodes-proxy`, severity high.
+
+7. **`list`/`watch` (or `*`) on `secrets` with no `resourceNames`** — returns the full contents of
+   every Secret in scope in one call. Rule
+   `k8s-rbac-dangerous-verb/secrets-list-watch-unscoped`, graded medium because controllers
+   legitimately read secrets. To keep it quiet: `get`-only rules, rules scoped with a non-empty
+   `resourceNames`, non-core `apiGroups`, and a namespaced `Role` outside `kube-system`,
+   `kube-public` and `kube-node-lease` all stay silent. Mined from Kyverno's
+   `restrict-secret-role-verbs`.
+
+Standards: `OWASP:A01` (1-4, 6-7), `OWASP:A05` (5), `CIS:Kubernetes` (all).
 
 ## Why this guard fits the stack
 
@@ -50,7 +64,7 @@ directly, with no live-cluster dependency and no proof a subject is actually bou
 lower-fidelity than Kubescape's own check, the same "scope-narrowing port" pattern used for
 `gcp-kms-rotation-period-not-set` (ported from checkov's fuller check, deliberately narrowed).
 
-This guard targets the same `Role`/`ClusterRole` manifest family across all five patterns, a THIRD
+This guard targets the same `Role`/`ClusterRole` manifest family across all patterns, a THIRD
 distinct document shape from the other `k8s-*` guards (Pod-shaped workloads, and the
 `ClusterRoleBinding`/`RoleBinding` shape `k8s-rbac-anonymous-binding` uses) — it required adding a
 third recognizer, `k8s_rbac_role_documents()`, to `agentsec/k8s.py`. `is_k8s_manifest_text()` was
@@ -136,6 +150,28 @@ Subject — a dangerous rule that is never bound to anything is still flagged (l
 Kubescape's live-cluster check, which only fires when a subject is actually granted the rule via a
 binding). This is the deliberate scope-narrowing tradeoff documented in the guard's module
 docstring.
+
+## Tests: nodes/proxy
+
+| Test | What it checks |
+|---|---|
+| `test_nodes_proxy_fires_for_any_verb` | `get` on `nodes/proxy` fires high |
+| `test_nodes_proxy_block_list_and_mixed_resources_fire` | block-style lists, proxy among other resources |
+| `test_nodes_metrics_and_stats_stay_silent` | `nodes/metrics`, `nodes/stats` do not fire |
+| `test_nodes_proxy_in_non_core_group_stays_silent` | a non-core `apiGroups` entry does not fire |
+| `test_nodes_proxy_pragma_opt_out` | the inline pragma suppresses |
+
+## Tests: secrets list/watch
+
+| Test | What it checks |
+|---|---|
+| `test_secrets_list_unscoped_fires_medium` | `list` on `secrets` in a ClusterRole fires medium |
+| `test_secrets_watch_and_wildcard_verbs_fire` | `watch` among other verbs, and `*`, fire |
+| `test_secrets_get_only_stays_silent` | `get`-only stays silent |
+| `test_secrets_scoped_by_resource_names_stays_silent` | a `resourceNames` scope stays silent |
+| `test_secrets_in_other_group_or_app_namespace_role_stays_silent` | non-core group and app-namespace Role stay silent |
+| `test_secrets_list_in_kube_system_role_fires` | a `kube-system` Role still fires |
+| `test_secrets_pragma_opt_out` | the inline pragma suppresses |
 
 # Examples
 

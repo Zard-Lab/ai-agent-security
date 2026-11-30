@@ -1,5 +1,6 @@
 # Guard
 * [acp-vulnerabilities](acp-vulnerabilities.md) - Agent Communication Protocol (ACP) implementation has security vulnerabilities.
+* [actions-allow-unsecure-commands](actions-allow-unsecure-commands.md) - GitHub Actions workflow sets ACTIONS_ALLOW_UNSECURE_COMMANDS to a truthy value.
 * [actions-script-injection](actions-script-injection.md) - No untrusted GitHub-context interpolation in run: steps.
 * [actions-sha-pin](actions-sha-pin.md) - GitHub Actions pinned to a commit SHA.
 * [agent-headless-trust-surface](agent-headless-trust-surface.md) - A coding-agent CLI is run headlessly in CI, or checked-in settings/instruction files persist trust across every invocation.
@@ -239,13 +240,21 @@
 * [jwt-key-source-allowlist](jwt-key-source-allowlist.md) - JWT verification key sourced from an unverified token header (jku/x5u/jwk).
 * [k8s-allow-privilege-escalation](k8s-allow-privilege-escalation.md) - Kubernetes workload doesn't explicitly disable privilege escalation.
 * [k8s-automount-serviceaccount-token](k8s-automount-serviceaccount-token.md) - Kubernetes workload doesn't disable service-account token automount.
+* [k8s-credential-env-literal](k8s-credential-env-literal.md) - Kubernetes container env var with a credential-shaped name and a literal value.
 * [k8s-default-namespace](k8s-default-namespace.md) - Kubernetes resource has no namespace isolation (uses the default namespace).
 * [k8s-docker-sock-mount](k8s-docker-sock-mount.md) - Kubernetes workload mounts the Docker socket.
 * [k8s-host-namespace-sharing](k8s-host-namespace-sharing.md) - Kubernetes workload shares a host namespace.
+* [k8s-hostpath-sensitive-path](k8s-hostpath-sensitive-path.md) - Kubernetes hostPath volume targets a sensitive node directory.
 * [k8s-hostpath-writable-mount](k8s-hostpath-writable-mount.md) - Kubernetes hostPath volume is mounted into a container without readOnly.
+* [k8s-hostport](k8s-hostport.md) - Kubernetes container binds a hostPort.
+* [k8s-image-mutable-tag](k8s-image-mutable-tag.md) - Kubernetes container image has no tag or uses :latest.
+* [k8s-ingress-nginx-snippet-annotation](k8s-ingress-nginx-snippet-annotation.md) - NGINX Ingress carries a snippet annotation that injects raw nginx configuration.
+* [k8s-ingress-no-tls](k8s-ingress-no-tls.md) - Kubernetes Ingress defines no TLS.
+* [k8s-ingress-wildcard-host](k8s-ingress-wildcard-host.md) - Kubernetes Ingress routes a wildcard host.
 * [k8s-privileged-capabilities](k8s-privileged-capabilities.md) - Kubernetes container adds a dangerous Linux capability.
 * [k8s-privileged-container](k8s-privileged-container.md) - Kubernetes container runs in privileged mode.
 * [k8s-rbac-anonymous-binding](k8s-rbac-anonymous-binding.md) - Kubernetes RBAC binding grants a role to the anonymous user.
+* [k8s-rbac-binds-default-serviceaccount](k8s-rbac-binds-default-serviceaccount.md) - Kubernetes RBAC binding whose subject is the default ServiceAccount.
 * [k8s-rbac-cluster-admin-binding](k8s-rbac-cluster-admin-binding.md) - Kubernetes RBAC binding grants the built-in cluster-admin role to a subject.
 * [k8s-rbac-dangerous-verb](k8s-rbac-dangerous-verb.md) - Kubernetes Role/ClusterRole grants a dangerous RBAC verb+resource combo (escalate, bind, impersonate, serviceaccount-token creation, or privileged-namespace pod modification).
 * [k8s-rbac-wildcard-rule](k8s-rbac-wildcard-rule.md) - Kubernetes Role/ClusterRole grants a wildcard resources or verbs rule.
@@ -253,6 +262,9 @@
 * [k8s-resource-limits-absent](k8s-resource-limits-absent.md) - Kubernetes container has no CPU or memory resource limit.
 * [k8s-run-as-non-root](k8s-run-as-non-root.md) - Kubernetes workload doesn't require running as non-root.
 * [k8s-seccomp-apparmor-unconfined](k8s-seccomp-apparmor-unconfined.md) - Kubernetes workload opts out of seccomp/AppArmor confinement.
+* [k8s-selinux-options](k8s-selinux-options.md) - Kubernetes workload sets a non-baseline SELinux type, user or role.
+* [k8s-service-external-ips](k8s-service-external-ips.md) - Kubernetes Service sets spec.externalIPs.
+* [k8s-service-nodeport](k8s-service-nodeport.md) - Kubernetes Service is exposed as a NodePort.
 * [k8s-unmasked-proc-mount](k8s-unmasked-proc-mount.md) - Kubernetes container disables the default masked /proc mount.
 * [k8s-unsafe-sysctl](k8s-unsafe-sysctl.md) - Kubernetes workload sets an unsafe kernel sysctl.
 * [keylogging-pattern](keylogging-pattern.md) - No keylogging/input-capture library wired to a persisted-output write.

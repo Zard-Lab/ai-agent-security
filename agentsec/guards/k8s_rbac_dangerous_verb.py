@@ -1,6 +1,6 @@
 """Guard: a Kubernetes Role/ClusterRole grants a dangerous RBAC verb+resource combo (§6c).
 
-Bundles five independent RBAC privilege-escalation patterns against `Role`/`ClusterRole` manifests,
+Bundles seven independent RBAC privilege-escalation patterns against `Role`/`ClusterRole` manifests,
 sourced from Kubescape's (`kubescape/kubescape`) RBAC "threat matrix" rule set
 (`m$K8sThreatMatrix` rule metadata) — verified against the real `rule.metadata.json` + `raw.rego`
 source for each rule below, not descriptions.
@@ -78,13 +78,38 @@ general precision tradeoff this whole guard family accepts).
    would scope it to one is the cross-object correlation this guard deliberately drops — see
    above), so this pattern applies to `Role` documents only. CIS:Kubernetes, OWASP:A05.
 
+6. **Any verb on `nodes/proxy` (core API group).**
+
+       rules:
+       - apiGroups: [""]
+         resources: ["nodes/proxy"]
+         verbs: ["get"]
+
+   `nodes/proxy` forwards requests to the kubelet API on a node, including its exec/run endpoints,
+   so even a read verb lets the holder run commands in any pod on that node. Mined from Kyverno's
+   `restrict-clusterrole-nodesproxy`. Monitoring agents only need `nodes/metrics` and
+   `nodes/stats`, which stay silent. CIS:Kubernetes, OWASP:A01.
+
+7. **`list`/`watch` (or `*`) on `secrets` with no `resourceNames`.**
+
+       rules:
+       - apiGroups: [""]
+         resources: ["secrets"]
+         verbs: ["list"]
+
+   `list` and `watch` return the full contents of every Secret in scope in one call, so an
+   unscoped grant is a cluster-wide credential read. Graded MEDIUM because operators and
+   controllers legitimately read secrets: rules scoped with `resourceNames`, `get`-only rules,
+   non-core `apiGroups` and namespaced `Role`s outside the control-plane namespaces stay silent. Mined from Kyverno's `restrict-secret-role-verbs`.
+   CIS:Kubernetes, OWASP:A01.
+
 Each `rules[]` list item (one YAML `- ` entry under a `rules:` key) is parsed independently via
 `_iter_rbac_rule_blocks()`, so a dangerous verb in one rule never combines with an unrelated
 resource from a sibling rule in the same manifest — the FP a purely document-wide co-occurrence
 check (the shape `k8s_privileged_capabilities.py` uses for its single `add:` block) would risk here,
 since a Role/ClusterRole routinely carries several independent rules.
 
-Fires CRITICAL for patterns 1-4, HIGH for pattern 5. See `agentsec/k8s.py`'s module docstring for
+Fires CRITICAL for patterns 1-4, HIGH for patterns 5-6, MEDIUM for pattern 7. See `agentsec/k8s.py`'s module docstring for
 the document-scoped precision tradeoff (no per-rule line-number precision, no PyYAML).
 
     rules:
@@ -211,6 +236,48 @@ class _DangerousGrant:
     # True only for pattern 5: also requires the enclosing document to be a `Role` (never a
     # `ClusterRole`, which carries no namespace) whose `metadata.namespace` is privileged.
     requires_privileged_namespace: bool = False
+    # True: any verb in the rule counts (the resource itself is the danger), but the rule must
+    # list at least one verb.
+    any_verb: bool = False
+    # True: the rule must target the core API group (`""` or `*`, or no `apiGroups` key at all).
+    # Stops a CRD that happens to reuse a core resource name from firing.
+    core_group_only: bool = False
+    # True: a rule that scopes itself with a non-empty `resourceNames` list never fires.
+    skip_if_resource_names: bool = False
+    # True: a namespaced `Role` outside the privileged control-plane namespaces never fires (its
+    # blast radius is one application namespace); a `ClusterRole` always can.
+    skip_app_namespace_role: bool = False
+
+
+_API_GROUPS_LINE = re.compile(r"^[ \t]*apiGroups:[ \t]*(?P<rest>.*)$", re.IGNORECASE)
+_API_GROUPS_ITEM = re.compile(r"^[ \t]*-[ \t]*(?P<v>.*?)[ \t]*$")
+
+
+def _targets_core_group(block: str) -> bool:
+    """True if a rule block targets the core API group: no `apiGroups` key, or one that lists
+    `""` (empty) or `*`. `_extract_list_field` drops empty strings, so the empty-group case is read
+    from the raw value here. Read line by line, so a blank run can never re-anchor a match."""
+    lines = block.splitlines()
+    for i, line in enumerate(lines):
+        m = _API_GROUPS_LINE.match(line)
+        if not m:
+            continue
+        rest = m.group("rest").strip()
+        if rest.startswith("["):
+            inner = rest[1:].split("]", 1)[0]
+            entries = [e.strip().strip("\"'") for e in inner.split(",")]
+            return any(e in ("", "*") for e in entries) or not inner.strip()
+        if rest:  # scalar form: `apiGroups: ""`
+            return rest.strip("\"'") in ("", "*")
+        groups: list[str] = []
+        for nxt in lines[i + 1 :]:
+            im = _API_GROUPS_ITEM.match(nxt)
+            if im:
+                groups.append(im.group("v").strip("\"'"))
+            elif nxt.strip():
+                break
+        return any(g in ("", "*") for g in groups) or not groups
+    return True
 
 
 _GRANTS: tuple[_DangerousGrant, ...] = (
@@ -304,6 +371,49 @@ _GRANTS: tuple[_DangerousGrant, ...] = (
         standards=("OWASP:A05", "CIS:Kubernetes"),
         requires_privileged_namespace=True,
     ),
+    _DangerousGrant(
+        slug="nodes-proxy",
+        verbs=frozenset(),
+        resources=frozenset({"nodes/proxy"}),
+        severity="high",
+        title="RBAC rule grants access to nodes/proxy",
+        message=(
+            "This rule grants access to the `nodes/proxy` subresource of the core API group — a "
+            "subject with this reaches the kubelet API on every node through the API server, which "
+            "includes running commands in any pod on that node, a path past pod-level RBAC and "
+            "admission control."
+        ),
+        remediation=(
+            "Remove `nodes/proxy`. Monitoring agents need only `nodes/metrics` and `nodes/stats`, "
+            "which expose read-only metrics without the exec-capable kubelet proxy. Suppress a "
+            "reviewed case with `# security: allow-k8s-rbac-dangerous-verb`."
+        ),
+        standards=("OWASP:A01", "CIS:Kubernetes"),
+        any_verb=True,
+        core_group_only=True,
+    ),
+    _DangerousGrant(
+        slug="secrets-list-watch-unscoped",
+        verbs=frozenset({"list", "watch", "*"}),
+        resources=frozenset({"secrets"}),
+        severity="medium",
+        title="RBAC rule can list/watch every Secret",
+        message=(
+            "This rule grants `list`/`watch` (or `*`) on `secrets` with no `resourceNames` scope — "
+            "a subject with this reads the full contents of every Secret in scope in a single "
+            "call, since list and watch return the Secret data, not just names."
+        ),
+        remediation=(
+            "Scope the rule to the specific Secrets the workload needs with `resourceNames` (and "
+            "`get` only), or drop `secrets` access. A controller that genuinely must watch all "
+            "Secrets should be reviewed and suppressed with "
+            "`# security: allow-k8s-rbac-dangerous-verb`."
+        ),
+        standards=("OWASP:A01", "CIS:Kubernetes"),
+        core_group_only=True,
+        skip_if_resource_names=True,
+        skip_app_namespace_role=True,
+    ),
 )
 
 
@@ -363,6 +473,25 @@ class K8sRbacDangerousVerbGuard(Guard):
                 "  resources: [\"pods\"]\n"
                 "  verbs: [\"patch\"]\n"
             ),
+            "k8s-rbac-dangerous-verb-nodes-secrets.yaml": (
+                "apiVersion: rbac.authorization.k8s.io/v1\n"
+                "kind: ClusterRole\n"
+                "metadata:\n"
+                "  name: canary-nodes-proxy\n"
+                "rules:\n"
+                "- apiGroups: [\"\"]\n"
+                "  resources: [\"nodes/proxy\"]\n"
+                "  verbs: [\"get\"]\n"
+                "---\n"
+                "apiVersion: rbac.authorization.k8s.io/v1\n"
+                "kind: ClusterRole\n"
+                "metadata:\n"
+                "  name: canary-secrets-list\n"
+                "rules:\n"
+                "- apiGroups: [\"\"]\n"
+                "  resources: [\"secrets\"]\n"
+                "  verbs: [\"list\"]\n"
+            ),
         },
         expects=frozenset({
             "k8s-rbac-dangerous-verb/escalate-verb-on-roles",
@@ -370,6 +499,8 @@ class K8sRbacDangerousVerbGuard(Guard):
             "k8s-rbac-dangerous-verb/impersonate-verb",
             "k8s-rbac-dangerous-verb/create-serviceaccount-token",
             "k8s-rbac-dangerous-verb/modify-privileged-namespace-pods",
+            "k8s-rbac-dangerous-verb/nodes-proxy",
+            "k8s-rbac-dangerous-verb/secrets-list-watch-unscoped",
         }),
     )
 
@@ -397,7 +528,24 @@ class K8sRbacDangerousVerbGuard(Guard):
                     for grant in _GRANTS:
                         if grant.slug in matched:
                             continue
-                        if not (verbs & grant.verbs and resources & grant.resources):
+                        if not (resources & grant.resources):
+                            continue
+                        if grant.any_verb:
+                            if not verbs:
+                                continue
+                        elif not (verbs & grant.verbs):
+                            continue
+                        if (
+                            grant.skip_app_namespace_role
+                            and is_role
+                            and namespace not in _PRIVILEGED_NAMESPACES
+                        ):
+                            continue
+                        if grant.core_group_only and not _targets_core_group(block):
+                            continue
+                        if grant.skip_if_resource_names and _extract_list_field(
+                            block, "resourceNames"
+                        ):
                             continue
                         if grant.requires_privileged_namespace and not (
                             is_role and namespace in _PRIVILEGED_NAMESPACES

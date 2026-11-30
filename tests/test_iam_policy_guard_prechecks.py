@@ -117,14 +117,22 @@ def test_unterminated_list_runs_stay_linear(tmp_path: Path, guard_cls: type[Guar
     # each unterminated `[`, so a run of them was quadratic, and the round-3 length caps that fixed
     # it were a silent bypass. Lists are now scanned once, uncapped, by
     # base.iter_policy_key_values; this pins the cost for all seven guards.
-    sizes = [2000, 4000, 8000, 16000]
+    #
+    # #1207: at 2000 to 16000 units every reading was 2 to 12 ms, so one contention episode on the
+    # shared runner covered all three repeats of a size and a linear scan read quadratic (the #758
+    # failure mode, see assert_growth). These sizes put the smallest reading at 22 to 46 ms on the
+    # devbox. iam-role-public-assume is about 3.5x cheaper per unit, so its content is scaled 4x
+    # (about 33 ms) rather than its `sizes`, which test_timing_budgets reads as a literal. Still
+    # discriminates: on the quadratic pre-fix tree (2d8a29d2) the six regressed cases still fail.
+    sizes = [8000, 16000, 32000, 64000]
+    scale = 4 if guard_cls is IamRolePublicAssumeGuard else 1
     roots: dict[int, Path] = {}
     for n in sizes:
         d = tmp_path / str(n)
         d.mkdir()
         (d / "p.json").write_text(
             '{"Statement": [{"Effect": "Allow", '
-            '"Condition": {"StringEquals": {' + unit * n + '}}, "Action": "s3:GetObject", '
+            '"Condition": {"StringEquals": {' + unit * (n * scale) + '}}, "Action": "s3:GetObject", '
             '"Resource": "arn:aws:s3:::b/*"}]}\n',
             encoding="utf-8",
         )

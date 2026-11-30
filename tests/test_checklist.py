@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from agentsec.checklist import CHECKLIST_PATH, Checklist, ChecklistItem, load_checklist
+from tests._atlas_release import ATLAS_RELEASE, ATLAS_TECHNIQUES
 
 
 def test_atlas_techniques_defaults_to_empty() -> None:
@@ -68,26 +69,39 @@ def test_atlas_techniques_invalid_prefix_raises() -> None:
         _validate(item)
 
 
-# Every MITRE ATLAS ID the checklist may cite, each verified against the machine-readable ATLAS data
-# release 2026.09 (github.com/mitre-atlas/atlas-data dist/v6/ATLAS-2026.09.yaml). The loader only
-# checks the `AML.T` prefix, so this is what keeps a nonexistent ID (e.g. AML.T0051.003) out. To cite
-# a new ID, verify it in the current ATLAS release first, then add it here with its name.
-_ATLAS_VERIFIED = frozenset({
-    "AML.T0029",      # Denial of AI Service
-    "AML.T0034",      # Cost Harvesting
-    "AML.T0034.002",  # Agentic Resource Consumption
-    "AML.T0051",      # LLM Prompt Injection
-    "AML.T0053",      # AI Agent Tool Invocation
-    "AML.T0054",      # LLM Jailbreak
-    "AML.T0056",      # Extract LLM System Prompt
-    "AML.T0057",      # LLM Data Leakage
-    "AML.T0066",      # Retrieval Content Crafting
-    "AML.T0068",      # LLM Prompt Obfuscation
-    "AML.T0083",      # Credentials from AI Agent Configuration
-    "AML.T0084",      # Discover AI Agent Configuration
-    "AML.T0099",      # AI Agent Tool Data Poisoning
-    "AML.T0110",      # AI Agent Tool Poisoning
-})
+# Every MITRE ATLAS ID the checklist may cite, with its ATLAS name. The loader only checks the `AML.T`
+# prefix, so this is what keeps a nonexistent ID (e.g. AML.T0051.003) out, and
+# test_atlas_verified_ids_exist_in_the_pinned_release checks each entry, name included, against the
+# pinned ATLAS data release in tests/_atlas_release.py (2026.10). To cite a new ID, add it here with
+# its name; that test fails if it is not in the pinned release.
+_ATLAS_VERIFIED: dict[str, str] = {
+    "AML.T0029": "Denial of AI Service",
+    "AML.T0034": "Cost Harvesting",
+    "AML.T0034.002": "Agentic Resource Consumption",
+    "AML.T0051": "LLM Prompt Injection",
+    "AML.T0053": "AI Agent Tool Invocation",
+    "AML.T0054": "LLM Jailbreak",
+    "AML.T0066": "Retrieval Content Crafting",
+    "AML.T0068": "LLM Prompt Obfuscation",
+    "AML.T0069": "Discover LLM System Information",  # successor to the removed T0056
+    "AML.T0083": "Credentials from AI Agent Configuration",
+    "AML.T0084": "Discover AI Agent Configuration",
+    "AML.T0099": "AI Agent Tool Data Poisoning",
+    "AML.T0110": "AI Agent Tool Poisoning",
+    "AML.T0136": "Exfiltration via AI User Interface",  # output-channel leakage, new in 2026.10
+}
+
+
+def test_atlas_verified_ids_exist_in_the_pinned_release() -> None:
+    # #1205 review L2: _ATLAS_VERIFIED and _ATLAS_PINNED are edited together, so they agreed by
+    # construction even after ATLAS v2026.10 removed T0056/T0057. Checking against the release data
+    # is what catches a removed, nonexistent or mistyped ID (or a name that does not match it).
+    wrong = {
+        code: (name, ATLAS_TECHNIQUES.get(code))
+        for code, name in _ATLAS_VERIFIED.items()
+        if ATLAS_TECHNIQUES.get(code) != name
+    }
+    assert not wrong, f"not in ATLAS {ATLAS_RELEASE} as named (ours, ATLAS's): {wrong}"
 
 
 def test_atlas_tags_are_verified_well_formed_and_sorted() -> None:
@@ -102,14 +116,16 @@ def test_atlas_tags_are_verified_well_formed_and_sorted() -> None:
     assert not bad, "unverified or malformed ATLAS tags:\n" + "\n".join(bad)
 
 
-# The ATLAS cross-walk correction: T0043 (classic ML evasion) off the tool-invocation items, T0056 and
-# T0068 onto the items they describe, and the agent-era techniques onto the controls they threaten.
+# The ATLAS cross-walk correction: T0043 (classic ML evasion) off the tool-invocation items, T0068
+# onto the items it describes, and the agent-era techniques onto the controls they threaten. The
+# system-prompt items moved off T0056/T0057, which ATLAS v2026.10 removed, onto T0069, plus T0136 on
+# the two that leak through a user-facing output (the response filter and the error response).
 # Pins BOTH directions: a dropped tag and a reintroduced misplacement each fail.
 _ATLAS_PINNED: dict[str, tuple[str, ...]] = {
     "4-agent-tool-allowlist": ("AML.T0053", "AML.T0054"),
     "4-llm-tool-dynamic-dispatch": ("AML.T0053", "AML.T0054"),
     "4-rag-chunks-treated-untrusted": ("AML.T0051", "AML.T0066"),
-    "4-system-prompt-leak-filter": ("AML.T0056", "AML.T0057"),
+    "4-system-prompt-leak-filter": ("AML.T0069", "AML.T0136"),
     "4-lethal-trifecta-assessment": ("AML.T0051", "AML.T0054"),
     "3b-post-retrieval-chunk-filter": ("AML.T0051", "AML.T0066", "AML.T0068"),
     "4-post-retrieval-instruction-filter": ("AML.T0068",),
@@ -118,9 +134,9 @@ _ATLAS_PINNED: dict[str, tuple[str, ...]] = {
     "4-llm-no-env-secrets": ("AML.T0054", "AML.T0083"),
     "4-mcp-config-security": ("AML.T0083",),
     "4-mcp-tool-env-inheritance": ("AML.T0083",),
-    "4-system-prompt-not-logged": ("AML.T0057", "AML.T0084"),
-    "4-system-prompt-not-in-response": ("AML.T0057", "AML.T0084"),
-    "4-system-prompt-not-hardcoded": ("AML.T0057", "AML.T0084"),
+    "4-system-prompt-not-logged": ("AML.T0069", "AML.T0084"),
+    "4-system-prompt-not-in-response": ("AML.T0069", "AML.T0084", "AML.T0136"),
+    "4-system-prompt-not-hardcoded": ("AML.T0069", "AML.T0084"),
     "4-mcp-tool-trust": ("AML.T0099", "AML.T0110"),
     "4-mcp-tool-description-injection": ("AML.T0110",),
     "4-agent-loop-circuit-breaker": ("AML.T0029", "AML.T0034", "AML.T0034.002"),

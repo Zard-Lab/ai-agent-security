@@ -362,7 +362,9 @@ def test_variable_bound_annotation_scan_is_linear_on_a_run_of_spaces(prefix: str
     from tests._timing import assert_growth
 
     head = "const q = `SELECT * FROM t WHERE n = ${n}`;\ndb.query(q);\n"
-    sizes = [2000, 4000, 8000, 16000]
+    # Readings must sit well above scheduling noise (assert_growth, #758): at 2k-16k spaces they were
+    # 1-22 ms and one Windows stall read a linear scan as quadratic. Here they are about 9-70 ms.
+    sizes = [64000, 128000, 256000, 512000]
     texts = {n: head + prefix + " " * n + "z\n" for n in sizes}
 
     def scan(n: int) -> None:

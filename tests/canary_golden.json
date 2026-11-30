@@ -6,6 +6,9 @@
       "acp-vulnerabilities/org-scoped-token",
       "acp-vulnerabilities/unclamped-sampling-params"
     ],
+    "actions-allow-unsecure-commands": [
+      "actions-allow-unsecure-commands/unsecure-commands-enabled"
+    ],
     "actions-script-injection": [
       "actions-script-injection/untrusted-run-interpolation"
     ],
@@ -809,10 +812,14 @@
     "k8s-automount-serviceaccount-token": [
       "k8s-automount-serviceaccount-token/not-explicitly-disabled"
     ],
+    "k8s-credential-env-literal": [
+      "k8s-credential-env-literal/literal-credential"
+    ],
     "k8s-default-namespace": [
       "k8s-default-namespace/namespace-not-set"
     ],
     "k8s-docker-sock-mount": [
+      "k8s-docker-sock-mount/hostpath-cri-socket",
       "k8s-docker-sock-mount/hostpath-docker-sock"
     ],
     "k8s-host-namespace-sharing": [
@@ -820,8 +827,27 @@
       "k8s-host-namespace-sharing/hostnetwork-enabled",
       "k8s-host-namespace-sharing/hostpid-enabled"
     ],
+    "k8s-hostpath-sensitive-path": [
+      "k8s-hostpath-sensitive-path/etc"
+    ],
     "k8s-hostpath-writable-mount": [
       "k8s-hostpath-writable-mount/data-not-readonly"
+    ],
+    "k8s-hostport": [
+      "k8s-hostport/host-port-set"
+    ],
+    "k8s-image-mutable-tag": [
+      "k8s-image-mutable-tag/latest-tag",
+      "k8s-image-mutable-tag/no-tag"
+    ],
+    "k8s-ingress-nginx-snippet-annotation": [
+      "k8s-ingress-nginx-snippet-annotation/snippet-annotation"
+    ],
+    "k8s-ingress-no-tls": [
+      "k8s-ingress-no-tls/tls-not-configured"
+    ],
+    "k8s-ingress-wildcard-host": [
+      "k8s-ingress-wildcard-host/wildcard-host"
     ],
     "k8s-privileged-capabilities": [
       "k8s-privileged-capabilities/sys-admin-added"
@@ -830,7 +856,11 @@
       "k8s-privileged-container/securitycontext-privileged-true"
     ],
     "k8s-rbac-anonymous-binding": [
-      "k8s-rbac-anonymous-binding/subject-is-system-anonymous"
+      "k8s-rbac-anonymous-binding/subject-is-system-anonymous",
+      "k8s-rbac-anonymous-binding/subject-is-system-masters"
+    ],
+    "k8s-rbac-binds-default-serviceaccount": [
+      "k8s-rbac-binds-default-serviceaccount/subject-is-default-sa"
     ],
     "k8s-rbac-cluster-admin-binding": [
       "k8s-rbac-cluster-admin-binding/role-is-cluster-admin"
@@ -840,7 +870,9 @@
       "k8s-rbac-dangerous-verb/create-serviceaccount-token",
       "k8s-rbac-dangerous-verb/escalate-verb-on-roles",
       "k8s-rbac-dangerous-verb/impersonate-verb",
-      "k8s-rbac-dangerous-verb/modify-privileged-namespace-pods"
+      "k8s-rbac-dangerous-verb/modify-privileged-namespace-pods",
+      "k8s-rbac-dangerous-verb/nodes-proxy",
+      "k8s-rbac-dangerous-verb/secrets-list-watch-unscoped"
     ],
     "k8s-rbac-wildcard-rule": [
       "k8s-rbac-wildcard-rule/wildcard-resources",
@@ -859,6 +891,16 @@
     "k8s-seccomp-apparmor-unconfined": [
       "k8s-seccomp-apparmor-unconfined/apparmor-unconfined",
       "k8s-seccomp-apparmor-unconfined/seccomp-unconfined"
+    ],
+    "k8s-selinux-options": [
+      "k8s-selinux-options/type-not-allowed",
+      "k8s-selinux-options/user-or-role-set"
+    ],
+    "k8s-service-external-ips": [
+      "k8s-service-external-ips/external-ips-set"
+    ],
+    "k8s-service-nodeport": [
+      "k8s-service-nodeport/nodeport-service"
     ],
     "k8s-unmasked-proc-mount": [
       "k8s-unmasked-proc-mount/proc-mount-unmasked"
@@ -1685,6 +1727,7 @@
     ".github/workflows/ci.yml": "e5a75a9c336c2f79ff95e645467ac11fa9922111d97a496e45ab4138cb1d4493",
     ".github/workflows/deploy.yml": "f81242be6f2af674a872db9b742da4846d98383f45400672f4762675c4624794",
     ".github/workflows/release.yml": "1122f4152ad24e991622afe37ea2d8b85fcb1288b53799402c7c39a3ed281d5d",
+    ".github/workflows/unsecure-commands.yml": "0786d7b058cf416247c3b501b7179569a7c1c48c49a949283bdc3ec5f24a6e2f",
     ".update.py": "53eab199a5a080ff261712257bb1d73ab31d1e232b9fa0648e2fa0914cf4467a",
     ".vscode/settings.json": "92a5f198b365c3c5d228b387269133ce945ccf78bd9b05e064ef0ae789073d0b",
     ".vscode/tasks.json": "735277efc5a38010f958f0cf94f4163db4a4e8bae370dcd6e1fe9622360891ce",
@@ -1972,12 +2015,26 @@
     "js_sql_query.js": "7f29b8a1e21f283a559f8048aced06616754dddac030ccc4d971253dafb10054",
     "js_ssrf_fetch.js": "ec7304cb4cb37b611ad07c97c394bf30093dcde695e57a7abe383a7275768ff1",
     "jwt_handler.py": "147aa3eac88ebb13dffeef07bc6f592c9138b24d2d186baf6c101b158e3b6ece",
+    "k8s-credential-env.yaml": "eb1aee706a1a61094e5b57580d94cb4d4b828c461ade3eec1edbe9f6af8b0ea0",
+    "k8s-cri-sock.yaml": "12c6e76b12f57f20dbe85c0a5f0b0f2adb394bf5b2959d4b42f791070cd85c99",
     "k8s-deployment.yaml": "d6ee1e0def303481b8b39b9dea2253a78af38b9488915f2350b506981acef316",
+    "k8s-hostpath-sensitive-path.yaml": "951067aa6fd2b8bca500f48aebe5f500908c00f8bdbb60529f8a93821e0207f8",
     "k8s-hostpath-writable-mount.yaml": "c180decfaa90ae2ab4de0bf26790a375105dd2732603e87379959ad63d96ee0d",
+    "k8s-hostport.yaml": "caca9b4d16bba7783624165314b68b1e5b1b0a527766c90cee81bd2788ea0256",
+    "k8s-image-mutable-tag.yaml": "f6021b9d32bcd0c8360abb9ed222e8420ffb4d37a5c306a3ec2a93813dfb1718",
+    "k8s-ingress-no-tls.yaml": "563da56bc15b304da61c2f2ab6778714539adc94509745505f4e094b0ef09e61",
+    "k8s-ingress-snippet.yaml": "8f9f746fb49c831bc7b9c8027ea3368fae2de360dfc539ac4ac47035bf82fa89",
+    "k8s-ingress-wildcard-host.yaml": "82978d4d93aab3e46484fc42d90c967917705ebb72fdce5606d3c77bb1f52e75",
     "k8s-rbac-binding.yaml": "963256aee8a78abe1dd34e1374fc8e16dfcc4f8c5ab55def8e9258c10668a001",
     "k8s-rbac-cluster-admin-binding.yaml": "8b2966e2d09b90964c84762c085b1614d3fd9a679b8de0a923dc24c52d6501ac",
+    "k8s-rbac-dangerous-verb-nodes-secrets.yaml": "a66e4fa0cf9b26b3d1aa48d539b75e5c97fd8808086239898a8816c2acebfa58",
     "k8s-rbac-dangerous-verb.yaml": "6f61fae4c7f8546dd4ee10db9a13c1b4c89b59bb18896b4506bdcc6a233654ab",
+    "k8s-rbac-default-sa.yaml": "0147671e930635fe652fa7cba8aae13cb3f2839ec3d52c9758948341742d05f5",
+    "k8s-rbac-system-masters-binding.yaml": "adf8ed88fe6f723409c93fbd9b31fd64b14bf605df86f7b5f2752a1b2c802078",
     "k8s-rbac-wildcard-rule.yaml": "ef81eb4a501916fb2a7f05451d3a9dd06f76219c6554efea8f7ebd06b3476d8b",
+    "k8s-selinux-options.yaml": "00724af38d3618b89379b47f825359abe34b1886126f1d458229099bc3415d25",
+    "k8s-service-external-ips.yaml": "9a443f32c9bc4b32f04d3db7905d724f3c71b74f4c7d47eb29e36fe8078eb845",
+    "k8s-service-nodeport.yaml": "ec000a7a18a94de40c8387ad91e324468fe209ec23c5504adba3cbe4d1cd8589",
     "k8s-unmasked-proc-mount.yaml": "eeb5f8010be78e4d6a301bd50e76c38f3ecb4a5dd9e884636dc303e885a81a0f",
     "k8s-unsafe-sysctl.yaml": "df05ec057883dc87a7007560830fed11094056800ebfb9f0b69b18d23d1246d2",
     "keygen.py": "0395c4c340064f54aad932eabb3d9633825d3894fc56b781c678ce87f4dc40a4",

@@ -80,7 +80,7 @@ class ChecklistItem:
     # lets the coverage scorecard join against the CWE Top-25 / a CWE-keyed corpus.
     # A single representative weakness per item; not an exhaustive CWE set.
     cwe: str | None = None
-    # MITRE ATLAS technique IDs that threaten this control (AML.T prefix; verified vs ATLAS data 2026.09).
+    # MITRE ATLAS technique IDs that threaten this control (AML.T prefix; verified vs ATLAS data 2026.10).
     # Empty = no ATLAS mapping. Used by corpus-scan gap candidates and report generation.
     atlas_techniques: tuple[str, ...] = ()
     # For `manual` items only: how the control is verified — `code` (reviewable from

@@ -1279,9 +1279,9 @@ def test_detect_k8s_feature_absent_for_docker_compose(tmp_path: Path) -> None:
 
 
 def test_detect_k8s_feature_absent_for_non_pod_resource(tmp_path: Path) -> None:
-    # A Service/ConfigMap/Ingress etc. has no pod spec — not a workload manifest for these guards.
+    # A ConfigMap/Secret etc. has no pod spec and is no exposure surface — not a k8s manifest.
     (tmp_path / "service.yaml").write_text(
-        "apiVersion: v1\nkind: Service\nmetadata:\n  name: svc\nspec:\n  selector:\n    app: x\n",
+        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: svc\nspec:\n  selector:\n    app: x\n",
         encoding="utf-8",
     )
     prof = detect(tmp_path)
@@ -2461,3 +2461,15 @@ def test_vendored_supabase_dep_does_not_raise_a_public_table_rls_high(
     result = audit(tmp_path, run_scanners=False)
     rules = {f.rule for f in result.findings}
     assert ("public-table-rls/rls-disabled-in-public" in rules) is fires
+
+
+def test_detect_k8s_feature_from_service_or_ingress_only(tmp_path: Path) -> None:
+    # A repo shipping only a Service/Ingress (workloads defined elsewhere) turns on "k8s" so the
+    # exposure guards can run.
+    (tmp_path / "svc.yaml").write_text(
+        "apiVersion: v1\nkind: Service\nmetadata:\n  name: svc\nspec:\n  type: NodePort\n",
+        encoding="utf-8",
+    )
+    prof = detect(tmp_path)
+    assert prof.has_k8s_manifest is True
+    assert "k8s" in prof.features

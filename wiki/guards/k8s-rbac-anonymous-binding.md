@@ -57,6 +57,17 @@ silent — only that exact literal name fires. A non-RBAC-shaped manifest (Servi
 containing the string `system:anonymous` anywhere (e.g. in a comment or unrelated field) must also
 stay silent, since `k8s_rbac_binding_documents()` gates on the document's `kind:` first.
 
+## system:masters subject
+
+A `subjects` entry named `system:masters` fires a second critical rule,
+`k8s-rbac-anonymous-binding/subject-is-system-masters`. The API server maps that group to
+unrestricted cluster-admin and skips RBAC authorization for it, so a binding naming it is an
+unrevokable super-user path. Mined from Kyverno's `restrict-binding-system-groups`. Only the
+`subjects` block is read, and only an exact `name: system:masters` match counts, so
+`metadata.name: system:masters-reader` or a binding merely named `system:masters` stays silent.
+The `- name: ...` first-key list form and inline `subjects: [{...}]` flow form are both handled
+(and the `- name:` form is now also honoured for `system:anonymous`).
+
 ## Tests
 
 | Test | What it checks |
@@ -66,6 +77,7 @@ stay silent, since `k8s_rbac_binding_documents()` gates on the document's `kind:
 | `test_k8s_rbac_anonymous_binding_passes_service_account_subject` | a normal ServiceAccount subject stays silent |
 | `test_k8s_rbac_anonymous_binding_silent_on_non_rbac_manifest` | a Service manifest isn't mistaken for an RBAC binding |
 | `test_k8s_rbac_anonymous_binding_pragma_opt_out` | the inline pragma suppresses |
+| `test_k8s_rbac_system_masters_*` | system:masters subject fires (block, first-key and flow forms); look-alike names stay silent |
 | `test_k8s_rbac_anonymous_binding_not_applicable_without_k8s_feature` | `applies()` gates correctly |
 
 Also added `test_detect_k8s_feature_from_rbac_binding_only` to `tests/test_detect.py`, confirming
