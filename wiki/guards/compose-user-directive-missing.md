@@ -48,7 +48,7 @@ services:
 3. **Parse** — `iter_compose_services()` splits the file into per-service blocks. Each service is
    scanned for a `user:` key with a real value, anchored to line-start-plus-whitespace so it can
    never match a differently-named key ending in "user" (`postgres_user:`) or an `environment:`
-   list entry (`- USER=root`, which starts with `-`, not `user:`). Comments are stripped first.
+   list entry (`- USER=root`, which starts with `-`, not `user:`). Comments are stripped first. The explicit-root check reads only the service's direct `user:` key, never a nested `USER:`/`user:` under `environment:` or `build.args`.
 4. **Build-context resolution (#804)** — for a service that has no `user:` key but *does* build
    from a local Dockerfile, the guard resolves that Dockerfile before flagging. `build: ./ctx`
    (short form) and a `build:` block with `context:` / `dockerfile:` (long form, defaulting to
@@ -66,9 +66,8 @@ services:
 
 ## When NOT to flag
 
-- A service with any `user:` value set (`user: appuser`, `user: "1000:1000"`) — silent, regardless
-  of whether that user happens to be root (an explicit `user: root` is a separate, more confident
-  finding this guard deliberately does not attempt — see "What this guard does NOT prove").
+- A service with a non-root `user:` value set (`user: appuser`, `user: "1000:1000"`) — silent for
+  both rules. An explicit root user is the separate `explicit-root-user` rule (see "Extension").
 - A `build:` service whose resolved Dockerfile's FINAL stage ends on a non-root `USER` (#804) —
   the container provably drops privilege, so silence is correct even with no compose `user:` key.
 - An audited exception — suppress with the pragma.
@@ -129,11 +128,20 @@ cover the two different files that decide "does this container actually run as n
 
 Silence means one of: a `user:` key with SOME value was found for that service in the committed
 compose file, or (for a `build:` service) its resolved Dockerfile's final stage ends on a non-root
-`USER` (#804). It does NOT prove a compose `user:` value is actually non-root (`user: root` and
-`user: "0"` are known, deliberately out-of-scope non-findings for this guard — see "The threat"
-scope note), that the value survives variable interpolation unresolved by this static check, or —
+`USER` (#804). It does NOT prove a compose `user:` value is actually non-root (an unusual root spelling or a
+user named in an interpolated variable is not resolved), that the value survives variable interpolation unresolved by this static check, or —
 for the build-Dockerfile path — that a final stage inheriting `USER` from a named base stage is
 non-root (see Known bypasses).
+
+## Extension: explicit root user
+
+The guard now also fires MEDIUM (`compose-user-directive-missing/explicit-root-user`) when a
+service sets `user:` to root. The user part (before the first `:`, group ignored) must be
+`root` or a numeric zero in any spelling (`0`, `00`, `+0`). This reverses the original design
+note that treated explicit root as out of scope: an explicit root `user:` is the worse case,
+because it overrides a non-root image `USER` and no Dockerfile can rescue it, and the same
+pragma already governs it. Silent: `user: "1000:0"` (root group only), `user: rootless`,
+interpolated `${UID}:${GID}`, a commented-out line. Mined from compose-lint's explicit-root rule.
 
 # Citations
 

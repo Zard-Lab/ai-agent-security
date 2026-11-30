@@ -80,13 +80,14 @@ _LEGACY_UNANCHORED: frozenset[str] = frozenset()
 # This is a SCOPE declaration, not a defect list — a new guard with whole-file scope is added here
 # on purpose, and moving a guard in or out is a #622-class decision, never a side effect.
 _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
+    "k8s-dashboard-deployed",
     "acp-vulnerabilities", "agent-iam-control-plane-exposure", "agent-iam-killchain-combination",
     "agent-iam-tool-resource-unscoped", "agent-loop-circuit-breaker", "agent-memory-retention", "agent-memory-security",
     "agent-memory-user-scope", "agent-resume-unverified-trigger", "agent-tool-audit-log",
     "agent-tool-overpermission", "agent-tool-url-fetch-ssrf", "ai-docker", "ansi-escape-llm-output",
     "ansible-debug-echoes-auth-variable", "ansible-host-key-checking-disabled",
     "ansible-ignore-errors-on-security-task", "ansible-no-log-disabled-on-secret-task",
-    "ansible-setuid-binary-creation", "ansible-sudo-nopasswd", "ansible-unsafe-lookups-enabled",
+    "ansible-risky-octal-mode", "ansible-setuid-binary-creation", "ansible-sudo-nopasswd", "ansible-unsafe-lookups-enabled",
     "async-blocking-io", "auth-rate-limit-absent", "auto-updates-absent",
     "autostart-persistence-mechanism", "browser-credential-store-access", "bulk-env-var-harvesting",
     "cfn-vpc-flow-log-missing", "ci-image-build-no-sbom-provenance", "ci-secret-env-unscoped",
@@ -159,6 +160,7 @@ _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "upload-no-size-limit", "upstream-response-unvalidated", "vite-client-secret", "vite-sourcemap-prod",
     "webhook-signature-not-verified", "websocket-no-auth", "websocket-origin", "xpath-injection",
     "zip-bomb", "zip-slip",
+    "compose-dangerous-host-device",
     "k8s-credential-env-literal",
     "k8s-ingress-nginx-snippet-annotation", "k8s-rbac-binds-default-serviceaccount",
 }) | frozenset({
@@ -554,13 +556,14 @@ _ANCHOR_STRING_VACUOUS: dict[str, str] = {
 # tests require that they did. One set per direction, exact both ways: a guard that becomes
 # measurable at its anchor fails until it is dropped, and a new one fails until it is pinned here.
 _ANCHOR_STRING_FILE_LEVEL_ONLY: frozenset[str] = frozenset({
-    "ansible-ignore-errors-on-security-task", "ansible-no-log-disabled-on-secret-task",
+    "ansible-ignore-errors-on-security-task", "ansible-risky-octal-mode",
     "ansible-unsafe-lookups-enabled", "ci-secret-env-unscoped", "compose-db-port-exposed",
     "compose-shared-mount-propagation", "compose-tmpfs-insecure-options", "default-service-credential",
     "destructive-filesystem-command", "docker-latest-base-tag", "dockerfile-workdir-sensitive-path",
     "fail-safe-exception", "mcp-noauth-default",
     "mcp-raw-execution-tool-name", "mcp-ssrf-unvalidated-destination", "no-cache-on-sensitive",
     "truthy-ownership-check",
+    "compose-dangerous-host-device",
     "k8s-rbac-binds-default-serviceaccount",
 })
 _ANCHOR_COMMENT_FILE_LEVEL_ONLY: frozenset[str] = frozenset({

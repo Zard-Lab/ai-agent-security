@@ -55,6 +55,7 @@ genuinely new ground, not an extension). Checkov's own `CKV_AWS_251` (logging) a
 |---|---|---|
 | `cloudtrail-logging-disabled/logging-disabled` | HIGH | `enable_logging = false` |
 | `cloudtrail-logging-disabled/single-region-trail` | MEDIUM | `is_multi_region_trail = false` OR the attribute absent (provider-default false) |
+| `cloudtrail-logging-disabled/log-file-validation-disabled` | LOW | `enable_log_file_validation = false` OR the attribute absent (provider-default false). Mined from the AWS Foundational Security Best Practices Sentinel set's `cloudtrail-log-file-validation-enabled`. Without the signed digest files a tampered or deleted log object cannot be detected afterwards (CWE-345). A non-literal value stays silent; the same pragma silences it (on the attribute line, or on the resource's opening line when the attribute is absent). |
 
 ## Opt-out
 

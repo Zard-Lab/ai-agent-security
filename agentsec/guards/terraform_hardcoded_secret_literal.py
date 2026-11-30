@@ -98,6 +98,12 @@ the block-label shape is a deliberate trade-off, not an oversight: firing on it 
 label-based signal is far noisier than the attribute-key one this guard otherwise relies on
 throughout. If that gap needs closing, it wants its own explicit widening (and FP-bait testing
 against the placeholder shape above) rather than folding into this pass.
+
+**an AWS access key in a Lambda `environment` map.** On an `aws_lambda_function`, a quoted
+`AKIA`/`ASIA` + 16 character value anywhere inside `environment { variables = { ... } }` fires
+`lambda-env-access-key` whatever the variable is named (the attribute-name regex cannot see it).
+AWS's documentation placeholder (a key ending in `EXAMPLE`) stays silent. Mined from KICS's
+`hardcoded_aws_access_key_in_lambda`.
 """
 from __future__ import annotations
 
@@ -168,6 +174,11 @@ _CRED_CONTENT = re.compile(
     re.IGNORECASE,
 )
 
+# `environment {` opener on an `aws_lambda_function` body line, and a quoted AWS access key id
+# (long-term `AKIA` or temporary `ASIA`) anywhere on a line inside that block.
+_LAMBDA_ENV_OPEN = re.compile(r"^\s*environment\s*\{")
+_AWS_KEY_VALUE = re.compile(r"[\"'](?P<key>(?:AKIA|ASIA)[0-9A-Z]{16})[\"']")
+
 
 class TerraformHardcodedSecretLiteralGuard(Guard):
     id = "terraform-hardcoded-secret-literal"
@@ -230,6 +241,8 @@ class TerraformHardcodedSecretLiteralGuard(Guard):
             # multi-line user_data/cloud-init string, invisible to the attribute-literal regex
             # above (which expects `attr = "literal"`, not a literal partway through a blob).
             out.extend(self._scan_user_data(root, f, label, body))
+            if resource_type == "aws_lambda_function":
+                out.extend(self._scan_lambda_env(root, f, label, body))
         for provider_type, _start, body in iter_terraform_provider_blocks(text):
             out.extend(self._scan_body(root, f, f"provider.{provider_type}", body, "attribute-literal"))
         # `variable`/`locals`/`output` blocks were previously unwalked entirely — a
@@ -279,6 +292,60 @@ class TerraformHardcodedSecretLiteralGuard(Guard):
                     standards=list(_STANDARDS),
                 )
             )
+        return out
+
+    def _scan_lambda_env(
+        self, root: Path, f: Path, block_label: str, body: list[tuple[int, str]]
+    ) -> list[Finding]:
+        """An AWS access key id (`AKIA`/`ASIA` + 16) written as a value inside an
+        `aws_lambda_function`'s `environment { variables = { ... } }`. The env var NAME is
+        arbitrary (`AWS_ACCESS_KEY_ID`, `KEY`, ...), so the attribute-name regex never sees it.
+        Mined from KICS's `hardcoded_aws_access_key_in_lambda`. AWS's own documentation
+        placeholder (`...EXAMPLE`) stays silent."""
+        out: list[Finding] = []
+        depth = 0
+        inside = False
+        for lineno, line in body:
+            stripped = line.lstrip()
+            if stripped.startswith(("#", "//")):
+                continue
+            if not inside and _LAMBDA_ENV_OPEN.match(line):
+                inside = True
+                depth = 0
+            if not inside:
+                continue
+            depth += line.count("{") - line.count("}")
+            for m in _AWS_KEY_VALUE.finditer(line):
+                key = m.group("key")
+                if key.endswith("EXAMPLE"):
+                    continue
+                if pragma_present(_PRAGMA, line, dialect="hcl"):
+                    continue
+                out.append(
+                    Finding(
+                        check_id=self.id,
+                        severity="high",
+                        title=self.title,
+                        location=f"{rel(root, f)}:{lineno}",
+                        message=(
+                            f"`{block_label}` sets an environment variable to an AWS access "
+                            f"key ID (`{key[:4]}...{key[-4:]}`) in the `.tf` source. It is "
+                            "committed to version control and readable by anyone who can "
+                            "read the function configuration."
+                        ),
+                        remediation=(
+                            "Remove the key and give the function an IAM execution role "
+                            "instead. If a secret is unavoidable, read it at runtime from "
+                            "Secrets Manager or SSM Parameter Store. Rotate the exposed key. "
+                            "Suppress an audited placeholder with "
+                            "`# security: allow-tf-hardcoded-secret` on the line."
+                        ),
+                        rule="terraform-hardcoded-secret-literal/lambda-env-access-key",
+                        standards=list(_STANDARDS),
+                    )
+                )
+            if depth <= 0:
+                inside = False
         return out
 
     def _scan_user_data(

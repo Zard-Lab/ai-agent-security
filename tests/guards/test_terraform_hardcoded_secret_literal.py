@@ -388,3 +388,74 @@ def test_terraform_hardcoded_secret_literal_user_data_pragma_inside_the_string_d
     profile = mkprofile(tmp_path, features={"terraform"}, python_dirs=["."])
     findings = TerraformHardcodedSecretLiteralGuard().run(tmp_path, profile)
     assert [f.rule for f in findings] == ["terraform-hardcoded-secret-literal/user-data-embedded-secret"]
+
+
+def _lambda_findings(tmp_path: Path, env_body: str) -> list[Finding]:
+    (tmp_path / "fn.tf").write_text(
+        'resource "aws_lambda_function" "api" {\n'
+        '  function_name = "api"\n'
+        "  environment {\n"
+        f"{env_body}"
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    profile = mkprofile(tmp_path, features={"terraform"}, python_dirs=["."])
+    return TerraformHardcodedSecretLiteralGuard().run(tmp_path, profile)
+
+
+def test_terraform_hardcoded_secret_literal_flags_lambda_env_access_key(tmp_path: Path) -> None:
+    findings = _lambda_findings(
+        tmp_path,
+        "    variables = {\n"
+        '      AWS_ACCESS_KEY_ID = "AKIAQ3EGRKXY7ABCD4WZ"\n'
+        '      AWS_SESSION_TOKEN_ID = "ASIAQ3EGRKXY7ABCD4WZ"\n'
+        "    }\n",
+    )
+    assert [f.rule for f in findings] == ["terraform-hardcoded-secret-literal/lambda-env-access-key"] * 2
+    assert all(f.severity == "high" for f in findings)
+    assert "AKIAQ3EGRKXY7ABCD4WZ" not in findings[0].message  # redacted
+
+
+def test_terraform_hardcoded_secret_literal_flags_lambda_env_key_under_any_name(tmp_path: Path) -> None:
+    # bypass: the env var name is arbitrary and the map is one-line
+    findings = _lambda_findings(tmp_path, '    variables = { KEY = "AKIAQ3EGRKXY7ABCD4WZ" }\n')
+    assert len(findings) == 1
+
+
+def test_terraform_hardcoded_secret_literal_silent_on_lambda_env_placeholder_and_reference(
+    tmp_path: Path,
+) -> None:
+    # FP-bait: AWS's documented placeholder, a var reference, and a key outside `environment`.
+    assert (
+        _lambda_findings(
+            tmp_path,
+            "    variables = {\n"
+            '      AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n'
+            "      OTHER             = var.access_key\n"
+            "    }\n",
+        )
+        == []
+    )
+    (tmp_path / "fn.tf").write_text(
+        'resource "aws_lambda_function" "api" {\n'
+        '  description = "AKIAQ3EGRKXY7ABCD4WZ"\n'
+        "  environment {\n"
+        '    variables = { MODE = "prod" }\n'
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    profile = mkprofile(tmp_path, features={"terraform"}, python_dirs=["."])
+    assert TerraformHardcodedSecretLiteralGuard().run(tmp_path, profile) == []
+
+
+def test_terraform_hardcoded_secret_literal_lambda_env_comment_and_pragma(tmp_path: Path) -> None:
+    assert _lambda_findings(tmp_path, '    # variables = { K = "AKIAQ3EGRKXY7ABCD4WZ" }\n') == []
+    assert (
+        _lambda_findings(
+            tmp_path,
+            '    variables = { K = "AKIAQ3EGRKXY7ABCD4WZ" } # security: allow-tf-hardcoded-secret\n',
+        )
+        == []
+    )

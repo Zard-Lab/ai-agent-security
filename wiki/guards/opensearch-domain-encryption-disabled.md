@@ -83,6 +83,16 @@ and both carry identical detection logic.
 10. Severity: `high` for all three rules. Standards: `["OWASP:A02", "CWE-319"]` for the two
     transit rules (A, B), `["OWASP:A02", "CWE-311"]` for the at-rest rule (C).
 
+11. **Rule D (`not-in-vpc`)**: mined from the AWS Foundational Security Best Practices Sentinel
+    set's `opensearch-in-vpc-only`. Fires when the domain has no `vpc_options { subnet_ids =
+    [...] }` block (or a literal empty `subnet_ids = []`): the domain then gets a public
+    endpoint protected only by its access policy, which is where RAG vector indices usually
+    live. Any non-empty or non-literal `subnet_ids` (a variable, a multi-line list) counts as
+    VPC placement, and a `dynamic "vpc_options"` block is skipped (placement is decided at plan
+    time). Severity `medium` (a public endpoint behind a tight access policy is a
+    legitimate choice, unlike unencrypted storage); standards `["OWASP:A05", "CWE-284"]`. The
+    same pragma silences it.
+
 ## When NOT to flag
 
 - `domain_endpoint_options` absent, or `enforce_https` absent/`true`/a variable.
@@ -110,6 +120,7 @@ and both carry identical detection logic.
 | `test_opensearch_interpolated_custom_endpoint_does_not_hide_enforce_https_false` | Round-2 M-2: `enforce_https = false` after an interpolated `custom_endpoint` fires (was a false negative); `true` stays silent. |
 | `test_opensearch_quoted_and_interpolated_booleans` | Quoted `"true"`/`"false"` read as the bool; a quoted `"${var.x}"` is non-literal and silent. |
 | `test_opensearch_commented_out_block_is_not_set` | A block written only in a comment enables nothing. |
+| `test_opensearch_not_in_vpc_*` (7 tests) | Rule D: fires on an encrypted domain with no `vpc_options` (both resource types) and on `subnet_ids = []`; silent with real, variable or multi-line `subnet_ids`; a commented-out block still fires; pragma silences. The older tests filter Rule D out of `_run` so they stay about encryption. |
 | `test_opensearch_unrelated_resource_silent` | A non-domain resource → silent. |
 | `test_opensearch_applies_gate` / `test_opensearch_applies_with_terraform` | `applies()` gate. |
 

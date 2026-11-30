@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.s3_bucket_policy_wildcard_principal import (
     S3BucketPolicyWildcardPrincipalGuard,
 )
@@ -314,12 +316,12 @@ def test_wildcard_principal_other_resource_type_not_scanned(tmp_path: Path) -> N
     # A resource type outside the scanned set (S3 bucket policy/bucket, KMS key) must not
     # be scanned even if it happens to contain the same JSON policy shape inline.
     (tmp_path / "other.tf").write_text(
-        'resource "aws_sqs_queue_policy" "app" {\n'
+        'resource "aws_secretsmanager_secret_policy" "app" {\n'
         "  policy = jsonencode({\n"
         "    Statement = [{\n"
         '      Effect    = "Allow"\n'
         '      Principal = "*"\n'
-        '      Action    = "sqs:SendMessage"\n'
+        '      Action    = "secretsmanager:GetSecretValue"\n'
         "    }]\n"
         "  })\n"
         "}\n",
@@ -486,3 +488,320 @@ def test_wildcard_principal_silent_on_arn_path_ending_in_a_star(tmp_path: Path) 
     )
     profile = mkprofile(tmp_path, features={"terraform"}, python_dirs=["."])
     assert S3BucketPolicyWildcardPrincipalGuard().run(tmp_path, profile) == []
+
+
+def _run(tmp_path: Path, tf: str) -> list:
+    (tmp_path / "main.tf").write_text(tf, encoding="utf-8")
+    profile = mkprofile(tmp_path, features={"terraform"}, python_dirs=["."])
+    return S3BucketPolicyWildcardPrincipalGuard().run(tmp_path, profile)
+
+
+def test_wildcard_principal_flags_sns_topic_policy(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        'resource "aws_sns_topic_policy" "t" {\n'
+        "  arn    = aws_sns_topic.t.arn\n"
+        "  policy = jsonencode({\n"
+        "    Statement = [{\n"
+        '      Effect    = "Allow"\n'
+        '      Principal = "*"\n'
+        '      Action    = "sns:Publish"\n'
+        "      Resource  = aws_sns_topic.t.arn\n"
+        "    }]\n"
+        "  })\n"
+        "}\n",
+    )
+    assert len(findings) == 1
+    assert "access policy" in findings[0].message
+
+
+def test_wildcard_principal_flags_sqs_queue_policy_aws_list_form(tmp_path: Path) -> None:
+    findings = _run(
+        tmp_path,
+        'resource "aws_sqs_queue_policy" "q" {\n'
+        "  queue_url = aws_sqs_queue.q.id\n"
+        "  policy    = <<EOF\n"
+        '{"Statement":[{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":"sqs:SendMessage"}]}\n'
+        "EOF\n"
+        "}\n",
+    )
+    assert len(findings) == 1
+
+
+def test_wildcard_principal_silent_on_sns_with_source_arn_condition(tmp_path: Path) -> None:
+    assert (
+        _run(
+            tmp_path,
+            'resource "aws_sns_topic_policy" "t" {\n'
+            "  policy = jsonencode({\n"
+            "    Statement = [{\n"
+            '      Effect    = "Allow"\n'
+            '      Principal = "*"\n'
+            '      Action    = "sns:Publish"\n'
+            '      Condition = { ArnEquals = { "aws:SourceArn" = aws_s3_bucket.b.arn } }\n'
+            "    }]\n"
+            "  })\n"
+            "}\n",
+        )
+        == []
+    )
+
+
+def test_wildcard_principal_silent_on_sqs_service_principal(tmp_path: Path) -> None:
+    assert (
+        _run(
+            tmp_path,
+            'resource "aws_sqs_queue_policy" "q" {\n'
+            "  policy = jsonencode({\n"
+            "    Statement = [{\n"
+            '      Effect    = "Allow"\n'
+            '      Principal = { Service = "sns.amazonaws.com" }\n'
+            '      Action    = "sqs:SendMessage"\n'
+            "    }]\n"
+            "  })\n"
+            "}\n",
+        )
+        == []
+    )
+
+
+_DOC = (
+    'data "aws_iam_policy_document" "d" {\n'
+    "  statement {\n"
+    '    effect    = "Allow"\n'
+    '    actions   = ["sns:Publish"]\n'
+    '    resources = ["${aws_sns_topic.t.arn}"]\n'
+    "    principals {\n"
+    '      type        = "%s"\n'
+    '      identifiers = ["*"]\n'
+    "    }\n"
+    "%s"
+    "  }\n"
+    "}\n"
+    'resource "aws_sns_topic_policy" "t" {\n'
+    "  arn    = aws_sns_topic.t.arn\n"
+    "  policy = data.aws_iam_policy_document.d.json\n"
+    "}\n"
+)
+
+
+def test_wildcard_principal_silent_on_unconsumed_and_vpc_endpoint_policy_document(
+    tmp_path: Path,
+) -> None:
+    doc = _DOC.split('resource "aws_sns_topic_policy"')[0] % ("*", "")
+    # Not consumed by anything.
+    assert _run(tmp_path, doc) == []
+    # AWS's default VPC endpoint policy shape: wildcard principal, consumed by an endpoint.
+    endpoint = (
+        'resource "aws_vpc_endpoint" "s3" {\n'
+        '  service_name = "com.amazonaws.us-east-1.s3"\n'
+        "  policy       = data.aws_iam_policy_document.d.json\n"
+        "}\n"
+    )
+    assert _run(tmp_path, doc + endpoint) == []
+
+
+def test_wildcard_principal_flags_document_consumed_from_sibling_file(tmp_path: Path) -> None:
+    doc = _DOC.split('resource "aws_sns_topic_policy"')[0] % ("*", "")
+    (tmp_path / "doc.tf").write_text(doc, encoding="utf-8")
+    (tmp_path / "policy.tf").write_text(
+        'resource "aws_s3_bucket_policy" "p" {\n'
+        "  bucket = aws_s3_bucket.b.id\n"
+        '  policy = "${data.aws_iam_policy_document.d.json}"\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    profile = mkprofile(tmp_path, features={"terraform"}, python_dirs=["."])
+    findings = S3BucketPolicyWildcardPrincipalGuard().run(tmp_path, profile)
+    assert len(findings) == 1
+    assert findings[0].location.endswith("doc.tf:2")
+
+
+def test_wildcard_principal_flags_iam_policy_document_type_star(tmp_path: Path) -> None:
+    findings = _run(tmp_path, _DOC % ("*", ""))
+    assert len(findings) == 1
+    assert findings[0].location.endswith("main.tf:2")
+
+
+def test_wildcard_principal_flags_iam_policy_document_aws_star(tmp_path: Path) -> None:
+    assert len(_run(tmp_path, _DOC % ("AWS", ""))) == 1
+
+
+def test_wildcard_principal_silent_on_iam_policy_document_with_condition(tmp_path: Path) -> None:
+    cond = (
+        "    condition {\n"
+        '      test     = "ArnEquals"\n'
+        '      variable = "aws:SourceArn"\n'
+        "      values   = [aws_s3_bucket.b.arn]\n"
+        "    }\n"
+    )
+    assert _run(tmp_path, _DOC % ("*", cond)) == []
+
+
+def test_wildcard_principal_silent_on_iam_policy_document_service_and_deny(
+    tmp_path: Path,
+) -> None:
+    assert _run(tmp_path, _DOC % ("Service", "")) == []
+    deny = _DOC.replace('"Allow"', '"Deny"') % ("*", "")
+    assert _run(tmp_path, deny) == []
+    not_principals = _DOC.replace("principals {", "not_principals {") % ("*", "")
+    assert _run(tmp_path, not_principals) == []
+
+
+def test_wildcard_principal_iam_policy_document_pragma_suppresses(tmp_path: Path) -> None:
+    doc = _DOC % ("*", "    # security: allow-s3-wildcard-principal\n")
+    assert _run(tmp_path, doc) == []
+
+
+def test_wildcard_principal_iam_policy_document_second_statement_flagged(tmp_path: Path) -> None:
+    safe = (
+        "  statement {\n"
+        '    actions = ["sns:Publish"]\n'
+        "    principals {\n"
+        '      type        = "Service"\n'
+        '      identifiers = ["s3.amazonaws.com"]\n'
+        "    }\n"
+        "  }\n"
+    )
+    doc = (_DOC % ("*", "")).replace("  statement {", safe + "  statement {", 1)
+    findings = _run(tmp_path, doc)
+    assert len(findings) == 1
+
+
+_BARE_DOC = _DOC.split('resource "aws_sns_topic_policy"')[0] % ("*", "")
+
+
+def _scan_files(tmp_path: Path, files: dict[str, str]) -> list:
+    for name, content in files.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    profile = mkprofile(tmp_path, features={"terraform"}, python_dirs=["."])
+    return S3BucketPolicyWildcardPrincipalGuard().run(tmp_path, profile)
+
+
+@pytest.mark.parametrize(
+    "consumer",
+    [
+        "aws_s3_bucket_policy",
+        "aws_s3_bucket",
+        "aws_kms_key",
+        "aws_sns_topic_policy",
+        "aws_sqs_queue_policy",
+        "aws_sns_topic",
+        "aws_sqs_queue",
+        "aws_ecr_repository_policy",
+        "aws_ecrpublic_repository_policy",
+        "aws_secretsmanager_secret_policy",
+        "aws_efs_file_system_policy",
+        "aws_s3_access_point",
+        "aws_s3control_bucket_policy",
+        "aws_backup_vault_policy",
+        "aws_cloudwatch_event_bus_policy",
+        "aws_apigateway_rest_api_policy",
+        "aws_glue_resource_policy",
+    ],
+)
+def test_wildcard_principal_document_fires_for_every_consumer_type(
+    tmp_path: Path, consumer: str
+) -> None:
+    # Sibling file so the consumer's own inline scan cannot be what fires.
+    findings = _scan_files(
+        tmp_path,
+        {
+            "doc.tf": _BARE_DOC,
+            "use.tf": f'resource "{consumer}" "c" {{\n  policy = data.aws_iam_policy_document.d.json\n}}\n',
+        },
+    )
+    assert [f.location for f in findings] == ["doc.tf:2"]
+
+
+@pytest.mark.parametrize("consumer", ["aws_vpc_endpoint", "aws_vpc_endpoint_policy"])
+def test_wildcard_principal_document_silent_for_endpoint_consumers(
+    tmp_path: Path, consumer: str
+) -> None:
+    findings = _scan_files(
+        tmp_path,
+        {
+            "doc.tf": _BARE_DOC,
+            "use.tf": f'resource "{consumer}" "c" {{\n  policy = data.aws_iam_policy_document.d.json\n}}\n',
+        },
+    )
+    assert findings == []
+
+
+def test_wildcard_principal_document_followed_through_source_and_override_documents(
+    tmp_path: Path,
+) -> None:
+    for attr in ("source_policy_documents", "override_policy_documents"):
+        composed = (
+            'data "aws_iam_policy_document" "top" {\n'
+            f"  {attr} = [data.aws_iam_policy_document.d.json]\n"
+            "}\n"
+            'resource "aws_s3_bucket_policy" "p" {\n'
+            "  bucket = aws_s3_bucket.b.id\n"
+            "  policy = data.aws_iam_policy_document.top.json\n"
+            "}\n"
+        )
+        findings = _scan_files(tmp_path / attr, {"main.tf": _BARE_DOC + composed})
+        assert len(findings) == 1, attr
+
+
+def test_wildcard_principal_composition_into_endpoint_stays_silent(tmp_path: Path) -> None:
+    composed = (
+        'data "aws_iam_policy_document" "top" {\n'
+        "  source_policy_documents = [data.aws_iam_policy_document.d.json]\n"
+        "}\n"
+        'resource "aws_vpc_endpoint" "e" {\n'
+        "  policy = data.aws_iam_policy_document.top.json\n"
+        "}\n"
+    )
+    assert _scan_files(tmp_path, {"main.tf": _BARE_DOC + composed}) == []
+
+
+def test_wildcard_principal_document_followed_through_locals(tmp_path: Path) -> None:
+    locals_tf = (
+        "locals {\n"
+        "  inner = data.aws_iam_policy_document.d.json\n"
+        "  outer = local.inner\n"
+        "}\n"
+    )
+    use = 'resource "aws_kms_key" "k" {\n  policy = local.outer\n}\n'
+    findings = _scan_files(tmp_path, {"d.tf": _BARE_DOC, "l.tf": locals_tf, "u.tf": use})
+    assert [f.location for f in findings] == ["d.tf:2"]
+    endpoint = 'resource "aws_vpc_endpoint" "e" {\n  policy = local.outer\n}\n'
+    silent = _scan_files(tmp_path / "ep", {"d.tf": _BARE_DOC, "l.tf": locals_tf, "u.tf": endpoint})
+    assert silent == []
+    unused = _scan_files(tmp_path / "unused", {"d.tf": _BARE_DOC, "l.tf": locals_tf})
+    assert unused == []
+
+
+def test_wildcard_principal_document_consumed_from_other_directory_stays_silent(
+    tmp_path: Path,
+) -> None:
+    findings = _scan_files(
+        tmp_path,
+        {
+            "a/doc.tf": _BARE_DOC,
+            "b/use.tf": (
+                'resource "aws_s3_bucket_policy" "p" {\n'
+                "  policy = data.aws_iam_policy_document.d.json\n}\n"
+            ),
+        },
+    )
+    assert findings == []
+
+
+def test_wildcard_principal_consumer_pragma_does_not_silence_document(tmp_path: Path) -> None:
+    findings = _scan_files(
+        tmp_path,
+        {
+            "doc.tf": _BARE_DOC,
+            "use.tf": (
+                'resource "aws_s3_bucket_policy" "p" {\n'
+                "  # security: allow-s3-wildcard-principal\n"
+                "  policy = data.aws_iam_policy_document.d.json\n}\n"
+            ),
+        },
+    )
+    assert len(findings) == 1

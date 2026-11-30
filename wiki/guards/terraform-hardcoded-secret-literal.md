@@ -107,6 +107,13 @@ Two deliberate changes from the source pattern:
   near-universally 8+ characters, so this cuts the placeholder-noise class without losing a
   real positive in practice.
 
+**Lambda environment access key.** An `aws_lambda_function` whose `environment { variables = {
+... } }` block holds an AWS access key id (`AKIA`/`ASIA` + 16 characters) as a quoted value is
+reported as `lambda-env-access-key` (HIGH), whatever the variable is called. The key is redacted
+in the message. AWS's documentation placeholder (a key ending in `EXAMPLE`), a variable
+reference, and a key outside the `environment` block stay silent. Mined from KICS's
+`hardcoded_aws_access_key_in_lambda`.
+
 ## When NOT to flag
 
 - **A variable reference**: `password = var.db_password`. The right-hand side is not a
@@ -134,6 +141,10 @@ Two deliberate changes from the source pattern:
 | `test_terraform_hardcoded_secret_literal_silent_below_length_threshold` | `password = "abcd"` (4 chars) stays silent |
 | `test_terraform_hardcoded_secret_literal_silent_on_unrelated_attribute_name` | `password_hash_algorithm = "bcrypt12"` stays silent (name-anchoring proof) |
 | `test_terraform_hardcoded_secret_literal_pragma_silences` | `# security: allow-tf-hardcoded-secret` suppresses an otherwise-firing line |
+| `test_terraform_hardcoded_secret_literal_flags_lambda_env_access_key` | `AKIA`/`ASIA` key in a Lambda `environment` map fires `lambda-env-access-key`, redacted |
+| `test_terraform_hardcoded_secret_literal_flags_lambda_env_key_under_any_name` | one-line map, arbitrary variable name |
+| `test_terraform_hardcoded_secret_literal_silent_on_lambda_env_placeholder_and_reference` | AWS `EXAMPLE` placeholder, `var.` reference, key outside `environment` stay silent |
+| `test_terraform_hardcoded_secret_literal_lambda_env_comment_and_pragma` | comment and pragma handling |
 | `test_terraform_hardcoded_secret_literal_applies_gate` | `applies()` is `False` without `"terraform"` in features |
 | `test_terraform_hardcoded_secret_literal_applies_with_terraform` | `applies()` is `True` with `"terraform"` in features |
 

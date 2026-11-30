@@ -39,7 +39,7 @@ walking every recognized condition-key shape (`ArnEquals`/`ArnLike`, `StringEqua
 - Language: Terraform (`.tf`)
 - Applies when: `"terraform" in profile.features`
 - Scanned files: every `.tf` file under the repo root
-- Resource types scanned: `aws_s3_bucket_policy`, `aws_s3_bucket`, `aws_kms_key`
+- Resource types scanned: `aws_s3_bucket_policy`, `aws_s3_bucket`, `aws_kms_key`, `aws_sns_topic_policy`, `aws_sqs_queue_policy` (plus `aws_iam_policy_document` data blocks, see below)
   (`_WILDCARD_PRINCIPAL_RESOURCE_TYPES`)
 - Uses the shared `iter_terraform_resources()` helper (`agentsec/guards/base.py`)
 - Searches the WHOLE resource body as one blob (not per-line) for `Principal`/`"Principal"`
@@ -99,6 +99,30 @@ id stay valid. Only the `title` field was broadened ("S3 bucket policy grants an
 any AWS principal" -> "Resource policy grants an action to any AWS principal (S3 bucket /
 KMS key)") to describe the wider scope without breaking anything keyed on `id`.
 
+## SNS topic / SQS queue policies and `aws_iam_policy_document`
+
+Mined from the AWS Foundational Security Best Practices Sentinel policy set's
+`sns-topic-access-policies-should-not-allow-public-access` and `sqs-queue-block-public-access`
+rules. The JSON policy shape is identical, so `aws_sns_topic_policy` and `aws_sqs_queue_policy`
+were added to the scanned resource set (same rule id, SNS/SQS-specific message wording). A
+`Condition` such as `aws:SourceArn` / `aws:SourceAccount` anywhere in the resource silences it.
+
+`data "aws_iam_policy_document"` blocks are scanned too, statement by statement: an Allow
+`statement { principals { type = "*" ... } }` (or `type = "AWS"` with a `"*"` identifier) fires
+unless that statement carries its own `condition { }` block. A `Deny` statement and
+`not_principals` never fire. The pragma may sit anywhere in the `data` block. This covers the
+common shape where a topic/queue/bucket policy is `data.aws_iam_policy_document.x.json`. A
+document is judged only when a scanned resource type consumes it through
+`policy = data.aws_iam_policy_document.<label>.json` (resolved within the same directory); a
+document that nothing consumes, or one consumed by another resource such as the AWS default
+`aws_vpc_endpoint` policy (`principals "*"`), stays silent. Consumption is followed through
+`source_policy_documents` / `override_policy_documents` of another consumed document and through
+`locals` values (`policy = local.x`), and consumers include any resource taking a `policy` document
+(S3, KMS, SNS, SQS, ECR, Secrets Manager, EFS, access points, backup vault, event bus, API Gateway,
+Glue). Static limits, all silent: a document consumed from a different directory (module
+boundary), a `policy` built by a function or variable, and `.tf.json`. A suppression pragma placed
+in the consumer resource does not silence the document finding; put it in the `data` block.
+
 ## Rules
 
 | Rule ID | Severity | Trigger |
@@ -117,7 +141,7 @@ doesn't recognize as narrowing.
 |---|---|
 | A `Condition` present but not actually narrowing (e.g. only `aws:SourceIp`, which checkov's own logic explicitly excludes from "narrowing") | Deliberate simplification — see above |
 | `Principal = var.policy_principal` where the variable resolves to `"*"` elsewhere | Only a literal `"*"` is matched; variable-indirection is out of scope |
-| A policy built via `data.aws_iam_policy_document` and referenced by name rather than inlined with `jsonencode()` | The wildcard principal lives in a separate `data` block this guard does not follow |
+| A policy built via `data.aws_iam_policy_document` whose wildcard principal is assembled with `dynamic "statement"` or a variable | The data-block scan reads literal `statement { principals { } }` blocks only |
 
 ## False positive scenarios
 

@@ -258,3 +258,57 @@ def test_build_inline_flow_mapping_still_fires(tmp_path: Path) -> None:
     _compose(tmp_path, "services:\n  app:\n    build: {context: ./svc}\n")
     _dockerfile(tmp_path, "svc/Dockerfile", "FROM python:3.11-slim\nUSER appuser\n")
     assert any(f.rule == _RULE for f in _run(tmp_path))
+
+
+
+# explicit root user (second rule)
+
+_ROOT_RULE = "compose-user-directive-missing/explicit-root-user"
+
+
+def _user_compose(tmp_path: Path, user_line: str) -> list:
+    _compose(tmp_path, f"services:\n  app:\n    image: myapp:1.0\n    {user_line}\n")
+    return _run(tmp_path)
+
+
+def test_explicit_root_user_fires(tmp_path: Path) -> None:
+    for val in ("root", "0", "00", "+0", "root:1000", "0:0", '"0:0"', "'root'", "ROOT"):
+        findings = _user_compose(tmp_path, f"user: {val}")
+        assert [f.rule for f in findings] == [_ROOT_RULE], val
+        assert findings[0].severity == "medium"
+
+
+def test_explicit_root_overrides_nonroot_dockerfile(tmp_path: Path) -> None:
+    _dockerfile(tmp_path, "ctx/Dockerfile", "FROM alpine\nUSER appuser\n")
+    _compose(tmp_path, "services:\n  app:\n    build: ./ctx\n    user: root\n")
+    assert [f.rule for f in _run(tmp_path)] == [_ROOT_RULE]
+
+
+def test_nonroot_users_not_root_findings(tmp_path: Path) -> None:
+    for val in ('"1000:0"', "rootless", "${UID}:${GID}", "appuser", "1000", "10", "root2"):
+        assert _user_compose(tmp_path, f"user: {val}") == [], val
+
+
+def test_root_user_comment_and_pragma_silent(tmp_path: Path) -> None:
+    _compose(tmp_path, "services:\n  app:\n    image: x:1\n    user: appuser  # not root\n    # user: root\n")
+    assert _run(tmp_path) == []
+    _compose(tmp_path, "# security: allow-compose-root-user\nservices:\n  app:\n    image: x:1\n    user: root\n")
+    assert _run(tmp_path) == []
+
+
+def test_nested_user_keys_are_not_the_container_user(tmp_path: Path) -> None:
+    # `environment: {USER: root}` / `build.args: {user: 0}` are not the service's `user:` key.
+    _compose(
+        tmp_path,
+        "services:\n  app:\n    image: x:1\n    user: \"1000:1000\"\n"
+        "    environment:\n      USER: root\n    build:\n      args:\n        user: 0\n",
+    )
+    assert _run(tmp_path) == []
+
+
+def test_real_root_user_still_fires_beside_an_environment_block(tmp_path: Path) -> None:
+    _compose(
+        tmp_path,
+        "services:\n  app:\n    image: x:1\n    environment:\n      USER: appuser\n    user: root\n",
+    )
+    assert [f.rule for f in _run(tmp_path)] == [_ROOT_RULE]

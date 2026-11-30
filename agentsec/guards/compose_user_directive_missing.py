@@ -34,10 +34,17 @@ Fires MEDIUM (lower confidence than an explicit root grant — for an `image:`-o
 the referenced image may still default to non-root via its own Dockerfile `USER`, which
 this guard cannot see) per docker-compose SERVICE that has no `user:` key anywhere in its
 own service block and is not otherwise confirmed non-root via its resolved build Dockerfile.
-A commented-out `# user: appuser` does not count as present. An explicit `user: root` /
-`user: "0"` is a known non-finding here (see "What this guard does NOT prove" — that is
-an explicit grant, a different and arguably worse case this guard does not attempt to
-detect, since the given candidate scope is specifically the MISSING-directive case).
+A commented-out `# user: appuser` does not count as present.
+
+**Explicit root (second rule, `compose-user-directive-missing/explicit-root-user`).** This
+guard originally treated an explicit `user: root` / `user: "0"` as out of scope, because the
+candidate it was built from was only the MISSING-directive case. That reasoning no longer
+holds: an explicit root `user:` is the worse case (it actively overrides a non-root image
+`USER`, so no Dockerfile can rescue it) and the same file-level pragma already governs both,
+so the guard now also fires MEDIUM on a `user:` whose USER part (before the first `:`; the
+group is ignored) is `root`, or a numeric zero in any spelling (`0`, `00`, `+0`), mined from
+compose-lint's explicit-root rule. `user: "1000:0"` (root GROUP only), `user: rootless` and an
+interpolated `${UID}:${GID}` stay silent.
 
 Suppress an audited case with `# security: allow-compose-root-user` anywhere in the
 compose file.
@@ -70,6 +77,33 @@ _STANDARDS = ["OWASP:A05", "CWE-250", "CIS:Docker"]
 # never matches a differently-named key ending in "user" (e.g. `postgres_user:`) and
 # never matches a list entry (`- USER=root` in `environment:`, which starts with `-`).
 _USER_KEY = re.compile(r"^\s*user\s*:\s*\S", re.IGNORECASE)
+
+
+_USER_VALUE = re.compile(r"^\s*user\s*:\s*(?P<val>\S.*)$", re.IGNORECASE)
+_ROOT_USER_PART = re.compile(r"^(?:root|\+?0+)$", re.IGNORECASE)
+
+
+def _explicit_root_user(body: list[tuple[int, str]]) -> int | None:
+    """Line number of a `user:` whose user part (group ignored) is root/0/00/+0, else None.
+
+    Only the service's own `user:` key counts, i.e. a line at the service's direct-child indent;
+    a nested `environment: {USER: root}` or `build.args: {user: 0}` is not the container user.
+    """
+    live = [(n, r) for n, r in body[1:] if r.strip() and not r.strip().startswith("#")]
+    if not live:
+        return None
+    child_indent = min(len(r) - len(r.lstrip()) for _n, r in live)
+    for line_no, raw in live:
+        if len(raw) - len(raw.lstrip()) != child_indent:
+            continue
+        stripped = raw.strip()
+        m = _USER_VALUE.match(stripped)
+        if not m:
+            continue
+        val = m.group("val").partition(" #")[0].strip().strip("\"'")
+        if _ROOT_USER_PART.match(val.partition(":")[0].strip()):
+            return line_no
+    return None
 
 
 def _service_has_user_directive(body: list[tuple[int, str]]) -> bool:
@@ -191,7 +225,8 @@ class ComposeUserDirectiveMissingGuard(Guard):
 
     # docker-compose.no-user.yml: service has no `user:` field at all ->
     # fires compose-user-directive-missing/no-user-directive (MEDIUM).
-    # Must NOT contain: a `user:` line, # security: allow-compose-root-user.
+    # docker-compose.root-user.yml: `user: "0:0"` -> fires compose-user-directive-missing/explicit-root-user.
+    # Must NOT contain (no-user plant): a `user:` line, # security: allow-compose-root-user.
     canary_plant = CanaryPlant(
         files={
             "docker-compose.no-user.yml": (
@@ -199,8 +234,17 @@ class ComposeUserDirectiveMissingGuard(Guard):
                 "  canary:\n"
                 "    image: alpine:3\n"
             ),
+            "docker-compose.root-user.yml": (
+                "services:\n"
+                "  canary:\n"
+                "    image: alpine:3\n"
+                '    user: "0:0"\n'
+            ),
         },
-        expects=frozenset({"compose-user-directive-missing/no-user-directive"}),
+        expects=frozenset({
+            "compose-user-directive-missing/no-user-directive",
+            "compose-user-directive-missing/explicit-root-user",
+        }),
     )
 
     def applies(self, profile: StackProfile) -> bool:
@@ -220,6 +264,29 @@ class ComposeUserDirectiveMissingGuard(Guard):
     def _scan(self, text: str, location: str, compose_file: Path, root: Path) -> list[Finding]:
         out: list[Finding] = []
         for service_name, start_line, body in iter_compose_services(text):
+            root_line = _explicit_root_user(body)
+            if root_line is not None:
+                out.append(Finding(
+                    check_id=self.id,
+                    severity="medium",
+                    title="Docker-compose service explicitly runs as root (user: root / 0)",
+                    location=f"{location}:{root_line}",
+                    message=(
+                        f"Service '{service_name}' sets `user:` to root (or uid 0). This "
+                        "explicitly overrides any non-root `USER` baked into the image, so "
+                        "a code-execution bug in the service starts from root inside the "
+                        "container instead of an unprivileged account."
+                    ),
+                    remediation=(
+                        'Set a non-root `user:` such as `user: "1000:1000"`, and fix file '
+                        "ownership of any mounted volume instead of running as root. "
+                        f"Suppress an audited exception with `{_PRAGMA}` anywhere in the "
+                        "compose file."
+                    ),
+                    rule="compose-user-directive-missing/explicit-root-user",
+                    standards=list(_STANDARDS),
+                ))
+                continue
             if _service_has_user_directive(body):
                 continue
             dockerfile = _build_dockerfile(compose_file, root, body)

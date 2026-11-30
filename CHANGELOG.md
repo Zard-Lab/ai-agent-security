@@ -209,6 +209,7 @@ marker of the current registry state, not a feature drop.
 One line per patch release (`v0.MINOR.Z`, Z > 0): non-breaking fixes, hygiene, and new detections.
 Newest first; the full notes for each live in its GitHub Release.
 
+- **v0.22.5** (2026-11-30): 15 new and 8 extended cloud IaC and container guards from research batches 2 and 3 (HashiCorp FSBP, Azure storage, GCP compute, compose-lint, kics, ansible-lint)
 - **v0.22.4** (2026-11-30): 12 new and 3 extended Kubernetes and policy guards from research batch 1 (kyverno, gatekeeper, kube-linter, checkov)
 - **v0.22.3** (2026-11-26): 3 new and 5 extended JS and supply-chain guards from research batch 4 (js-x-ray, eslint, electronegativity, wormguard, typomania)
 - **v0.22.2** (2026-11-17): 3 new Dockerfile guards from the cr0hn/dockerfile-security research cycle: RUN --security=insecure and dangerous chmod/SUID, docker-login/HEALTHCHECK credential exposure, WORKDIR pointing to a system directory. First PyPI release: `pipx install ai-agent-security`, and the action, issues and releases move to the public `Zard-Lab/ai-agent-security`

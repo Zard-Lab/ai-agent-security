@@ -68,6 +68,8 @@ reference vs. literal module-arg key).
 6. Inline opt-out: `# security: allow-ansible-no-log-disabled-on-secret-task` anywhere
    in the file.
 
+7. **no-log-absent-on-password-loop** (MEDIUM, mined from ansible-lint's `no-log-password`): tasks are split by indentation; a task whose module (or `args:`) has a password-ish parameter (`password`, `login_password`, `passwd`, `db_password`; not `password_lock`, `update_password`, `password_expire*`) AND a `loop:`/`with_*:` key AND no `no_log` (or an explicit off value) fires, rule `ansible-no-log-disabled-on-secret-task/no-log-absent-on-password-loop`, `["OWASP:A09", "CWE-532"]`. Loop results print every `item`, leaking each secret at default verbosity. A Jinja-valued `no_log` is trusted; a `no_log` set on an enclosing play or block is honoured (the innermost one wins, so a block-level `no_log: false` still fires); `set_fact`/`debug`/`assert`-style data modules and `vars:` are ignored; an explicit `no_log: false` that rule 1 already reports is not reported twice.
+
 ## When NOT to flag
 
 `no_log: true` (the default-safe explicit form) never fires — only an explicit
@@ -86,6 +88,8 @@ silent — the guard specifically targets the *combination*, not `no_log: false`
 | `test_silent_when_no_log_false_but_no_secret_nearby` | FP-bait: `no_log: false` with no secret signal nearby — silent |
 | `test_silent_on_comment_mentioning_pattern` | FP-bait: a doc comment describing the anti-pattern, no real task — silent (adversarial self-test finding) |
 | `test_pragma_suppresses` | Inline pragma silences the file |
+| `test_password_param_in_loop_without_no_log_fires` / `test_inline_k_v_password_in_loop_fires` / `test_args_block_password_in_loop_fires` | Loop rule: planted violations (module params, inline k=v, `args:`) |
+| `test_loop_with_no_log_true_is_safe` / `test_loop_with_jinja_no_log_is_safe` / `test_password_task_without_loop_is_safe` / `test_password_lock_and_update_password_are_not_secrets` / `test_password_in_set_fact_or_task_vars_with_loop_is_safe` | Loop rule: FP-bait |
 | `test_not_applies_without_ansible_feature` | `applies()` is `False` without the `ansible` feature |
 | `test_nonproduct_path_skipped` | A file under `examples/` is skipped |
 

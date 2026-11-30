@@ -32,10 +32,12 @@ from agentsec.guards.ansible_debug_echoes_auth_variable import AnsibleDebugEchoe
 from agentsec.guards.ansible_host_key_checking_disabled import AnsibleHostKeyCheckingDisabledGuard
 from agentsec.guards.ansible_ignore_errors_on_security_task import AnsibleIgnoreErrorsOnSecurityTaskGuard
 from agentsec.guards.ansible_no_log_disabled_on_secret_task import AnsibleNoLogDisabledOnSecretTaskGuard
+from agentsec.guards.ansible_risky_octal_mode import AnsibleRiskyOctalModeGuard
 from agentsec.guards.ansible_setuid_binary_creation import AnsibleSetuidBinaryCreationGuard
 from agentsec.guards.ansible_sudo_nopasswd import AnsibleSudoNopasswdGuard
 from agentsec.guards.ansible_unsafe_lookups_enabled import AnsibleUnsafeLookupsEnabledGuard
 from agentsec.guards.api_docs_exposed import ApiDocsExposedGuard
+from agentsec.guards.apigateway_route_no_authorization import ApigatewayRouteNoAuthorizationGuard
 from agentsec.guards.approval_parser_shell_desync import ApprovalParserShellDesyncGuard
 from agentsec.guards.argv_toctou import ArgvToctouGuard
 from agentsec.guards.arm_aks_rbac_disabled import ArmAksRbacDisabledGuard
@@ -61,6 +63,8 @@ from agentsec.guards.azure_storage_account_https_only import AzureStorageAccount
 from agentsec.guards.azure_storage_account_public_blob_access import (
     AzureStorageAccountPublicBlobAccessGuard,
 )
+from agentsec.guards.azure_storage_container_public_access import AzureStorageContainerPublicAccessGuard
+from agentsec.guards.azure_storage_network_default_allow import AzureStorageNetworkDefaultAllowGuard
 from agentsec.guards.background_tasks import BackgroundTasksGuard
 from agentsec.guards.base import Guard
 from agentsec.guards.bicep_admin_username_literal import BicepAdminUsernameLiteralGuard
@@ -110,6 +114,7 @@ from agentsec.guards.cleartext_secret_storage import CleartextSecretStorageGuard
 from agentsec.guards.client_side_auth_decision import ClientSideAuthDecisionGuard
 from agentsec.guards.client_side_secret_literal import ClientSideSecretLiteralGuard
 from agentsec.guards.cloud_metadata_endpoint_literal import CloudMetadataEndpointLiteralGuard
+from agentsec.guards.cloudfront_viewer_protocol_allow_all import CloudfrontViewerProtocolAllowAllGuard
 from agentsec.guards.cloudtrail_logging_disabled import CloudtrailLoggingDisabledGuard
 from agentsec.guards.cloudwatch_log_group_not_kms_encrypted import (
     CloudwatchLogGroupNotKmsEncryptedGuard,
@@ -120,6 +125,7 @@ from agentsec.guards.compose_connection_string_credential import (
     ComposeConnectionStringCredentialGuard,
 )
 from agentsec.guards.compose_credential_env_literal import ComposeCredentialEnvLiteralGuard
+from agentsec.guards.compose_dangerous_host_device import ComposeDangerousHostDeviceGuard
 from agentsec.guards.compose_db_port_exposed import ComposeDbPortExposedGuard
 from agentsec.guards.compose_dns_bypass import ComposeDnsBypassGuard
 from agentsec.guards.compose_image_digest_missing import ComposeImageDigestMissingGuard
@@ -174,12 +180,15 @@ from agentsec.guards.download_execute_chain import DownloadExecuteChainGuard
 from agentsec.guards.dynamic_import_non_literal import DynamicImportNonLiteralGuard
 from agentsec.guards.dynamodb_table_not_encrypted import DynamodbTableNotEncryptedGuard
 from agentsec.guards.ebs_volume_not_encrypted import EbsVolumeNotEncryptedGuard
+from agentsec.guards.ec2_imdsv2_not_required import Ec2Imdsv2NotRequiredGuard
 from agentsec.guards.ecr_repository_hygiene import EcrRepositoryHygieneGuard
 from agentsec.guards.ecr_repository_not_kms_encrypted import EcrRepositoryNotKmsEncryptedGuard
 from agentsec.guards.ecs_efs_volume_transit_encryption_disabled import (
     EcsEfsVolumeTransitEncryptionDisabledGuard,
 )
+from agentsec.guards.ecs_task_definition_privileged import EcsTaskDefinitionPrivilegedGuard
 from agentsec.guards.efs_file_system_not_encrypted import EfsFileSystemNotEncryptedGuard
+from agentsec.guards.eks_cluster_public_endpoint import EksClusterPublicEndpointGuard
 from agentsec.guards.elasticache_transit_encryption_disabled import (
     ElasticacheTransitEncryptionDisabledGuard,
 )
@@ -197,6 +206,7 @@ from agentsec.guards.file_system_race import FileSystemRaceGuard
 from agentsec.guards.forwarded_header_blind_trust import ForwardedHeaderBlindTrustGuard
 from agentsec.guards.frontend_xss import FrontendXssGuard
 from agentsec.guards.fulfill_on_completed_not_created import FulfillOnCompletedNotCreatedGuard
+from agentsec.guards.gcp_compute_instance_insecure_settings import GcpComputeInstanceInsecureSettingsGuard
 from agentsec.guards.gcp_kms_key_public import GcpKmsKeyPublicGuard
 from agentsec.guards.gcp_kms_rotation_period_not_set import GcpKmsRotationPeriodNotSetGuard
 from agentsec.guards.gcp_sql_publicly_accessible import GcpSqlPubliclyAccessibleGuard
@@ -276,6 +286,7 @@ from agentsec.guards.jwt_key_source_allowlist import JwtKeySourceAllowlistGuard
 from agentsec.guards.k8s_allow_privilege_escalation import K8sAllowPrivilegeEscalationGuard
 from agentsec.guards.k8s_automount_serviceaccount_token import K8sAutomountServiceaccountTokenGuard
 from agentsec.guards.k8s_credential_env_literal import K8sCredentialEnvLiteralGuard
+from agentsec.guards.k8s_dashboard_deployed import K8sDashboardDeployedGuard
 from agentsec.guards.k8s_default_namespace import K8sDefaultNamespaceGuard
 from agentsec.guards.k8s_docker_sock_mount import K8sDockerSockMountGuard
 from agentsec.guards.k8s_host_namespace_sharing import K8sHostNamespaceSharingGuard
@@ -306,6 +317,7 @@ from agentsec.guards.keylogging_pattern import KeyloggingPatternGuard
 from agentsec.guards.kinesis_stream_not_encrypted import KinesisStreamNotEncryptedGuard
 from agentsec.guards.kms_key_disabled import KmsKeyDisabledGuard
 from agentsec.guards.kms_key_rotation_not_enabled import KmsKeyRotationNotEnabledGuard
+from agentsec.guards.lambda_permission_public_principal import LambdaPermissionPublicPrincipalGuard
 from agentsec.guards.langchain_load_prompt import LangchainLoadPromptGuard
 from agentsec.guards.langchain_prompt_template_injection import LangchainPromptTemplateInjectionGuard
 from agentsec.guards.langchain_serialization import LangchainSerializationGuard
@@ -479,6 +491,8 @@ from agentsec.guards.s3_bucket_policy_wildcard_principal import (
 )
 from agentsec.guards.s3_mfa_delete_disabled import S3MfaDeleteDisabledGuard
 from agentsec.guards.s3_public_access_block_disabled import S3PublicAccessBlockDisabledGuard
+from agentsec.guards.sagemaker_endpoint_config_no_kms import SagemakerEndpointConfigNoKmsGuard
+from agentsec.guards.sagemaker_notebook_exposure import SagemakerNotebookExposureGuard
 from agentsec.guards.sagemaker_notebook_not_encrypted import SagemakerNotebookNotEncryptedGuard
 from agentsec.guards.sandbox_denylist_bypass import SandboxDenylistBypassGuard
 from agentsec.guards.secret_in_url_query import SecretInUrlQueryGuard
@@ -522,6 +536,7 @@ from agentsec.guards.system_prompt_exposure import SystemPromptExposureGuard
 from agentsec.guards.system_prompt_leak import SystemPromptLeakGuard
 from agentsec.guards.target_blank_noopener import TargetBlankNoopenerGuard
 from agentsec.guards.terraform_hardcoded_secret_literal import TerraformHardcodedSecretLiteralGuard
+from agentsec.guards.terraform_s3_cors_wildcard import TerraformS3CorsWildcardGuard
 from agentsec.guards.tls_verify_disabled import TlsVerifyDisabledGuard
 from agentsec.guards.token_in_localstorage import TokenInLocalstorageGuard
 from agentsec.guards.tool_callback_enforcement import ToolCallbackEnforcementGuard
@@ -575,12 +590,14 @@ ALL_GUARDS: list[Guard] = [
     AnsibleHostKeyCheckingDisabledGuard(),
     AnsibleUnsafeLookupsEnabledGuard(),
     AnsibleSudoNopasswdGuard(),
+    AnsibleRiskyOctalModeGuard(),
     AnsibleSetuidBinaryCreationGuard(),
     AnsibleIgnoreErrorsOnSecurityTaskGuard(),
     ComposeDbPortExposedGuard(),
     ComposeDnsBypassGuard(),
     ComposeWritableHostRootMountGuard(),
     ComposeSensitiveHostMountGuard(),
+    ComposeDangerousHostDeviceGuard(),
     ComposeCredentialEnvLiteralGuard(),
     ComposeConnectionStringCredentialGuard(),
     ComposeResourceLimitsAbsentGuard(),
@@ -983,6 +1000,11 @@ ALL_GUARDS: list[Guard] = [
     GcpKmsKeyPublicGuard(),
     GcpKmsRotationPeriodNotSetGuard(),
     AzureStorageAccountPublicBlobAccessGuard(),
+    K8sDashboardDeployedGuard(),
+    TerraformS3CorsWildcardGuard(),
+    SagemakerEndpointConfigNoKmsGuard(),
+    AzureStorageNetworkDefaultAllowGuard(),
+    AzureStorageContainerPublicAccessGuard(),
     AzureMssqlPubliclyAccessibleGuard(),
     AzureStorageAccountHttpsOnlyGuard(),
     ArmRedisSslDisabledGuard(),
@@ -998,6 +1020,7 @@ ALL_GUARDS: list[Guard] = [
     BicepSecureParamInNestedDeploymentGuard(),
     BicepParamFileInsecureSecretValueGuard(),
     GcpSqlPubliclyAccessibleGuard(),
+    GcpComputeInstanceInsecureSettingsGuard(),
     LlmToolDynamicDispatchGuard(),
     LlmToolResultLeakGuard(),
     JsSecurityHeadersAbsentGuard(),
@@ -1090,6 +1113,13 @@ ALL_GUARDS: list[Guard] = [
     SagemakerNotebookNotEncryptedGuard(),
     AwsWeakTlsPolicyGuard(),
     RdsBackupRetentionTooShortGuard(),
+    Ec2Imdsv2NotRequiredGuard(),
+    LambdaPermissionPublicPrincipalGuard(),
+    SagemakerNotebookExposureGuard(),
+    ApigatewayRouteNoAuthorizationGuard(),
+    EksClusterPublicEndpointGuard(),
+    EcsTaskDefinitionPrivilegedGuard(),
+    CloudfrontViewerProtocolAllowAllGuard(),
     NodeDbDriverHardcodedPasswordGuard(),
 ]
 

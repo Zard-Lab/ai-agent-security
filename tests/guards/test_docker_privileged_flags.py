@@ -217,3 +217,89 @@ def test_docker_privileged_flags_skips_nonproduct_path(tmp_path: Path) -> None:
     )
     profile = mkprofile(tmp_path, features={"docker"}, python_dirs=["."])
     assert DockerPrivilegedFlagsGuard().run(tmp_path, profile) == []
+
+
+
+# SELinux label=disable
+
+_LABEL_RULE = "docker-privileged-flags/selinux-label-disabled"
+
+
+def _label_run(tmp_path: Path, text: str, name: str = "docker-compose.yml"):
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    return DockerPrivilegedFlagsGuard().run(tmp_path, mkprofile(tmp_path, features={"docker"}))
+
+
+def test_selinux_label_disable_block_and_colon_forms_fire(tmp_path: Path) -> None:
+    for item in ("label=disable", "label:disable", '"label=disable"'):
+        f = _label_run(tmp_path, f"services:\n  app:\n    security_opt:\n      - {item}\n")
+        assert [x.rule for x in f] == [_LABEL_RULE], item
+        assert f[0].severity == "medium"
+
+
+def test_selinux_label_disable_inline_list_fires(tmp_path: Path) -> None:
+    f = _label_run(tmp_path, "services:\n  app:\n    security_opt: [no-new-privileges:true, label=disable]\n")
+    assert [x.rule for x in f] == [_LABEL_RULE]
+
+
+def test_selinux_label_disable_cli_fires(tmp_path: Path) -> None:
+    f = _label_run(tmp_path, "docker run --security-opt label=disable alpine\n", "run.sh")
+    assert [x.rule for x in f] == [_LABEL_RULE]
+    f = _label_run(tmp_path, 'docker run --security-opt="label:disable" alpine\n', "run.sh")
+    assert [x.rule for x in f] == [_LABEL_RULE]
+
+
+def test_selinux_real_label_and_lookalikes_silent(tmp_path: Path) -> None:
+    for item in ("label=type:my_container_t", "label=level:s0:c1,c2", "label=disabled", "mylabel=disable"):
+        assert _label_run(tmp_path, f"services:\n  app:\n    security_opt:\n      - {item}\n") == [], item
+    assert _label_run(tmp_path, "services:\n  app:\n    labels:\n      - label=disable\n") == []
+
+
+def test_selinux_label_disable_pragma_silences(tmp_path: Path) -> None:
+    text = "# security: allow-docker-privileged\nservices:\n  app:\n    security_opt:\n      - label=disable\n"
+    assert _label_run(tmp_path, text) == []
+
+
+def _userns_findings(tmp_path: Path, name: str, content: str) -> list[Finding]:
+    (tmp_path / name).write_text(content, encoding="utf-8")
+    profile = mkprofile(tmp_path, features={"docker"}, python_dirs=["."])
+    return DockerPrivilegedFlagsGuard().run(tmp_path, profile)
+
+
+def test_docker_privileged_flags_flags_compose_userns_mode_host(tmp_path: Path) -> None:
+    findings = _userns_findings(
+        tmp_path,
+        "docker-compose.yml",
+        "services:\n  app:\n    image: alpine\n    userns_mode: host\n",
+    )
+    assert [f.rule for f in findings] == ["docker-privileged-flags/privileged-or-host-namespace"]
+    assert findings[0].severity == "medium"
+    assert findings[0].location.endswith("docker-compose.yml:4")
+
+
+def test_docker_privileged_flags_flags_userns_mode_host_quoted_and_list_form(tmp_path: Path) -> None:
+    for line in ('    userns_mode: "host"\n', "    userns_mode: 'host'\n", "    userns_mode: host  # legacy\n"):
+        findings = _userns_findings(
+            tmp_path, "docker-compose.yml", "services:\n  app:\n    image: alpine\n" + line
+        )
+        assert len(findings) == 1, line
+
+
+def test_docker_privileged_flags_flags_cli_userns_host(tmp_path: Path) -> None:
+    for cmd in ("docker run --userns=host alpine\n", "docker run --userns host alpine\n"):
+        findings = _userns_findings(tmp_path, "run.sh", cmd)
+        assert len(findings) == 1, cmd
+        assert findings[0].severity == "medium"
+
+
+def test_docker_privileged_flags_silent_userns_non_host(tmp_path: Path) -> None:
+    # FP-bait: podman's keep-id, a commented line, and a non-host CLI value.
+    assert (
+        _userns_findings(
+            tmp_path,
+            "docker-compose.yml",
+            'services:\n  app:\n    userns_mode: "keep-id"\n    # userns_mode: host\n',
+        )
+        == []
+    )
+    assert _userns_findings(tmp_path, "run.sh", "docker run --userns=keep-id alpine\n") == []

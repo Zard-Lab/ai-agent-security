@@ -86,8 +86,30 @@ the specific file/job that needs it rather than a blanket exclusion.
 
 A file with no finding may still achieve the same container-escape outcome via an indirect
 path — a helper module this guard didn't scan, a subprocess shelling out to the `docker` CLI
-with the socket path built from concatenated variables, or a completely different
-container-runtime socket (`containerd`, `podman`) this guard doesn't recognize.
+with the socket path built from concatenated variables, or a runtime socket reached through a
+variable or a path built at run time.
+
+## Extension: runtime-socket variants, `use_api_socket`, socket parent directories
+
+Mined from compose-lint's runtime-socket and API-socket rules. Three more shapes fire HIGH:
+
+- A socket named for any container runtime, wherever it sits: `docker.sock` (so
+  `/run/docker.sock`), `containerd.sock`, `crio.sock`, `podman.sock`, and the systemd manager
+  socket `/run/systemd/private`. Rule `docker-socket-access/socket-reference`. The name must be
+  a path (a leading `/`): a bare `docker.sock` in prose or a variable is silent, and so are
+  rootless sockets under `/run/user/<uid>/` or `$XDG_RUNTIME_DIR`, which do not give root on the
+  host. A real host socket later on the same line still fires.
+- A compose bind-mount source that is a directory holding those sockets: `/run`, `/var/run`,
+  `/run/containerd`, `/run/crio`, `/run/podman`, `/run/systemd`, `/run/docker` (short and long
+  `source:` form, path normalised). Rule `docker-socket-access/runtime-dir-mount`. Only entries
+  under a `volumes:` key count; a `tmpfs:` (or `devices:`, `ports:`) entry such as
+  `- /run:mode=1777` exposes nothing from the host and is ignored.
+- `use_api_socket: true` (YAML boolean), which mounts the host Docker socket and copies the
+  user's registry logins into the service. Rule `docker-socket-access/api-socket`.
+
+Silent: `/run/user/1000`, `/run/myapp`, `use_api_socket: false` or the quoted string `"true"`,
+the key in a comment. The Kubernetes `hostPath` half of the runtime-socket idea is not part of
+this extension.
 
 # Citations
 

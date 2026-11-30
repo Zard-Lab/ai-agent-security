@@ -23,6 +23,12 @@ evaluates the effective default for. Only an explicit `is_multi_region_trail = t
 silences the MEDIUM. (For `enable_logging` the default is `true`, the SAFE state, so an
 absent `enable_logging` is not flagged — silence is correct there.)
 
+Also fires LOW (`log-file-validation-disabled`) when `enable_log_file_validation` is absent
+(the provider default is `false`) or an explicit `false`: without the signed digest files a
+tampered or deleted log object cannot be detected afterwards (mined from the AWS Foundational
+Security Best Practices Sentinel set's `cloudtrail-log-file-validation-enabled`; CWE-345). A
+non-literal value (a variable) stays silent.
+
 Suppress an audited case with `# security: allow-cloudtrail-logging` on the
 attribute line.
 """
@@ -50,6 +56,9 @@ _LOGGING_DISABLED = re.compile(r"\benable_logging\s*=\s*false\b")
 _MULTI_REGION_ATTR = re.compile(r"\bis_multi_region_trail\s*=")
 _MULTI_REGION_TRUE = re.compile(r"\bis_multi_region_trail\s*=\s*true\b")
 _SINGLE_REGION = re.compile(r"\bis_multi_region_trail\s*=\s*false\b")
+_LOG_VALIDATION_ATTR = re.compile(r"\benable_log_file_validation\s*=")
+_LOG_VALIDATION_TRUE = re.compile(r'\benable_log_file_validation\s*=\s*"?true"?\s*(?:#.*|//.*)?$')
+_LOG_VALIDATION_FALSE = re.compile(r'\benable_log_file_validation\s*=\s*"?false"?\s*(?:#.*|//.*)?$')
 _PRAGMA = re.compile(r"#\s*security:\s*allow-cloudtrail-logging")
 
 _STANDARDS = ["OWASP:A09", "CWE-778"]
@@ -76,6 +85,7 @@ class CloudtrailLoggingDisabledGuard(Guard):
         expects=frozenset({
             "cloudtrail-logging-disabled/logging-disabled",
             "cloudtrail-logging-disabled/single-region-trail",
+            "cloudtrail-logging-disabled/log-file-validation-disabled",
         }),
     )
 
@@ -108,12 +118,22 @@ class CloudtrailLoggingDisabledGuard(Guard):
         multi_region_present = False     # the attribute appears at all (true/false/pragma'd)
         single_region_false_line: int | None = None  # explicit = false, not pragma-suppressed
         start_line_pragma = False        # pragma on the resource opening line -> suppress the absent case
+        validation_present = False       # enable_log_file_validation appears at all (any value)
+        validation_ok = False            # literal true, or a non-literal that cannot be proven false
+        validation_false_line: int | None = None  # explicit = false, not pragma-suppressed
         for lineno, line in body:
             has_pragma = pragma_present(_PRAGMA, line, dialect="hcl")  # a comment on it, never a string (#424)
             if lineno == start and has_pragma:
                 start_line_pragma = True
-            if line.lstrip().startswith("#"):
+            if line.lstrip().startswith(("#", "//")):
                 continue
+            if _LOG_VALIDATION_ATTR.search(line):
+                validation_present = True
+                if _LOG_VALIDATION_FALSE.search(line):
+                    if not has_pragma:
+                        validation_false_line = lineno
+                else:
+                    validation_ok = True  # `true`, or a variable that cannot be proven false
             if _MULTI_REGION_ATTR.search(line):
                 multi_region_present = True
                 if _MULTI_REGION_TRUE.search(line):
@@ -134,6 +154,16 @@ class CloudtrailLoggingDisabledGuard(Guard):
             elif not multi_region_present and not start_line_pragma:
                 out.append(self._finding(
                     root, f, resource_type, resource_name, start, kind="single_region_absent"))
+        # Log-file validation LOW: the provider default is `false`, so an absent attribute and an
+        # explicit `false` both leave the digest files off (a tampered/deleted log goes unnoticed).
+        if not validation_ok:
+            if validation_false_line is not None:
+                out.append(self._finding(
+                    root, f, resource_type, resource_name, validation_false_line,
+                    kind="validation_off"))
+            elif not validation_present and not start_line_pragma:
+                out.append(self._finding(
+                    root, f, resource_type, resource_name, start, kind="validation_absent"))
         return out
 
     def _finding(
@@ -157,6 +187,31 @@ class CloudtrailLoggingDisabledGuard(Guard):
                 ),
                 rule="cloudtrail-logging-disabled/logging-disabled",
                 standards=list(_STANDARDS),
+            )
+        if kind in ("validation_off", "validation_absent"):
+            how = (
+                "does not set `enable_log_file_validation`, which the AWS provider defaults to "
+                "`false`"
+                if kind == "validation_absent"
+                else "sets `enable_log_file_validation = false`"
+            )
+            return Finding(
+                check_id=self.id,
+                severity="low",
+                title=self.title,
+                location=f"{rel(root, f)}:{lineno}",
+                message=(
+                    f"`{resource_type}.{resource_name}` {how} — CloudTrail writes no signed "
+                    "digest files, so a tampered or deleted log object cannot be detected "
+                    "after the fact."
+                ),
+                remediation=(
+                    "Set `enable_log_file_validation = true`. Suppress an audited exception "
+                    "with `# security: allow-cloudtrail-logging` on the attribute line (or on "
+                    "the resource's opening line when the attribute is absent)."
+                ),
+                rule="cloudtrail-logging-disabled/log-file-validation-disabled",
+                standards=["OWASP:A09", "CWE-345"],
             )
         if kind == "single_region_absent":
             message = (

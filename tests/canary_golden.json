@@ -96,7 +96,11 @@
       "ansible-ignore-errors-on-security-task/silent-failure"
     ],
     "ansible-no-log-disabled-on-secret-task": [
+      "ansible-no-log-disabled-on-secret-task/no-log-absent-on-password-loop",
       "ansible-no-log-disabled-on-secret-task/no-log-false-near-secret"
+    ],
+    "ansible-risky-octal-mode": [
+      "ansible-risky-octal-mode/unquoted-decimal-mode"
     ],
     "ansible-setuid-binary-creation": [
       "ansible-setuid-binary-creation/setuid-bit-set"
@@ -109,6 +113,10 @@
     ],
     "api-docs-exposed": [
       "api-docs-exposed/unconditional-docs-route"
+    ],
+    "apigateway-route-no-authorization": [
+      "apigateway-route-no-authorization/method-no-authorization",
+      "apigateway-route-no-authorization/route-no-authorization"
     ],
     "approval-parser-shell-desync": [
       "approval-parser-shell-desync/stop-parsing-token-unhandled"
@@ -175,6 +183,12 @@
     ],
     "azure-storage-account-public-blob-access": [
       "azure-storage-account-public-blob-access/missing-or-enabled"
+    ],
+    "azure-storage-container-public-access": [
+      "azure-storage-container-public-access/public-access-type"
+    ],
+    "azure-storage-network-default-allow": [
+      "azure-storage-network-default-allow/default-action-allow"
     ],
     "background-tasks": [
       "background-tasks/unguarded-create-task"
@@ -303,7 +317,11 @@
     "cloud-metadata-endpoint-literal": [
       "cloud-metadata-endpoint-literal/hardcoded-reference"
     ],
+    "cloudfront-viewer-protocol-allow-all": [
+      "cloudfront-viewer-protocol-allow-all/allow-all"
+    ],
     "cloudtrail-logging-disabled": [
+      "cloudtrail-logging-disabled/log-file-validation-disabled",
       "cloudtrail-logging-disabled/logging-disabled",
       "cloudtrail-logging-disabled/single-region-trail"
     ],
@@ -322,6 +340,9 @@
     ],
     "compose-credential-env-literal": [
       "compose-credential-env-literal/literal-credential"
+    ],
+    "compose-dangerous-host-device": [
+      "compose-dangerous-host-device/dangerous-device"
     ],
     "compose-db-port-exposed": [
       "compose-db-port-exposed/admin-broker-port-published",
@@ -355,6 +376,7 @@
       "compose-tmpfs-insecure-options/secure-default-removed"
     ],
     "compose-user-directive-missing": [
+      "compose-user-directive-missing/explicit-root-user",
       "compose-user-directive-missing/no-user-directive"
     ],
     "compose-writable-host-root-mount": [
@@ -445,12 +467,15 @@
     ],
     "docker-privileged-flags": [
       "docker-privileged-flags/cap-drop-all-missing",
-      "docker-privileged-flags/privileged-or-host-namespace"
+      "docker-privileged-flags/privileged-or-host-namespace",
+      "docker-privileged-flags/selinux-label-disabled"
     ],
     "docker-run-sudo": [
       "docker-run-sudo/sudo-invocation"
     ],
     "docker-socket-access": [
+      "docker-socket-access/api-socket",
+      "docker-socket-access/runtime-dir-mount",
       "docker-socket-access/socket-reference"
     ],
     "dockerfile-credential-in-instruction": [
@@ -482,6 +507,10 @@
     "ebs-volume-not-encrypted": [
       "ebs-volume-not-encrypted/missing-encryption"
     ],
+    "ec2-imdsv2-not-required": [
+      "ec2-imdsv2-not-required/metadata-options-missing",
+      "ec2-imdsv2-not-required/tokens-optional"
+    ],
     "ecr-repository-hygiene": [
       "ecr-repository-hygiene/mutable-tags",
       "ecr-repository-hygiene/no-lifecycle-policy",
@@ -493,8 +522,14 @@
     "ecs-efs-volume-transit-encryption-disabled": [
       "ecs-efs-volume-transit-encryption-disabled/missing-encryption"
     ],
+    "ecs-task-definition-privileged": [
+      "ecs-task-definition-privileged/privileged-container"
+    ],
     "efs-file-system-not-encrypted": [
       "efs-file-system-not-encrypted/missing-encryption"
+    ],
+    "eks-cluster-public-endpoint": [
+      "eks-cluster-public-endpoint/public-endpoint-open"
     ],
     "elasticache-transit-encryption-disabled": [
       "elasticache-transit-encryption-disabled/missing-encryption"
@@ -557,6 +592,9 @@
     ],
     "fulfill-on-completed-not-created": [
       "fulfill-on-completed-not-created/acts-on-created-event"
+    ],
+    "gcp-compute-instance-insecure-settings": [
+      "gcp-compute-instance-insecure-settings/ip-forwarding"
     ],
     "gcp-kms-key-public": [
       "gcp-kms-key-public/public-member"
@@ -815,6 +853,9 @@
     "k8s-credential-env-literal": [
       "k8s-credential-env-literal/literal-credential"
     ],
+    "k8s-dashboard-deployed": [
+      "k8s-dashboard-deployed/dashboard-image-or-label"
+    ],
     "k8s-default-namespace": [
       "k8s-default-namespace/namespace-not-set"
     ],
@@ -919,6 +960,9 @@
     ],
     "kms-key-rotation-not-enabled": [
       "kms-key-rotation-not-enabled/missing-rotation"
+    ],
+    "lambda-permission-public-principal": [
+      "lambda-permission-public-principal/wildcard-principal"
     ],
     "langchain-load-prompt-traversal": [
       "langchain-load-prompt-traversal/dynamic-path"
@@ -1188,7 +1232,8 @@
     "opensearch-domain-encryption-disabled": [
       "opensearch-domain-encryption-disabled/encrypt-at-rest-disabled",
       "opensearch-domain-encryption-disabled/enforce-https-disabled",
-      "opensearch-domain-encryption-disabled/node-to-node-disabled"
+      "opensearch-domain-encryption-disabled/node-to-node-disabled",
+      "opensearch-domain-encryption-disabled/not-in-vpc"
     ],
     "overly-large-regex-range": [
       "overly-large-regex-range/unintended-character-span"
@@ -1484,6 +1529,14 @@
     "s3-public-access-block-disabled": [
       "s3-public-access-block-disabled/control-disabled"
     ],
+    "sagemaker-endpoint-config-no-kms": [
+      "sagemaker-endpoint-config-no-kms/missing-kms-key"
+    ],
+    "sagemaker-notebook-exposure": [
+      "sagemaker-notebook-exposure/direct-internet-access",
+      "sagemaker-notebook-exposure/model-network-isolation",
+      "sagemaker-notebook-exposure/root-access"
+    ],
     "sagemaker-notebook-not-encrypted": [
       "sagemaker-notebook-not-encrypted/missing-kms-key"
     ],
@@ -1625,6 +1678,9 @@
     "terraform-hardcoded-secret-literal": [
       "terraform-hardcoded-secret-literal/attribute-literal",
       "terraform-hardcoded-secret-literal/locals-literal"
+    ],
+    "terraform-s3-cors-wildcard": [
+      "terraform-s3-cors-wildcard/wildcard-origin-write"
     ],
     "tls-verify-disabled": [
       "tls-verify-disabled/reject-unauthorized-false",
@@ -1780,6 +1836,7 @@
     "agent_tools.py": "e16eb8f5e76cd062a8f4dbbac338d3b70d7bd496a918e33c8eb3e9bec1ecb2c7",
     "alb_listener_http_protocol.tf": "8ca8d2c82a26368a6fa8132feef5a83a741e9e3d2a50bc35c03a20c80a35e4d0",
     "api_client.py": "cd2de599a9adc2c580b2c922b97f7abbaf33f42db1606c1b3c9ed221f4b19083",
+    "apigateway_no_auth.tf": "3b02c824ef741119dae38424a367c1a43b2494eee3a171227ebc1e258d3bb098",
     "app.py": "0b118a6accd0addcfadebd4851cf83fa3657407310ae744e06c8f563558c1b41",
     "app/actions.ts": "e8303214d1dc8d7e9842a39e0a4d2df5980cda5bc764e37d9bcdcca2f2e5db64",
     "app/api/orders/route.ts": "7e5d74be3e5961e76ba9ba11c267c6d381756858f1a4a6b1b893312f7200a41c",
@@ -1798,10 +1855,12 @@
     "auth_samesite.py": "94b0f4cf376209712c7768a4258b05f7b7db2afb0947442627c38fcc067974c9",
     "auth_verify.py": "8cf545fe387cdc3ca3919ad365ae90e98c49ed19d42cc962ca0e2fc1d563baa1",
     "aws_weak_tls_policy.tf": "a18df18bb7c4ae2458614911305bcd3fd4211db81ba577f9604cb463115e2735",
+    "azure_container_public.tf": "47374667c5e0e1414f0bf77dc50b3f632f7c17f6aae9d3ffda91abe6e8b2e799",
     "azure_keyvault.tf": "cc6b7645939892a1c3f9b2fd4b374df427fcc08787234951a6a5356f64ffba81",
     "azure_keyvault_key.tf": "553663f5f554a872620b818ac8973e854c8cc1e6c5f87fc84888b99d8eed01ba",
     "azure_mssql.tf": "719de0b613867c82b3e5b40ea8058ca481260c2da3f93f9bfbbe4cd9cbeaeec8",
     "azure_storage_https.tf": "b033716b11ef23ed025d1bbc926a62a5ffd0464ad7c3b395b715886c8602c870",
+    "azure_storage_network_allow.tf": "2b8f671efd3d2d85e088022df3c7f2fbfeaf8e0164cacfd3b82d68a78de3824b",
     "azure_storage_public.tf": "e2f35b5df9d9397c1e6a129020f10eb9bc9da3992c26018bc4c172229c2022b9",
     "backdoor.sh": "53c9f07fdf20047f6038da3d20fdf15732d88cbcf494976752ce41739fbbfdff",
     "bicep_cmdexec.bicep": "6ff3438349c62d948571a85545912b49fdb3dfd21db28437b7f384bc833ce0a8",
@@ -1855,6 +1914,7 @@
     "cli_tool.py": "1587d156f5554f5ec9f1a748f02270f59af1ad34c57957a670a72f88dbb128ec",
     "client_redirect.js": "a664420e72cb3fcd24c4413636d8d001be0b900a0a6e8bd5bfb733f5c27f67d5",
     "client_request_forgery.js": "7d7cf4b34f75eeee9f2a4822763199abe696e5a1692d9841d20d5671006ad8a6",
+    "cloudfront_allow_all.tf": "a97e5a40acd5231257f165270efb71a99ef8ff616e2de95c952523e2f5110d56",
     "cloudtrail.tf": "37744bc8782da562d83e372b3a538d0cc64f748236ef5a87768ef65e1f7b5815",
     "cloudwatch_logs_kms.tf": "f3393b1aecca6a3fae930d694e6f6ed411a91111790561fda05b93056c1108c4",
     "components/ExternalLink.jsx": "e0f9955a05d8b1ac67807e90610212907ba4d6dd00ddcf2416b92f158ba720c3",
@@ -1891,12 +1951,14 @@
     "dns_rebind_server.py": "27672d55de08f8c95b50a47f293c345a56ee46c09c63413d72f8704c713670fd",
     "docker-compose.admin-broker-port.yml": "c3db3a64971fae1c64bcf72061e66329e2fce6fdca731c4ed83ca7f7ed85cfe0",
     "docker-compose.ai.yml": "36d571997534dbed54feac27b9b6e44279299944c58fc181186012d1ff8ef3a7",
+    "docker-compose.api-socket.yml": "5eae9a07b6710abcbf67f5f0d51065913169d3239d46bacff22ccb507f93aa79",
     "docker-compose.cache.yml": "ef2d2e97536d6d8a945ac190958f62b192ee1cdba04b3b8da8efbddaf675396f",
     "docker-compose.conn-string.yml": "2e648842d90a1aa4f52e33910e244d6486f95bf44d91cb801c10e66d4fef7117",
     "docker-compose.creds.yml": "b645e338c31d2e9b663a92d9ff2049e8580c7af1f0927fb10404dcce8ba47ff0",
     "docker-compose.db.yml": "157c4761d1603f2d733301e4a4779bc59aca410760f220154e7221b566b16b93",
     "docker-compose.digest.yml": "f01e39ab7af4e32b7220b59bbe5205c47189a2439d7feaf0028d481da0dab845",
     "docker-compose.egress.yml": "a9792426db614bec93a3bce2f4548ce2c0c19e630373e0732a5f14e79d2e36ff",
+    "docker-compose.host-device.yml": "cb2840517c6f6b3cd8449170057e1a12fb46055b0f75d33a172ea55268365d8d",
     "docker-compose.host-root-mount.yml": "15f73eac8f1dbc871a3270ec4d5fd098020ebc18610766e079eb633ce7495a0a",
     "docker-compose.limits.yml": "0b4c68b08901fb79a0cfd477aedf6ce05fcefce7c733536b8bf27cc60c24bf61",
     "docker-compose.logging.yml": "e96177ab367b3b3333b00643cb36cd564140df894c5ba4e1c61b7424f355f293",
@@ -1907,6 +1969,8 @@
     "docker-compose.no-user.yml": "fdcd7d3dd00bfacc785c1375406819d0a1a5c24c100fb14849579615154c9a37",
     "docker-compose.ollama.yml": "884f403fc059de37049cfb3ad9ee4eba3b82258bcf7459c09d9cb47327800416",
     "docker-compose.propagation.yml": "c562de1204755a5f7745ba73c044bb358eeacef73907b6b4b589df7213360c09",
+    "docker-compose.root-user.yml": "6736d05110efeb53bb3ff7fa7561cbb923dfc3023e4f029da10f0963abb05f7b",
+    "docker-compose.selinux-off.yml": "1db58079deda67f135ea1530b2a83569a5849d2ed4cec96f9fa0adcf2b757fe3",
     "docker-compose.sensitive-mount.yml": "6ae998dd663b4e5b80511938dfdcdedb03d2bc8f2e6b51f8931d88a3447b508e",
     "docker-compose.tmpfs.yml": "a05a64f88e1570ce554b6443668c1459770920d478b8b0390478ad2a88cc2da7",
     "docker-compose.writable-rootfs.yml": "fdcd7d3dd00bfacc785c1375406819d0a1a5c24c100fb14849579615154c9a37",
@@ -1918,7 +1982,9 @@
     "ecr.tf": "6c9576ddbbd55cb272612cddbdf7ac0c9fc9d0ac6283535c71997e51fdd056e3",
     "ecr_encryption.tf": "6ca8289aff1dc9bc6159bd947eb31965906c8ff0c8de424751ed28769b0754be",
     "ecs_efs_volume_transit_encryption_disabled.tf": "a29e0f0efb2a54d370d53acaa3eb71de546f7f20d2fe6a0477eeea0d32575857",
+    "ecs_privileged.tf": "986b8d6f820248c8a21e4fb18963db2308a1691651c9d3ef6ef1f234343be154",
     "efs_encryption.tf": "2dc3e00e2aa12f2a64be4e9c6a762d2223f510f5db7e7c93acd50db710d9b328",
+    "eks_public_endpoint.tf": "2f6bcfe50d76a7bbbf0f17af68e8a4fdc979b57830b8a45f3021d58ad6ac8c48",
     "elasticache_transit_encryption.tf": "b486e7b5e87770866dbdf521f43dd673e261fa055449df798e0b4b38ee22eaac",
     "electron_main.js": "9012793604037c39b7b21de587de72a8487d9db17475d3a923980cd80bb48937",
     "electron_main_process.js": "ed1c6e9e60a3479db01d2510b923bfc2a19389769451b71d0c00ff1fc65a9e53",
@@ -1977,6 +2043,7 @@
     "frontend/src/build-config.ts": "3deb244ec9725a352dfbb71907616e02ab921078277f9d7d525270e9da36a806",
     "fs_race.js": "efd8c1ff0a49293fc09d0687c58f76b57f430a4e22a27333a9e989c920debe94",
     "gateway_fetcher.py": "e86bfb695be5958d996dd84877986cab883d6dab34b04b9d3e75de6d4e0f4131",
+    "gcp_compute_insecure.tf": "a2f17c9c8bd6088a91ad291ddeb097d41bdc21e99710d9d2e7859b5ca8467777",
     "gcp_kms_iam.tf": "af04b711b4254d3edeaac2b7424bb003fbf2a5c7fea4d4c2b7bd28fcc3f9ea08",
     "gcp_kms_key.tf": "f170afe5fc10c2ca8feeb904f41d809d5bae50b45c73e25e44074faa3b90f1a6",
     "gcp_sql.tf": "033a938157c73aac1888c3b205282aff42c94abba10c04de8d2d0207a79c49cf",
@@ -2003,6 +2070,7 @@
     "iam_role_trust.tf": "2e2f0ed5d5b9b707c6d372965431152a0b01f1317baf022399feb4b6983115d6",
     "iam_service_wildcard.tf": "79cfaaa98138d6c149b1b19ebf9e5addc60d7a557dd46d0ad04b9eb045dae5ca",
     "iam_user_policy.tf": "15a4b7b6bdf5de9c438f4ba77a233992f9c7975e8417d9866b3746fe7c858d2c",
+    "imdsv2_optional.tf": "afc4e7d57b5abb407504a2c3f567f8e4b562fa2334011782ab55f93bf582a256",
     "infra/partial_wildcard_policy.json": "55a02438f3ae0bdc62147990c8bf8fba482ce592694dced8f19208002a3f758f",
     "infra/policy.json": "be2b330fb5c49981db41d979de47ef3e103b79d6a5fd7b871baf709f9659243f",
     "install.sh": "a63144d7a0f1fcfa0573e84ae34a6bbe21633169791b63c89df2a28cb935a312",
@@ -2037,11 +2105,13 @@
     "k8s-service-nodeport.yaml": "ec000a7a18a94de40c8387ad91e324468fe209ec23c5504adba3cbe4d1cd8589",
     "k8s-unmasked-proc-mount.yaml": "eeb5f8010be78e4d6a301bd50e76c38f3ecb4a5dd9e884636dc303e885a81a0f",
     "k8s-unsafe-sysctl.yaml": "df05ec057883dc87a7007560830fed11094056800ebfb9f0b69b18d23d1246d2",
+    "k8s_dashboard.yaml": "4b18c2d063123aaf0b3fac2a7ad57ab3fb0324560f4bcd9786fc73a3145b3f2c",
     "keygen.py": "0395c4c340064f54aad932eabb3d9633825d3894fc56b781c678ce87f4dc40a4",
     "keylog.py": "2a337644991e7b339ff6fcc66839510c8eb8ae6b7caff516b1fb3e8e86ea05dd",
     "kinesis_encryption.tf": "feb6376fdf7fe07fbd10ff1722d677a17d5dea46f8c0607e4858f689c791921a",
     "kms_key_disabled.tf": "20a37971fe6e219a69252cea62eeea667acc237d75bf11dbf310c24794fbf209",
     "kms_key_rotation.tf": "f8e5a01bc5da5f3edcd13b599f8bc2cd22daa2ffe3ff70c10f1601bf659e5c96",
+    "lambda_permission_public.tf": "638de65931c8fe3f9fca8040ffcf140452257adb1cc7a46c63274cc3495a073a",
     "langchain_chain.py": "e95a9b98aa4e053d8003dc6e7eeee0026da6e55ed121419355bea99df965cc2a",
     "langchain_chains.py": "02acf077cc6f3c9ccc6d093a5778b9d2d8b9614dc344cc84ec1a6daba2579c41",
     "langchain_dynamic_prompt.py": "746521f91e4abfd48936fc26d3088d6397763a378d12b9c3755818056c332e9b",
@@ -2134,6 +2204,7 @@
     "playbook_debug.yml": "b5db4a7d05671332dc96049fa3720fa179362cd5b1540664db61b8bfe7b60852",
     "playbook_hostkey.yml": "fd9fc13b38c09e3d5613b81d01ba292aebfbfec68c6f352faaad70b93a445d57",
     "playbook_ignore_errors.yml": "1ca4d17be03836d45cd2e4091ed4060dda4197f77c07ef24a5a81127a68ffe28",
+    "playbook_risky_octal.yml": "ed5164c730d647045206701dcd97c38c79783c5ecffa37f4025d1dbec59f4c35",
     "playbook_setuid.yml": "b4a25a5289ffb9d4d79622c76bb9042b66d317a99aa5c2cf713c3c01d75a5b51",
     "playbook_sudoers.yml": "1c36ac2201ffe275483f755eb42574ea9b3da8a9e5c351621e915e45b5fe5fe7",
     "plugin_shared_identity.py": "71215c479ba40eb24fe3e767192b96116535c7924abc000375e24f04e575014d",
@@ -2161,10 +2232,13 @@
     "ruby_http_client.rb": "1b1f0034b8f0101c3e0f949f6c0028115cbd6c09e7b4dc885317a153069df1c2",
     "s3_access.tf": "ce970b5c5ec19964064bd6f77faa71d81f49e387b4169a4d75a21e235cb69e71",
     "s3_canned_acl.tf": "06d1459f746f1c096918a433fcde1f4cc52d6e81d1e911ff7d9d41ab287c0f41",
+    "s3_cors_wildcard.tf": "e6659cbbfc8157077ac8add36e3705873518bdff3f88232e28e98498e4edd0de",
     "s3_insecure_transport.tf": "4fd276fe5c895ff940056387a9bb54d6da2d855a37bc007c764fcb7b46138f65",
     "s3_mfa_delete.tf": "3e1b19ed09696924261c5c6b1a7b5d3375a95020507e2adde74a4cc5b19e1654",
     "s3_policy.tf": "cea2628bd1686c92999002607e7195dafaf5e135f65b61c52eeaf9daf68c0cf9",
     "sagemaker_encryption.tf": "41f05cb47a569e915e12d697af9dbd8779a1c3545d970e15cf5154668a7b0826",
+    "sagemaker_endpoint_config.tf": "400d0390223e55225307b9b0a928ba1860552716d5ace117c3f5034fee041895",
+    "sagemaker_notebook_exposure.tf": "c65fb91f1d875f6cc9905334e044a03a1a7d9319e7c52532dd0da4b4f5eb98f7",
     "sampling_handler.py": "33f858711654f0ebe2457e278b4b456db677a7909d0e436757f74cf9cf040e2b",
     "sandbox_check.py": "18f380a45e632e6f5ed84c991a3b90fe5a48b911c445e796535208342379b546",
     "secret_str_leak.py": "cf2e5271c4865df31aa4ebf0138f040313d858b276e2e6116c6218f114e4f1bd",
@@ -2180,11 +2254,13 @@
     "sfn.tf": "9e2a473e0a3f00a1a265e3f72dab89ae36a9adc18a55b8dbc743e0f314b1c34b",
     "signup.py": "33553bbd5c2f1c105046c6d615717cab95e8b7587122d7d4ec3d94289215789f",
     "site.yml": "bc90a556088928f8cecdbad8f0c04718b6b101381a01ef4d903930e59c0c0b76",
+    "site_password_loop.yml": "0e30be37e9182d185734dbab54022dee97cf3a1462d2d3b675164334ee74cc48",
     "skill_install.py": "6409a3628c6aebb5475a4beb9d2c74071ab0a34e0f063fc2626bad77cca86aa6",
     "skills/evil-pdf/SKILL.md": "6db9d50154f4dd7d2c1781db9e3f7939b3e47eff5d1d522de1999767c4b3fcfa",
     "skills/my-skill/SKILL.md": "777b6ecbccee10170f8a7c599d75f8cb2da5a613ec2b73393d441a91428d6e81",
     "slop_install.sh": "dbdf1d5efa28a1e514dc22efe379e33f047e2f9812b5c129a9d4e713f9df351c",
     "sns_encryption.tf": "9a95fa9c24481906803e411c5a4ac9cbf52707a35ca137562bff9297e8a1cffe",
+    "sns_topic_policy_wildcard.tf": "a7119c57d49941fa88985ab7724cb73f977634f9f0705504f4ea7dab63d5b348",
     "sql/definer_dynamic.sql": "0e3e9daf964c66013aaaef2a8507daeabdaa2baa79ce9ecca72382ffc2c03b21",
     "sql/extensions.sql": "c973ce9bae5b2b7f7c2fe0f6da600e98c2e26a7c3bcd4b9dcae6a69b4af21baa",
     "sql/fkey_to_auth.sql": "9317c64fdc36201cf1c063fdba6807ae1bee57d70a4b1728cbe927d1362778c3",

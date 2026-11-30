@@ -59,6 +59,13 @@ _DOMAIN_ENDPOINT_OPTIONS = re.compile(r"\bdomain_endpoint_options\s*\{(?P<inner>
 _NODE_TO_NODE_ENCRYPTION = re.compile(r"\bnode_to_node_encryption\s*\{(?P<inner>[^{}]*)\}", re.DOTALL)
 _ENCRYPT_AT_REST = re.compile(r"\bencrypt_at_rest\s*\{(?P<inner>[^{}]*)\}", re.DOTALL)
 
+_DYNAMIC_VPC_OPTIONS = re.compile(r'\bdynamic\s+"vpc_options"')
+_VPC_OPTIONS = re.compile(r"\bvpc_options\s*\{(?P<inner>[^{}]*)\}", re.DOTALL)
+# `subnet_ids = [...]` with at least one element, or any non-list expression (a variable, a
+# module output, a `concat(...)`) that cannot be proven empty. Only a literal `[]` is empty.
+_SUBNET_IDS = re.compile(r"(?m)^[ \t]*subnet_ids[ \t]*=[ \t]*(?P<value>.*)$")
+_EMPTY_LIST = re.compile(r"\[\s*\]")
+
 _PRAGMA = re.compile(r"#\s*security:\s*allow-opensearch-unencrypted")
 
 _TRANSIT_STANDARDS = ["OWASP:A02", "CWE-319"]
@@ -69,6 +76,8 @@ _RESOURCE_TYPES = frozenset({"aws_opensearch_domain", "aws_elasticsearch_domain"
 _RULE_ENFORCE_HTTPS = "opensearch-domain-encryption-disabled/enforce-https-disabled"
 _RULE_NODE_TO_NODE = "opensearch-domain-encryption-disabled/node-to-node-disabled"
 _RULE_ENCRYPT_AT_REST = "opensearch-domain-encryption-disabled/encrypt-at-rest-disabled"
+_RULE_NOT_IN_VPC = "opensearch-domain-encryption-disabled/not-in-vpc"
+_NETWORK_STANDARDS = ["OWASP:A05", "CWE-284"]
 
 
 class OpensearchDomainEncryptionDisabledGuard(Guard):
@@ -88,7 +97,9 @@ class OpensearchDomainEncryptionDisabledGuard(Guard):
                 "}\n"
             ),
         },
-        expects=frozenset({_RULE_ENFORCE_HTTPS, _RULE_NODE_TO_NODE, _RULE_ENCRYPT_AT_REST}),
+        expects=frozenset(
+            {_RULE_ENFORCE_HTTPS, _RULE_NODE_TO_NODE, _RULE_ENCRYPT_AT_REST, _RULE_NOT_IN_VPC}
+        ),
     )
 
     def applies(self, profile: StackProfile) -> bool:
@@ -119,7 +130,47 @@ class OpensearchDomainEncryptionDisabledGuard(Guard):
             out.extend(self._check_enforce_https(root, f, label, start_line, code_body))
             out.extend(self._check_node_to_node(root, f, label, start_line, code_body))
             out.extend(self._check_encrypt_at_rest(root, f, label, start_line, code_body))
+            out.extend(self._check_not_in_vpc(root, f, label, start_line, code_body))
         return out
+
+    def _check_not_in_vpc(
+        self, root: Path, f: Path, name: str, start: int, code_body: str,
+    ) -> list[Finding]:
+        # Mined from the AWS Foundational Security Best Practices Sentinel set's
+        # `opensearch-in-vpc-only`. A domain with no `vpc_options { subnet_ids = [...] }` gets a
+        # public endpoint (gated only by its access policy) -- the usual home of a RAG vector
+        # store. Any non-empty / non-literal `subnet_ids` is assumed to be a real VPC placement.
+        if _DYNAMIC_VPC_OPTIONS.search(code_body):
+            return []  # `dynamic "vpc_options"`: placement is decided at plan time
+        match = _VPC_OPTIONS.search(code_body)
+        if match is not None:
+            ids = _SUBNET_IDS.search(match.group("inner"))
+            if ids is None:
+                # `vpc_options {}` without subnet_ids is invalid Terraform; do not guess.
+                return []
+            if not _EMPTY_LIST.fullmatch(ids.group("value").strip()):
+                return []
+        return [
+            Finding(
+                check_id=self.id,
+                severity="medium",
+                title="OpenSearch/Elasticsearch domain is not placed in a VPC",
+                location=f"{rel(root, f)}:{start}",
+                message=(
+                    f"`{name}` has no `vpc_options {{ subnet_ids = [...] }}` — the domain gets a "
+                    "public endpoint reachable from the internet, protected only by its access "
+                    "policy. Vector/RAG indices and logs held here are one policy mistake away "
+                    "from exposure."
+                ),
+                remediation=(
+                    "Add `vpc_options { subnet_ids = [...] security_group_ids = [...] }` so the "
+                    "domain is only reachable inside the VPC. Suppress an audited exception with "
+                    "`# security: allow-opensearch-unencrypted` anywhere in the resource block."
+                ),
+                rule=_RULE_NOT_IN_VPC,
+                standards=list(_NETWORK_STANDARDS),
+            )
+        ]
 
     def _check_enforce_https(
         self, root: Path, f: Path, name: str, start: int, code_body: str,

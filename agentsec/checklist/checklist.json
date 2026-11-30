@@ -1,5 +1,5 @@
 {
-  "version": "0.22.4",
+  "version": "0.22.5",
   "released": "2026-11-30",
   "owasp_edition": "2021",
   "items": [
@@ -2661,6 +2661,45 @@
       "verified_by": null
     },
     {
+      "id": "6c-k8s-dashboard-deployed",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes Dashboard is not deployed without review",
+      "severity": "low",
+      "standards": [
+        "OWASP:A05",
+        "CWE-306",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "k8s-dashboard-deployed"
+      ],
+      "verified_by": "tests/guards/test_k8s_dashboard_deployed.py::test_k8s_dashboard_flags_kubernetesui_image"
+    },
+    {
+      "id": "6c-gcp-compute-instance-insecure-settings",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "GCP Compute instance does not enable IP forwarding, the serial port, or disable OS Login / project SSH key blocking",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "gcp-compute-instance-insecure-settings"
+      ],
+      "verified_by": "tests/guards/test_gcp_compute_instance_insecure_settings.py::test_gcp_compute_flags_ip_forwarding"
+    },
+    {
       "id": "6c-nonroot-container-user",
       "section": "6c",
       "section_title": "Container & Network",
@@ -2957,6 +2996,46 @@
       "verified_by": "tests/guards/test_compose_sensitive_host_mount.py::test_home_root_fires"
     },
     {
+      "id": "6c-compose-dangerous-host-device",
+      "section": "6c",
+      "section_title": "Container & Deployment Hardening",
+      "title": "Docker-compose does not pass a block device, /dev or a broad device-cgroup grant into a container",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05",
+        "CWE-269",
+        "CIS:Docker"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "compose-dangerous-host-device"
+      ],
+      "verified_by": "tests/guards/test_compose_dangerous_host_device.py::test_dangerous_device_fires"
+    },
+    {
+      "id": "6c-compose-selinux-label-disable",
+      "section": "6c",
+      "section_title": "Container & Deployment Hardening",
+      "title": "Container security_opt does not disable SELinux confinement (label=disable)",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CWE-269",
+        "CIS:Docker"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "docker-privileged-flags"
+      ],
+      "verified_by": "tests/guards/test_docker_privileged_flags.py::test_selinux_label_disable_block_and_colon_forms_fire"
+    },
+    {
       "id": "6c-compose-credential-env-literal",
       "section": "6c",
       "section_title": "Container & Deployment Hardening",
@@ -3131,6 +3210,44 @@
         "azure-storage-account-public-blob-access"
       ],
       "verified_by": "tests/guards/test_azure_storage_account_public_blob_access.py::test_azure_storage_public_blob_flags_missing_attribute"
+    },
+    {
+      "id": "6a-azure-storage-container-public-access",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "Azure Storage container is private (container_access_type not blob or container)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "azure-storage-container-public-access"
+      ],
+      "verified_by": "tests/guards/test_azure_storage_container_public_access.py::test_container_public_access_flags_blob"
+    },
+    {
+      "id": "6a-azure-storage-network-default-allow",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "Azure Storage account firewall default_action is Deny, not Allow",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "azure-storage-network-default-allow"
+      ],
+      "verified_by": "tests/guards/test_azure_storage_network_default_allow.py::test_network_default_allow_flags_inline_network_rules"
     },
     {
       "id": "6a-azure-storage-account-https-only",
@@ -8549,7 +8666,7 @@
       "id": "10-ansible-no-log-disabled-on-secret-task",
       "section": "10",
       "section_title": "Logging & Monitoring",
-      "title": "Ansible tasks do not explicitly disable no_log while handling a secret-shaped value",
+      "title": "Ansible tasks do not explicitly disable no_log while handling a secret-shaped value, and looping password tasks set no_log",
       "severity": "high",
       "standards": [
         "OWASP:A09"
@@ -8656,6 +8773,23 @@
       ],
       "verified_by": "tests/guards/test_ansible_setuid_binary_creation.py::test_flags_chmod_4755",
       "cwe": "CWE-250"
+    },
+    {
+      "id": "2b-ansible-risky-octal-mode",
+      "section": "2b",
+      "section_title": "Access Control",
+      "title": "Ansible file tasks do not set mode as an unquoted number (mode: 644 is not 0644)",
+      "severity": "medium",
+      "standards": [],
+      "applies_when": [
+        "ansible"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "ansible-risky-octal-mode"
+      ],
+      "verified_by": "tests/guards/test_ansible_risky_octal_mode.py::test_unquoted_decimal_looking_mode_fires",
+      "cwe": "CWE-732"
     },
     {
       "id": "8-ansible-ignore-errors-on-security-task",
@@ -11099,12 +11233,14 @@
       "id": "7-opensearch-domain-encryption-disabled",
       "section": "7",
       "section_title": "Database Security",
-      "title": "OpenSearch/Elasticsearch domain enforces HTTPS, node-to-node, and at-rest encryption",
+      "title": "OpenSearch/Elasticsearch domain enforces HTTPS, node-to-node, and at-rest encryption, and sits in a VPC",
       "severity": "high",
       "standards": [
         "OWASP:A02",
+        "OWASP:A05",
         "CWE-319",
-        "CWE-311"
+        "CWE-311",
+        "CWE-284"
       ],
       "applies_when": [
         "terraform"
@@ -11196,6 +11332,146 @@
       "cwe": "CWE-311"
     },
     {
+      "id": "6c-ec2-imdsv2-not-required",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "EC2 instances and launch templates require IMDSv2 (http_tokens = required)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05",
+        "CWE-918"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "ec2-imdsv2-not-required"
+      ],
+      "verified_by": "tests/guards/test_ec2_imdsv2_not_required.py::test_imdsv2_flags_explicit_optional",
+      "cwe": "CWE-918"
+    },
+    {
+      "id": "6a-lambda-permission-public-principal",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "Lambda permission does not grant invocation to Principal \"*\" without a narrowing source",
+      "severity": "high",
+      "standards": [
+        "OWASP:A01",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "lambda-permission-public-principal"
+      ],
+      "verified_by": "tests/guards/test_lambda_permission_public_principal.py::test_lambda_permission_flags_wildcard_principal",
+      "cwe": "CWE-284"
+    },
+    {
+      "id": "7-sagemaker-notebook-exposure",
+      "section": "7",
+      "section_title": "Database Security",
+      "title": "SageMaker notebooks disable root access and direct internet; models enable network isolation",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CWE-250"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "sagemaker-notebook-exposure"
+      ],
+      "verified_by": "tests/guards/test_sagemaker_notebook_exposure.py::test_sagemaker_notebook_defaults_fire_both_rules",
+      "cwe": "CWE-250"
+    },
+    {
+      "id": "6a-apigateway-route-no-authorization",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "API Gateway routes and methods specify an authorization type",
+      "severity": "high",
+      "standards": [
+        "OWASP:A01",
+        "CWE-306"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "apigateway-route-no-authorization"
+      ],
+      "verified_by": "tests/guards/test_apigateway_route_no_authorization.py::test_apigw_v2_route_without_authorization_type_fires",
+      "cwe": "CWE-306"
+    },
+    {
+      "id": "6c-eks-cluster-public-endpoint",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "EKS cluster API server endpoint is private or restricted",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CWE-284"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "eks-cluster-public-endpoint"
+      ],
+      "verified_by": "tests/guards/test_eks_cluster_public_endpoint.py::test_eks_default_public_endpoint_fires_open",
+      "cwe": "CWE-284"
+    },
+    {
+      "id": "6c-ecs-task-definition-privileged",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "ECS task definitions do not run privileged containers",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05",
+        "CWE-250"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "ecs-task-definition-privileged"
+      ],
+      "verified_by": "tests/guards/test_ecs_task_definition_privileged.py::test_ecs_privileged_flags_jsonencode_form",
+      "cwe": "CWE-250"
+    },
+    {
+      "id": "6a-cloudfront-viewer-protocol-allow-all",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "CloudFront cache behaviors do not allow plain-HTTP viewer connections",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A02",
+        "CWE-319"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "cloudfront-viewer-protocol-allow-all"
+      ],
+      "verified_by": "tests/guards/test_cloudfront_viewer_protocol_allow_all.py::test_cloudfront_default_behavior_allow_all_fires",
+      "cwe": "CWE-319"
+    },
+    {
       "id": "7-efs-file-system-not-encrypted",
       "section": "7",
       "section_title": "Database Security",
@@ -11216,6 +11492,25 @@
       "cwe": "CWE-311"
     },
     {
+      "id": "7-sagemaker-endpoint-config-not-encrypted",
+      "section": "7",
+      "section_title": "Database Security",
+      "title": "SageMaker endpoint configuration uses a customer-managed encryption key",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A02",
+        "CWE-320"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "sagemaker-endpoint-config-no-kms"
+      ],
+      "verified_by": "tests/guards/test_sagemaker_endpoint_config_no_kms.py::test_sagemaker_endpoint_config_flags_missing_kms_key"
+    },
+    {
       "id": "7-sagemaker-notebook-not-encrypted",
       "section": "7",
       "section_title": "Database Security",
@@ -11234,6 +11529,25 @@
       ],
       "verified_by": "tests/guards/test_sagemaker_notebook_not_encrypted.py::test_sagemaker_notebook_not_encrypted_flags_missing_attribute",
       "cwe": "CWE-320"
+    },
+    {
+      "id": "6a-s3-cors-wildcard-origin",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "S3 bucket CORS rules do not allow any origin to write (allowed_origins * with PUT/POST/DELETE)",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05",
+        "CWE-942"
+      ],
+      "applies_when": [
+        "terraform"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "terraform-s3-cors-wildcard"
+      ],
+      "verified_by": "tests/guards/test_terraform_s3_cors_wildcard.py::test_s3_cors_wildcard_flags_star_origin_with_write_method"
     },
     {
       "id": "6a-aws-weak-tls-policy",

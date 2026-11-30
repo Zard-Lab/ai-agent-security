@@ -43,6 +43,9 @@ these flags is an especially dangerous combination.
    profile. (`--cap-add` is handled separately, graded — see 5.)
 4. **YAML-form single-line patterns** (checked per line, flat HIGH): `privileged: true`,
    `network_mode`/`pid` set to `host` (quoted or bare).
+   Also `userns_mode: host` (quoted or bare), graded MEDIUM: it opts the container out of
+   user-namespace remapping so container root is host root (mined from KICS's
+   `shared_host_user_namespace`). The CLI form `--userns=host` / `--userns host` is graded the same.
 5. **`cap_add` — graded severity taxonomy** (`_CAP_SEVERITY`), not one flat bucket. Both the
    CLI form (`--cap-add=<cap>`) and the YAML form (inline `[...]` list or up to 10 following
    `- item` lines under `cap_add:`) extract the actual capability name(s) present and grade
@@ -110,6 +113,10 @@ intent from the flag alone.
 | `test_docker_privileged_flags_cap_add_cap_all_prefix_not_flagged` | `cap_add: [CAP_ALL]` (the prefixed spelling) is silent — Docker rejects it outright |
 | `test_docker_privileged_flags_flags_yaml_network_mode_host` | `network_mode: host` fires |
 | `test_docker_privileged_flags_flags_cli_privileged` | `docker run --privileged` fires |
+| `test_docker_privileged_flags_flags_compose_userns_mode_host` | `userns_mode: host` fires MEDIUM (docker-compose.yml:4) |
+| `test_docker_privileged_flags_flags_userns_mode_host_quoted_and_list_form` | quoted and trailing-comment forms still fire |
+| `test_docker_privileged_flags_flags_cli_userns_host` | `--userns=host` and `--userns host` fire MEDIUM |
+| `test_docker_privileged_flags_silent_userns_non_host` | `userns_mode: "keep-id"`, a commented line and `--userns=keep-id` stay silent |
 | `test_docker_privileged_flags_flags_cli_cap_add` | `--cap-add=SYS_ADMIN` fires CRITICAL |
 | `test_docker_privileged_flags_silent_safe_compose` | `cap_add: [NET_BIND_SERVICE]` (not in taxonomy) stays silent on the graded check, but cap-drop-absent still fires MEDIUM |
 | `test_docker_privileged_flags_cap_drop_present_silences_cap_drop_check` | `cap_add` + `cap_drop: [ALL]` together → cap-drop-absent stays silent |
@@ -147,6 +154,15 @@ recognize — a Kubernetes `securityContext.privileged: true` (a different YAML 
 not covered), a programmatic Docker SDK call setting `privileged=True` (Python's
 `docker-py` `containers.run(..., privileged=True)`), or a wrapper script that constructs the
 `docker run` command from variables so the literal flag never appears on one line.
+
+## Extension: SELinux `label=disable`
+
+`security_opt: [label=disable]` (also `label:disable` and the CLI `--security-opt label=disable`)
+turns off SELinux confinement for the container. Fires MEDIUM, rule
+`docker-privileged-flags/selinux-label-disabled`. `_UNCONFINED` only matches the word
+"unconfined", so this form was invisible. A real label (`label=type:my_t`,
+`label=level:s0:c1`) and a `labels:` entry stay silent. Mined from compose-lint's
+disabled-security-profile set.
 
 # Citations
 

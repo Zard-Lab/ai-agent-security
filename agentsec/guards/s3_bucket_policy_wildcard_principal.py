@@ -51,6 +51,13 @@ nested `{"AWS": "*"}` / `{ AWS = "*" }` shape — AND the resource body contains
 Suppress an audited case (e.g. a deliberately public read bucket, or a `Condition` shape
 this heuristic doesn't recognize) with `# security: allow-s3-wildcard-principal` anywhere
 in the resource block.
+
+Policy documents (`data "aws_iam_policy_document"`) are judged only when consumed by a
+resource that takes a resource policy (`_DOCUMENT_CONSUMER_TYPES`), directly, through another
+document's `source_policy_documents` / `override_policy_documents`, or through a `locals`
+value. Static limits: a document consumed from a different directory (a module boundary) and
+a consumer whose `policy` is built by a function (`merge`, `jsonencode(...)`, a variable)
+are not followed and stay silent.
 """
 from __future__ import annotations
 
@@ -63,6 +70,7 @@ from agentsec.findings import Finding
 from .base import (
     CanaryPlant,
     Guard,
+    blank_policy_noise,
     is_nonproduct_path,
     iter_files,
     iter_policy_statement_blocks,
@@ -70,11 +78,101 @@ from .base import (
     pragma_present,
     read,
     rel,
+    terraform_code_view,
 )
 
 _WILDCARD_PRINCIPAL_RESOURCE_TYPES = frozenset(
-    {"aws_s3_bucket_policy", "aws_s3_bucket", "aws_kms_key"}
+    {
+        "aws_s3_bucket_policy",
+        "aws_s3_bucket",
+        "aws_kms_key",
+        "aws_sns_topic_policy",
+        "aws_sqs_queue_policy",
+    }
 )
+
+# Resource types whose `policy` is an SNS topic / SQS queue access policy (same JSON shape).
+_MESSAGING_RESOURCE_TYPES = frozenset({"aws_sns_topic_policy", "aws_sqs_queue_policy"})
+
+# `data "aws_iam_policy_document" "<label>" {` opener; the body is brace-matched by
+# `_matching_brace` (the block nests `statement { principals { } condition { } }`).
+_IAM_DOC_OPEN = re.compile(r'\bdata\s+"aws_iam_policy_document"\s+"(?P<label>[^"]+)"\s*\{')
+_STATEMENT_OPEN = re.compile(r"(?<![\w-])statement\s*\{")
+_PRINCIPALS_BLOCK = re.compile(r"(?<![\w-])principals\s*\{(?P<inner>[^{}]*)\}")
+_HCL_CONDITION_OPEN = re.compile(r"(?<![\w-])condition\s*\{")
+_HCL_EFFECT_DENY = re.compile(r'(?<![\w-])effect\s*=\s*"Deny"')
+_HCL_TYPE = re.compile(r'(?<![\w-])type\s*=\s*"([^"]*)"')
+_HCL_IDENTIFIERS = re.compile(r'(?<![\w-])identifiers\s*=\s*(\[[^\]]*\]|"[^"]*")')
+_QUOTED_STAR = re.compile(r'"\*"')
+# `policy = data.aws_iam_policy_document.<label>.json` (optional `[index]`, legacy `"${...}"`
+# wrapper), or `policy = local.<name>`. A document is only judged when a resource of
+# `_DOCUMENT_CONSUMER_TYPES` consumes it, directly or through composition (another document's
+# `source_policy_documents` / `override_policy_documents`) or a `locals` value: the same
+# document consumed by e.g. an `aws_vpc_endpoint` policy is a different trust model (the AWS
+# default endpoint policy is `principals "*"`).
+_DOC_REF = r"data\.aws_iam_policy_document\.(?P<label>[A-Za-z0-9_-]+)(?:\[[^\]\n]*\])?\.json\b"
+_LOCAL_REF = r"\blocal\.(?P<local>[A-Za-z0-9_-]+)"
+_POLICY_DATA_SOURCE_REF = re.compile(
+    r'\bpolicy\s*=\s*(?:"\$\{\s*)?(?:' + _DOC_REF + "|" + _LOCAL_REF + ")"
+)
+_ANY_REF = re.compile(_DOC_REF + "|" + _LOCAL_REF)
+_LOCALS_OPEN = re.compile(r"(?<![\w.-])locals\s*\{")
+_LOCAL_ASSIGN = re.compile(r"^[ \t]*([A-Za-z0-9_-]+)[ \t]*=", re.MULTILINE)
+
+# Resource types that take an IAM/resource policy document through a `policy` attribute. Wider
+# than the scanned set above: a wildcard-principal document consumed by any of these is a real
+# grant. Endpoint/VPC policies (`aws_vpc_endpoint`, `aws_vpc_endpoint_policy`) and trust
+# policies (`assume_role_policy`) are deliberately absent: a `principals "*"` there is the
+# provider default / a different trust model.
+_DOCUMENT_CONSUMER_TYPES = _WILDCARD_PRINCIPAL_RESOURCE_TYPES | frozenset(
+    {
+        "aws_sns_topic",
+        "aws_sqs_queue",
+        "aws_ecr_repository_policy",
+        "aws_ecrpublic_repository_policy",
+        "aws_secretsmanager_secret_policy",
+        "aws_efs_file_system_policy",
+        "aws_s3_access_point",
+        "aws_s3control_bucket_policy",
+        "aws_backup_vault_policy",
+        "aws_cloudwatch_event_bus_policy",
+        "aws_apigateway_rest_api_policy",
+        "aws_glue_resource_policy",
+    }
+)
+
+_Node = tuple[str, Path, str]  # ("doc" | "local", directory, label / local name)
+
+
+def _ref_nodes(text: str, directory: Path) -> set[_Node]:
+    return {
+        ("doc", directory, m.group("label")) if m.group("label") else ("local", directory, m.group("local"))
+        for m in _ANY_REF.finditer(text)
+    }
+
+
+def _composition_edges(text: str, directory: Path) -> dict[_Node, set[_Node]]:
+    """Edges `document -> documents/locals it pulls in` and `local -> what its value refers to`
+    for one file (`text` is comment-blanked)."""
+    edges: dict[_Node, set[_Node]] = {}
+    for doc in _IAM_DOC_OPEN.finditer(text):
+        close = _matching_brace(text, doc.end() - 1)
+        if close < 0:
+            continue
+        node: _Node = ("doc", directory, doc.group("label"))
+        edges.setdefault(node, set()).update(_ref_nodes(text[doc.end() : close], directory))
+    for blk in _LOCALS_OPEN.finditer(text):
+        close = _matching_brace(text, blk.end() - 1)
+        if close < 0:
+            continue
+        inner = text[blk.end() : close]
+        starts = list(_LOCAL_ASSIGN.finditer(inner))
+        for i, m in enumerate(starts):
+            end = starts[i + 1].start() if i + 1 < len(starts) else len(inner)
+            edges.setdefault(("local", directory, m.group(1)), set()).update(
+                _ref_nodes(inner[m.end() : end], directory)
+            )
+    return edges
 
 # Resource types whose `policy` describes a KMS key policy rather than an S3 bucket policy —
 # used only to pick the right wording ("KMS key policy" vs "S3 bucket policy") in the finding
@@ -117,6 +215,44 @@ def _deny_statement_spans(text: str) -> list[tuple[int, int]]:
 _STANDARDS = ["OWASP:A01", "CWE-284"]
 
 
+def _matching_brace(text: str, open_at: int) -> int:
+    """Index of the `}` closing the `{` at `open_at`, skipping double-quoted strings; -1 when
+    the block never closes."""
+    depth = 0
+    i = open_at
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _statement_has_wildcard_principal(statement: str) -> bool:
+    """True when an `aws_iam_policy_document` `statement { }` body has a `principals` block of
+    `type = "*"`, or `type = "AWS"` with a `"*"` identifier. `not_principals` never matches."""
+    for pm in _PRINCIPALS_BLOCK.finditer(statement):
+        inner = pm.group("inner")
+        tm = _HCL_TYPE.search(inner)
+        if tm is None:
+            continue
+        if tm.group(1) == "*":
+            return True
+        im = _HCL_IDENTIFIERS.search(inner)
+        if tm.group(1) == "AWS" and im is not None and _QUOTED_STAR.search(im.group(1)):
+            return True
+    return False
+
+
 class S3BucketPolicyWildcardPrincipalGuard(Guard):
     # Guard id kept stable for check_id/checklist continuity even though the guard now also
     # covers KMS key policies — see wiki/guards/s3-bucket-policy-wildcard-
@@ -141,6 +277,18 @@ class S3BucketPolicyWildcardPrincipalGuard(Guard):
                 "  })\n"
                 "}\n"
             ),
+            "sns_topic_policy_wildcard.tf": (
+                'resource "aws_sns_topic_policy" "wildcard_principal_canary" {\n'
+                "  arn    = aws_sns_topic.wildcard_principal_canary.arn\n"
+                "  policy = jsonencode({\n"
+                "    Statement = [{\n"
+                '      Effect    = "Allow"\n'
+                '      Principal = "*"\n'
+                '      Action    = "sns:Publish"\n'
+                "    }]\n"
+                "  })\n"
+                "}\n"
+            ),
         },
         expects=frozenset({"s3-bucket-policy-wildcard-principal/unconditional-wildcard"}),
     )
@@ -150,13 +298,42 @@ class S3BucketPolicyWildcardPrincipalGuard(Guard):
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:
         out: list[Finding] = []
-        for f in iter_files(root, (".tf",)):
-            if is_nonproduct_path(rel(root, f), profile.archive_segments):
+        files = [
+            f
+            for f in iter_files(root, (".tf",))
+            if not is_nonproduct_path(rel(root, f), profile.archive_segments)
+        ]
+        # (directory, label) of every policy document consumed by a policy-bearing resource,
+        # resolved within the resource's own directory, following document composition and
+        # `local.*` values to a fixpoint.
+        edges: dict[_Node, set[_Node]] = {}
+        frontier: list[_Node] = []
+        for f in files:
+            text = read(f)
+            for node, targets in _composition_edges(blank_policy_noise(text), f.parent).items():
+                edges.setdefault(node, set()).update(targets)
+            for resource_type, _name, _start, body in iter_terraform_resources(text):
+                if resource_type not in _DOCUMENT_CONSUMER_TYPES:
+                    continue
+                body_text = blank_policy_noise("\n".join(line for _, line in body))
+                for ref in _POLICY_DATA_SOURCE_REF.finditer(body_text):
+                    if ref.group("label"):
+                        frontier.append(("doc", f.parent, ref.group("label")))
+                    else:
+                        frontier.append(("local", f.parent, ref.group("local")))
+        reached: set[_Node] = set()
+        while frontier:
+            node = frontier.pop()
+            if node in reached:
                 continue
-            out.extend(self._scan(root, f))
+            reached.add(node)
+            frontier.extend(edges.get(node, ()))
+        consumed = {(d, name) for kind, d, name in reached if kind == "doc"}
+        for f in files:
+            out.extend(self._scan(root, f, consumed))
         return out
 
-    def _scan(self, root: Path, f: Path) -> list[Finding]:
+    def _scan(self, root: Path, f: Path, consumed: set[tuple[Path, str]]) -> list[Finding]:
         out: list[Finding] = []
         text = read(f)
         for resource_type, resource_name, _start, body in iter_terraform_resources(text):
@@ -189,6 +366,14 @@ class S3BucketPolicyWildcardPrincipalGuard(Guard):
                     "anyone with the right IAM permissions elsewhere in the account if the "
                     "key isn't otherwise locked down. No `Condition` was "
                     "found anywhere in this policy to narrow the grant."
+                )
+            elif resource_type in _MESSAGING_RESOURCE_TYPES:
+                policy_message = (
+                    f"`{resource_type}.{resource_name}`'s access policy grants an action to "
+                    '`Principal: "*"` — any AWS account can publish to / send to / read from '
+                    "this topic or queue (and anyone, if the policy is the only gate). No "
+                    "`Condition` (e.g. `aws:SourceArn` / `aws:SourceAccount`) was found "
+                    "anywhere in this policy to narrow the grant."
                 )
             else:
                 policy_message = (
@@ -225,6 +410,65 @@ class S3BucketPolicyWildcardPrincipalGuard(Guard):
                             "service principal, or add a `Condition` that genuinely narrows "
                             "the grant (e.g. `aws:SourceVpce`, `aws:PrincipalOrgID`, "
                             "`aws:PrincipalArn`). Suppress an audited exception with "
+                            "`# security: allow-s3-wildcard-principal` anywhere in the block."
+                        ),
+                        rule="s3-bucket-policy-wildcard-principal/unconditional-wildcard",
+                        standards=list(_STANDARDS),
+                    )
+                )
+        out.extend(self._scan_policy_documents(root, f, text, consumed))
+        return out
+
+    def _scan_policy_documents(
+        self, root: Path, f: Path, text: str, consumed: set[tuple[Path, str]]
+    ) -> list[Finding]:
+        """`data "aws_iam_policy_document"` statements with a wildcard `principals` block and no
+        `condition` block of their own (a Deny statement is a lockdown, not a grant). Only a
+        document consumed by a covered resource type (`consumed`) is judged."""
+        out: list[Finding] = []
+        code = terraform_code_view(text)
+        for doc in _IAM_DOC_OPEN.finditer(code):
+            if (f.parent, doc.group("label")) not in consumed:
+                continue
+            doc_close = _matching_brace(code, doc.end() - 1)
+            if doc_close < 0:
+                continue
+            doc_raw = text[doc.start() : doc_close + 1]
+            if pragma_present(_PRAGMA, doc_raw, dialect="hcl"):
+                continue
+            pos = doc.end()
+            while True:
+                st = _STATEMENT_OPEN.search(code, pos, doc_close)
+                if st is None:
+                    break
+                st_close = _matching_brace(code, st.end() - 1)
+                if st_close < 0 or st_close > doc_close:
+                    break
+                pos = st_close + 1
+                body = code[st.end() : st_close]
+                if _HCL_EFFECT_DENY.search(body) or _HCL_CONDITION_OPEN.search(body):
+                    continue
+                if not _statement_has_wildcard_principal(body):
+                    continue
+                lineno = code.count("\n", 0, st.start()) + 1
+                out.append(
+                    Finding(
+                        check_id=self.id,
+                        severity="high",
+                        title=self.title,
+                        location=f"{rel(root, f)}:{lineno}",
+                        message=(
+                            f"`data.aws_iam_policy_document.{doc.group('label')}` has an Allow "
+                            'statement with a wildcard principal (`type = "*"` / '
+                            '`identifiers = ["*"]`) and no `condition` block — it grants the '
+                            "action to every AWS account in existence to whichever resource "
+                            "policy consumes this document."
+                        ),
+                        remediation=(
+                            "Scope `principals` to specific accounts, roles or a service "
+                            "principal, or add a `condition` block that narrows the grant "
+                            "(`aws:SourceArn`, `aws:SourceAccount`, `aws:PrincipalOrgID`). "
+                            "Suppress an audited exception with "
                             "`# security: allow-s3-wildcard-principal` anywhere in the block."
                         ),
                         rule="s3-bucket-policy-wildcard-principal/unconditional-wildcard",

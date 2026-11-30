@@ -10,9 +10,19 @@ _NODE_TO_NODE_RULE = "opensearch-domain-encryption-disabled/node-to-node-disable
 _ENCRYPT_AT_REST_RULE = "opensearch-domain-encryption-disabled/encrypt-at-rest-disabled"
 
 
-def _run(tmp_path: Path, content: str, name: str = "opensearch.tf") -> list:
+_NOT_IN_VPC_RULE = "opensearch-domain-encryption-disabled/not-in-vpc"
+
+
+def _run_all(tmp_path: Path, content: str, name: str = "opensearch.tf") -> list:
     (tmp_path / name).write_text(content, encoding="utf-8")
     return OpensearchDomainEncryptionDisabledGuard().run(tmp_path, _tf_prof(tmp_path))
+
+
+def _run(tmp_path: Path, content: str, name: str = "opensearch.tf") -> list:
+    # The encryption-rule tests below are about the three encryption controls only, so the
+    # network-placement rule (`not-in-vpc`, covered separately at the end of this file) is
+    # filtered out here rather than threading a `vpc_options` block through every fixture.
+    return [f for f in _run_all(tmp_path, content, name) if f.rule != _NOT_IN_VPC_RULE]
 
 
 _FULLY_UNCONFIGURED = (
@@ -325,3 +335,72 @@ def test_opensearch_commented_out_block_is_not_set(tmp_path: Path) -> None:
     # A block written only in a comment does not enable anything.
     commented = "  # encrypt_at_rest {\n  #   enabled = true\n  # }\n"
     assert [f.rule for f in _run(tmp_path, _domain(_N2N_ON, commented))] == [_ENCRYPT_AT_REST_RULE]
+
+
+# --- not-in-vpc: a domain with no vpc_options gets a public endpoint --------------------------------
+
+_VPC_ON = '  vpc_options {\n    subnet_ids = [aws_subnet.a.id]\n  }\n'
+
+
+def _vpc_domain(rtype: str = "aws_opensearch_domain", extra: str = "") -> str:
+    return (
+        f'resource "{rtype}" "vectors" {{\n'
+        '  domain_name = "vectors"\n'
+        "  node_to_node_encryption {\n    enabled = true\n  }\n"
+        "  encrypt_at_rest {\n    enabled = true\n  }\n"
+        f"{extra}"
+        "}\n"
+    )
+
+
+def test_opensearch_not_in_vpc_fires_on_encrypted_domain_without_vpc_options(
+    tmp_path: Path,
+) -> None:
+    findings = _run_all(tmp_path, _vpc_domain())
+    assert [f.rule for f in findings] == [_NOT_IN_VPC_RULE]
+    assert findings[0].severity == "medium"
+
+
+def test_opensearch_not_in_vpc_fires_on_legacy_elasticsearch_type(tmp_path: Path) -> None:
+    findings = _run_all(tmp_path, _vpc_domain("aws_elasticsearch_domain"))
+    assert [f.rule for f in findings] == [_NOT_IN_VPC_RULE]
+
+
+def test_opensearch_not_in_vpc_fires_on_empty_subnet_list(tmp_path: Path) -> None:
+    findings = _run_all(
+        tmp_path, _vpc_domain(extra="  vpc_options {\n    subnet_ids = []\n  }\n")
+    )
+    assert [f.rule for f in findings] == [_NOT_IN_VPC_RULE]
+
+
+def test_opensearch_not_in_vpc_silent_with_vpc_options(tmp_path: Path) -> None:
+    assert _run_all(tmp_path, _vpc_domain(extra=_VPC_ON)) == []
+
+
+def test_opensearch_not_in_vpc_silent_on_variable_and_multiline_subnets(tmp_path: Path) -> None:
+    var = "  vpc_options {\n    subnet_ids = var.subnet_ids\n  }\n"
+    assert _run_all(tmp_path, _vpc_domain(extra=var)) == []
+    multi = '  vpc_options {\n    subnet_ids = [\n      "subnet-a",\n    ]\n  }\n'
+    assert _run_all(tmp_path, _vpc_domain(extra=multi)) == []
+
+
+def test_opensearch_not_in_vpc_commented_vpc_options_still_fires(tmp_path: Path) -> None:
+    commented = "  # vpc_options {\n  #   subnet_ids = [aws_subnet.a.id]\n  # }\n"
+    assert [f.rule for f in _run_all(tmp_path, _vpc_domain(extra=commented))] == [
+        _NOT_IN_VPC_RULE
+    ]
+
+
+def test_opensearch_not_in_vpc_pragma_silences(tmp_path: Path) -> None:
+    pragma = "  # security: allow-opensearch-unencrypted\n"
+    assert _run_all(tmp_path, _vpc_domain(extra=pragma)) == []
+
+
+def test_opensearch_not_in_vpc_silent_on_dynamic_vpc_options(tmp_path: Path) -> None:
+    dyn = (
+        '  dynamic "vpc_options" {\n'
+        "    for_each = var.subnet_ids == null ? [] : [1]\n"
+        "    content {\n      subnet_ids = var.subnet_ids\n    }\n"
+        "  }\n"
+    )
+    assert _run_all(tmp_path, _vpc_domain(extra=dyn)) == []

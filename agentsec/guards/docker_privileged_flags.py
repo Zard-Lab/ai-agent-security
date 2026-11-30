@@ -25,12 +25,14 @@ HIGH; `cap_add` is graded per-capability — see below):
   * `network_mode: host` / `pid: host` (or quoted `"host"`)
   * `cap_add:` naming a capability in the taxonomy below (inline list or block-list form)
   * `security_opt:` naming an `*:unconfined` profile
+  * `userns_mode: host` (MEDIUM: opts out of user-namespace remapping)
 
   **CLI (shell scripts, Dockerfile `RUN`, CI config):**
   * `--privileged`
   * `--cap-add=<capability>` (`=` or space form)
   * `--pid=host` / `--net=host` / `--network=host` / `--ipc=host`
   * `--security-opt=...unconfined...`
+  * `--userns=host` / `--userns host` (MEDIUM)
 
 **cap_add severity taxonomy** (`_CAP_SEVERITY`) — added capabilities are graded by what
 they actually grant, not treated as one flat bucket. Sourced from compose-lint's
@@ -51,6 +53,13 @@ rather than one rule class per tier:
   outright ("invalid CapAdd: unknown capability") and grants nothing — flagging it would be
   a CRITICAL finding on a container that cannot start (compose-lint `_caps.py`, verified
   against Docker 29.1.3).
+
+**SELinux label disabled (`docker-privileged-flags/selinux-label-disabled`, MEDIUM).**
+`security_opt: [label=disable]` (or `label:disable`, and the CLI `--security-opt label=disable`)
+switches off SELinux confinement of the container process, the SELinux twin of the
+`*:unconfined` seccomp/AppArmor cases above, mined from compose-lint's disabled-security-profile
+set. `_UNCONFINED` only matches the word "unconfined", so it never saw this form. A custom
+`label=type:my_t` or `label=level:s0:c1,c2` is a real label and stays silent.
 
 Checklist item `6c-cap-drop` ("Drop unnecessary Linux capabilities") was previously
 `partial`, covered only from the "flag the dangerous grant when present" angle. This guard
@@ -128,6 +137,7 @@ _CLI_LINE_PATTERNS = (
     (re.compile(r"--privileged\b"), "--privileged"),
     (re.compile(r"--(?:pid|net|network|ipc)[=\s]+host\b"), "--pid/--net/--network/--ipc=host"),
     (re.compile(r"--security-opt[=\s]+\S*unconfined"), "--security-opt unconfined"),
+    (re.compile(r"--userns[=\s]+[\"']?host\b"), "--userns=host"),
 )
 _CLI_CAP_ADD = re.compile(r"--cap-add[=\s]+(\S+)")
 _CLI_CAP_ADD_ANY = re.compile(r"--cap-add[=\s]+\S+")
@@ -140,7 +150,16 @@ _YAML_LINE_PATTERNS = (
         re.compile(r'^\s*(?:network_mode|pid)\s*:\s*["\']?host["\']?\s*$', re.IGNORECASE),
         "network_mode/pid: host",
     ),
+    (
+        re.compile(r'^\s*(?:-\s*)?userns_mode\s*:\s*["\']?host["\']?\s*(?:#.*)?$', re.IGNORECASE),
+        "userns_mode: host",
+    ),
 )
+
+# Opting out of user-namespace remapping: container root is host root, but it is a weaker
+# signal than the blanket flags above (mined from KICS's `shared_host_user_namespace`),
+# so it is graded MEDIUM instead of the flat HIGH.
+_USERNS_LABELS = frozenset({"--userns=host", "userns_mode: host"})
 
 # cap_add:/cap_drop:/security_opt: — the value commonly lives on a following block-list
 # line, so these are matched against the whole file text (not per-line) with a bounded
@@ -160,6 +179,9 @@ _YAML_SECURITY_OPT_BLOCK = re.compile(
 )
 _CAP_ITEM = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _UNCONFINED = re.compile(r"unconfined", re.IGNORECASE)
+
+_LABEL_DISABLE = re.compile(r"(?<![\w-])label\s*[=:]\s*disable\b", re.IGNORECASE)
+_CLI_LABEL_DISABLE = re.compile(r"--security-opt[=\s]+[\"']?label\s*[=:]\s*disable\b", re.IGNORECASE)
 
 _PRAGMA = re.compile(r"#\s*security:\s*allow-docker-privileged")
 
@@ -200,10 +222,18 @@ class DockerPrivilegedFlagsGuard(Guard):
                 "    cap_add:\n"
                 "      - SYS_ADMIN\n"
             ),
+            "docker-compose.selinux-off.yml": (
+                "services:\n"
+                "  canary:\n"
+                "    image: alpine\n"
+                "    security_opt:\n"
+                "      - label=disable\n"
+            ),
         },
         expects=frozenset({
             "docker-privileged-flags/privileged-or-host-namespace",
             "docker-privileged-flags/cap-drop-all-missing",
+            "docker-privileged-flags/selinux-label-disabled",
         }),
     )
 
@@ -233,8 +263,13 @@ class DockerPrivilegedFlagsGuard(Guard):
                 continue
             for pattern, label in (*_CLI_LINE_PATTERNS, *_YAML_LINE_PATTERNS):
                 if pattern.search(line) and not any(k[0] == lineno for k in by_line):
-                    by_line[(lineno, label)] = ("high", "")
+                    by_line[(lineno, label)] = (
+                        "medium" if label in _USERNS_LABELS else "high",
+                        "",
+                    )
                     break
+            if _CLI_LABEL_DISABLE.search(line):
+                by_line[(lineno, "--security-opt label=disable")] = ("medium", "")
             m = _CLI_CAP_ADD.search(line)
             if m:
                 cap = _normalize_added_cap(m.group(1))
@@ -249,9 +284,11 @@ class DockerPrivilegedFlagsGuard(Guard):
                     sev, detail = _CAP_SEVERITY[cap]
                     by_line[(lineno, f"cap_add: {cap}")] = (sev, detail)
         for m in _YAML_SECURITY_OPT_BLOCK.finditer(text):
+            lineno = text.count("\n", 0, m.start()) + 1
             if _UNCONFINED.search(m.group("body")):
-                lineno = text.count("\n", 0, m.start()) + 1
                 by_line.setdefault((lineno, "security_opt unconfined"), ("high", ""))
+            if _LABEL_DISABLE.search(m.group("body")):
+                by_line.setdefault((lineno, "security_opt label=disable"), ("medium", ""))
 
         # cap_drop: [ALL] absence — only in a file that itself adds a capability
         # (see module docstring for why this is scoped rather than unconditional).
@@ -291,6 +328,26 @@ class DockerPrivilegedFlagsGuard(Guard):
                     "Suppress an audited case with `# security: allow-docker-privileged`."
                 ),
                 rule="docker-privileged-flags/cap-drop-all-missing",
+                standards=list(_STANDARDS),
+            )
+        if "label=disable" in matched:
+            return Finding(
+                check_id=self.id,
+                severity=severity,
+                title="SELinux confinement disabled for the container (label=disable)",
+                location=f"{rel(root, f)}:{lineno}",
+                message=(
+                    f"This line ({matched}) turns off SELinux label confinement for the "
+                    "container process, so a container escape is no longer contained by the "
+                    "host's SELinux policy."
+                ),
+                remediation=(
+                    "Remove `label=disable`. If a bind mount fails with permission denied, "
+                    "relabel it with the `:z` / `:Z` volume option instead of disabling "
+                    "confinement. Suppress an audited case with "
+                    "`# security: allow-docker-privileged` anywhere in the file."
+                ),
+                rule="docker-privileged-flags/selinux-label-disabled",
                 standards=list(_STANDARDS),
             )
         detail_suffix = f" {detail}." if detail else ""

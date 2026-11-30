@@ -256,7 +256,7 @@ CLEAN_FILES: dict[str, str] = {
     'clean/sshd_config': 'Port 22\nPermitRootLogin no\nPasswordAuthentication no\nPubkeyAuthentication yes\nAllowUsers deploy@203.0.113.4\n',
     'clean/tf/azure_keyvault_key_no_expiration.tf': 'resource "azurerm_key_vault_key" "app" {\n  name             = "app-key"\n  key_vault_id     = azurerm_key_vault.main.id\n  key_type         = "RSA"\n  key_size         = 2048\n  expiration_date  = "2027-12-31T23:59:59Z"\n}\n',
     'clean/tf/azure_keyvault_purge_protection_disabled.tf': 'resource "azurerm_key_vault" "app" {\n  purge_protection_enabled = true\n}\n',
-    'clean/tf/cloudtrail_logging_disabled.tf': 'resource "aws_cloudtrail" "main" {\n  enable_logging         = true\n  is_multi_region_trail  = true\n}\n',
+    'clean/tf/cloudtrail_logging_disabled.tf': 'resource "aws_cloudtrail" "main" {\n  enable_logging         = true\n  is_multi_region_trail  = true\n  enable_log_file_validation = true\n}\n',
     'clean/tf/gcp_kms_key_public.tf': 'resource "google_kms_crypto_key_iam_member" "ok" {\n  crypto_key_id = google_kms_crypto_key.key.id\n  role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"\n  member        = "user:foo@example.com"\n}\n',
     'clean/tf/gcp_kms_rotation_period_not_set.tf': 'resource "google_kms_crypto_key" "app" {\n  name            = "app-key"\n  key_ring        = google_kms_key_ring.ring.id\n  rotation_period = "7776000s"\n}\n',
     'clean/tf/iac_open_ingress.tf': 'resource "x" "y" {\n  ingress {\n    cidr_blocks = ["10.0.0.0/8"]\n  }\n}\n',

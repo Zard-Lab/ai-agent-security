@@ -24,10 +24,12 @@
 * [ansible-host-key-checking-disabled](ansible-host-key-checking-disabled.md) - ANSIBLE_HOST_KEY_CHECKING disabled — SSH MitM enabler.
 * [ansible-ignore-errors-on-security-task](ansible-ignore-errors-on-security-task.md) - ignore_errors: true on a security-critical Ansible task.
 * [ansible-no-log-disabled-on-secret-task](ansible-no-log-disabled-on-secret-task.md) - Ansible task explicitly disables no_log while handling a secret.
+* [ansible-risky-octal-mode](ansible-risky-octal-mode.md) - Ansible file task sets mode as an unquoted number that is not read as octal.
 * [ansible-setuid-binary-creation](ansible-setuid-binary-creation.md) - Ansible task creates a setuid binary.
 * [ansible-sudo-nopasswd](ansible-sudo-nopasswd.md) - Ansible task grants blanket sudo NOPASSWD:ALL.
 * [ansible-unsafe-lookups-enabled](ansible-unsafe-lookups-enabled.md) - ALLOW_UNSAFE_LOOKUPS enabled — lookup-plugin RCE bypass.
 * [api-docs-exposed](api-docs-exposed.md) - FastAPI docs exposed in production.
+* [apigateway-route-no-authorization](apigateway-route-no-authorization.md) - API Gateway route or method has no authorization.
 * [approval-parser-shell-desync](approval-parser-shell-desync.md) - A command-safety approval check parses a command differently than the shell that actually executes it.
 * [argv-toctou](argv-toctou.md) - A command/argv buffer is rebuilt after approval, with no re-validation before it spawns.
 * [arm-aks-rbac-disabled](arm-aks-rbac-disabled.md) - ARM-templated Azure Kubernetes Service (AKS) cluster does not enable Kubernetes RBAC.
@@ -49,6 +51,8 @@
 * [azure-mssql-publicly-accessible](azure-mssql-publicly-accessible.md) - Azure SQL Server directly reachable from the internet (public_network_access_enabled not false).
 * [azure-storage-account-https-only](azure-storage-account-https-only.md) - Azure Storage Account does not enforce HTTPS-only traffic (enable_https_traffic_only / https_traffic_only_enabled not true).
 * [azure-storage-account-public-blob-access](azure-storage-account-public-blob-access.md) - Azure Storage Account allows public blob access (allow_blob_public_access not explicitly false).
+* [azure-storage-container-public-access](azure-storage-container-public-access.md) - Azure Storage container allows anonymous public read access.
+* [azure-storage-network-default-allow](azure-storage-network-default-allow.md) - Azure Storage account firewall defaults to Allow.
 * [background-tasks](background-tasks.md) - Fire-and-forget task without exception handling.
 * [bicep-admin-username-literal](bicep-admin-username-literal.md) - Bicep resource adminUsername set to a hardcoded string literal instead of a parameter reference.
 * [bicep-commandtoexecute-plaintext-settings](bicep-commandtoexecute-plaintext-settings.md) - Bicep VM CustomScript extension puts a secret-bearing commandToExecute under plaintext settings instead of protectedSettings.
@@ -89,12 +93,14 @@
 * [client-side-auth-decision](client-side-auth-decision.md) - Authentication decision made in client-side JavaScript.
 * [client-side-secret-literal](client-side-secret-literal.md) - Hardcoded provider API-key / secret literal in client-side JavaScript.
 * [cloud-metadata-endpoint-literal](cloud-metadata-endpoint-literal.md) - Literal reference to a cloud instance-metadata endpoint.
+* [cloudfront-viewer-protocol-allow-all](cloudfront-viewer-protocol-allow-all.md) - CloudFront cache behavior allows plain-HTTP viewer connections.
 * [cloudtrail-logging-disabled](cloudtrail-logging-disabled.md) - CloudTrail logging disabled or restricted to a single region.
 * [cloudwatch-log-group-not-kms-encrypted](cloudwatch-log-group-not-kms-encrypted.md) - CloudWatch Log Group without a customer-managed KMS key.
 * [code-injection-eval-exec](code-injection-eval-exec.md) - No code injection via a bare eval()/exec() sink fed dynamic content.
 * [command-injection](command-injection.md) - No OS-command injection via a shell sink.
 * [compose-connection-string-credential](compose-connection-string-credential.md) - Docker-compose env value with an inline connection-string credential.
 * [compose-credential-env-literal](compose-credential-env-literal.md) - Docker-compose credential-shaped env key with a literal value.
+* [compose-dangerous-host-device](compose-dangerous-host-device.md) - Docker-compose passes a dangerous host device (block device, /dev) into a container.
 * [compose-db-port-exposed](compose-db-port-exposed.md) - Datastore or admin/broker port published to the host in docker-compose.
 * [compose-dns-bypass](compose-dns-bypass.md) - docker-compose service bypasses the DNS-egress-allowlist resolver.
 * [compose-image-digest-missing](compose-image-digest-missing.md) - Docker-compose service image pinned to a tag but not a digest.
@@ -145,10 +151,13 @@
 * [dynamic-import-non-literal](dynamic-import-non-literal.md) - Dynamic module import with a non-literal, attacker-influenceable name.
 * [dynamodb-table-not-encrypted](dynamodb-table-not-encrypted.md) - DynamoDB table without customer-managed KMS encryption.
 * [ebs-volume-not-encrypted](ebs-volume-not-encrypted.md) - EBS volume without encryption at rest.
+* [ec2-imdsv2-not-required](ec2-imdsv2-not-required.md) - EC2 instance / launch template does not require IMDSv2.
 * [ecr-repository-hygiene](ecr-repository-hygiene.md) - ECR repository missing vulnerability scanning, immutable tags, or a lifecycle policy.
 * [ecr-repository-not-kms-encrypted](ecr-repository-not-kms-encrypted.md) - ECR repository without KMS encryption.
 * [ecs-efs-volume-transit-encryption-disabled](ecs-efs-volume-transit-encryption-disabled.md) - Terraform aws_ecs_task_definition volume mounting EFS via efs_volume_configuration without transit_encryption enabled.
+* [ecs-task-definition-privileged](ecs-task-definition-privileged.md) - ECS task definition runs a privileged container.
 * [efs-file-system-not-encrypted](efs-file-system-not-encrypted.md) - EFS file system without encryption at rest.
+* [eks-cluster-public-endpoint](eks-cluster-public-endpoint.md) - EKS cluster API server endpoint is publicly reachable.
 * [elasticache-transit-encryption-disabled](elasticache-transit-encryption-disabled.md) - ElastiCache replication group has transit encryption disabled.
 * [electron-security-misconfig](electron-security-misconfig.md) - Electron app disables a webPreferences security control.
 * [empty-password-in-config](empty-password-in-config.md) - Empty password field in checked-in config file.
@@ -164,6 +173,7 @@
 * [forwarded-header-blind-trust](forwarded-header-blind-trust.md) - X-Forwarded-For / X-Real-IP trusted in a security decision without proxy validation.
 * [frontend-xss](frontend-xss.md) - Frontend XSS / SRI risk.
 * [fulfill-on-completed-not-created](fulfill-on-completed-not-created.md) - Stripe fulfilment keyed on a created/pre-payment event — paid before charge.
+* [gcp-compute-instance-insecure-settings](gcp-compute-instance-insecure-settings.md) - GCP Compute Engine instance with an explicitly insecure setting.
 * [gcp-kms-key-public](gcp-kms-key-public.md) - GCP KMS key / Cloud Storage bucket IAM policy grants access to allUsers/allAuthenticatedUsers.
 * [gcp-kms-rotation-period-not-set](gcp-kms-rotation-period-not-set.md) - GCP KMS crypto key without a rotation period.
 * [gcp-sql-publicly-accessible](gcp-sql-publicly-accessible.md) - GCP Cloud SQL instance reachable from the internet (public IP with no restriction, or a 0.0.0.0 authorized network).
@@ -241,6 +251,7 @@
 * [k8s-allow-privilege-escalation](k8s-allow-privilege-escalation.md) - Kubernetes workload doesn't explicitly disable privilege escalation.
 * [k8s-automount-serviceaccount-token](k8s-automount-serviceaccount-token.md) - Kubernetes workload doesn't disable service-account token automount.
 * [k8s-credential-env-literal](k8s-credential-env-literal.md) - Kubernetes container env var with a credential-shaped name and a literal value.
+* [k8s-dashboard-deployed](k8s-dashboard-deployed.md) - Kubernetes Dashboard deployed.
 * [k8s-default-namespace](k8s-default-namespace.md) - Kubernetes resource has no namespace isolation (uses the default namespace).
 * [k8s-docker-sock-mount](k8s-docker-sock-mount.md) - Kubernetes workload mounts the Docker socket.
 * [k8s-host-namespace-sharing](k8s-host-namespace-sharing.md) - Kubernetes workload shares a host namespace.
@@ -271,6 +282,7 @@
 * [kinesis-stream-not-encrypted](kinesis-stream-not-encrypted.md) - Kinesis data stream without server-side encryption.
 * [kms-key-disabled](kms-key-disabled.md) - KMS key explicitly disabled.
 * [kms-key-rotation-not-enabled](kms-key-rotation-not-enabled.md) - Customer-managed KMS key without rotation enabled.
+* [lambda-permission-public-principal](lambda-permission-public-principal.md) - Lambda permission grants invocation to any AWS principal.
 * [langchain-load-prompt-traversal](langchain-load-prompt-traversal.md) - LangChain load_prompt path not validated (CWE-22 / CVE-2026-34070).
 * [langchain-prompt-template-injection](langchain-prompt-template-injection.md) - LangChain PromptTemplate built from a dynamic template string.
 * [langchain-serialization](langchain-serialization.md) - LangChain unsafe serialization — secrets_from_env=True or langchain-core loads on dynamic content.
@@ -436,6 +448,8 @@
 * [s3-bucket-policy-wildcard-principal](s3-bucket-policy-wildcard-principal.md) - Resource policy grants an action to any AWS principal (S3 bucket / KMS key).
 * [s3-mfa-delete-disabled](s3-mfa-delete-disabled.md) - S3 bucket versioning does not require MFA for object deletion.
 * [s3-public-access-block-disabled](s3-public-access-block-disabled.md) - S3 public-access-block control not enforced.
+* [sagemaker-endpoint-config-no-kms](sagemaker-endpoint-config-no-kms.md) - SageMaker endpoint configuration without a customer-managed encryption key.
+* [sagemaker-notebook-exposure](sagemaker-notebook-exposure.md) - SageMaker notebook root access / direct internet, or model without network isolation.
 * [sagemaker-notebook-not-encrypted](sagemaker-notebook-not-encrypted.md) - SageMaker notebook instance without a customer-managed encryption key.
 * [sandbox-denylist-bypass](sandbox-denylist-bypass.md) - A code-execution sandbox's deny-list omits attribute-lookup/introspection bypass primitives.
 * [secret-in-url-query](secret-in-url-query.md) - Secret passed as a URL query parameter (logs, history, Referer exposure).
@@ -479,6 +493,7 @@
 * [system-prompt-leak](system-prompt-leak.md) - System prompt defined with no leak-filter on model output.
 * [target-blank-noopener](target-blank-noopener.md) - Anchor target="_blank" missing rel="noopener noreferrer".
 * [terraform-hardcoded-secret-literal](terraform-hardcoded-secret-literal.md) - Hardcoded credential literal in a Terraform resource attribute.
+* [terraform-s3-cors-wildcard](terraform-s3-cors-wildcard.md) - S3 bucket CORS rule allows any origin to write.
 * [tls-verify-disabled](tls-verify-disabled.md) - Outbound HTTP client TLS certificate verification disabled.
 * [token-in-localstorage](token-in-localstorage.md) - Authentication token stored in localStorage / sessionStorage.
 * [tool-callback-enforcement](tool-callback-enforcement.md) - LLM agent or tool missing confirmation callback for dangerous operations.

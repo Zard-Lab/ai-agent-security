@@ -159,3 +159,219 @@ def test_silent_across_nameless_tasks(tmp_path: Path) -> None:
         AnsibleNoLogDisabledOnSecretTaskGuard,
     )
     assert AnsibleNoLogDisabledOnSecretTaskGuard().run(tmp_path, mkprofile(tmp_path, features={"ansible"})) == []
+
+
+
+# -- no-log-absent-on-password-loop -------------------------------------------------------------
+
+_LOOP_RULE = "ansible-no-log-disabled-on-secret-task/no-log-absent-on-password-loop"
+
+
+def _run_loop(tmp_path: Path, tasks: str) -> list:
+    (tmp_path / "site.yml").write_text("- hosts: all\n  tasks:\n" + tasks, encoding="utf-8")
+    return AnsibleNoLogDisabledOnSecretTaskGuard().run(tmp_path, mkprofile(tmp_path, features={"ansible"}))
+
+
+def test_password_param_in_loop_without_no_log_fires(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: create users\n"
+        "      ansible.builtin.user:\n"
+        "        name: \"{{ item.name }}\"\n"
+        "        password: \"{{ item.password }}\"\n"
+        "      loop: \"{{ users }}\"\n",
+    )
+    hit = next(f for f in findings if f.rule == _LOOP_RULE)
+    assert hit.severity == "medium"
+    assert hit.location.endswith("site.yml:3")
+
+
+def test_with_items_and_explicit_no_log_false_is_reported_once(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: db users\n"
+        "      mysql_user:\n"
+        "        login_password: \"{{ item }}\"\n"
+        "      with_items: \"{{ pw_list }}\"\n"
+        "      no_log: false\n",
+    )
+    rules = [f.rule for f in findings]
+    assert _LOOP_RULE not in rules  # the explicit-false rule already owns this shape
+    assert any(r.endswith("no-log-false-near-secret") for r in rules)
+
+
+def test_no_log_off_without_a_secret_signal_still_fires_loop_rule(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: db users\n"
+        "      community.mysql.mysql_user:\n"
+        "        name: x\n"
+        "        passwd: foo\n"
+        "      loop: [a, b]\n"
+        "      no_log: no\n",
+    )
+    assert any(f.rule == _LOOP_RULE for f in findings)
+
+
+def test_inline_k_v_password_in_loop_fires(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: legacy\n"
+        "      command: mysql_setpw user={{ item }} password={{ pw }}\n"
+        "      with_items: [a]\n",
+    )
+    assert any(f.rule == _LOOP_RULE for f in findings)
+
+
+def test_args_block_password_in_loop_fires(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: via args\n"
+        "      my_module:\n"
+        "        x: 1\n"
+        "      args:\n"
+        "        db_password: \"{{ item }}\"\n"
+        "      loop: [a]\n",
+    )
+    assert any(f.rule == _LOOP_RULE for f in findings)
+
+
+def test_loop_with_no_log_true_is_safe(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: create users\n"
+        "      ansible.builtin.user:\n"
+        "        password: \"{{ item.password }}\"\n"
+        "      loop: \"{{ users }}\"\n"
+        "      no_log: true\n",
+    )
+    assert findings == []
+
+
+def test_loop_with_jinja_no_log_is_safe(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: create users\n"
+        "      ansible.builtin.user:\n"
+        "        password: \"{{ item.password }}\"\n"
+        "      loop: \"{{ users }}\"\n"
+        "      no_log: \"{{ hide_secrets }}\"\n",
+    )
+    assert findings == []
+
+
+def test_password_task_without_loop_is_safe(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: create user\n"
+        "      ansible.builtin.user:\n"
+        "        name: app\n"
+        "        password: \"{{ vault_app_password }}\"\n",
+    )
+    assert findings == []
+
+
+def test_loop_without_password_param_is_safe(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: install packages\n"
+        "      ansible.builtin.package:\n"
+        "        name: \"{{ item }}\"\n"
+        "      loop: [git, curl]\n",
+    )
+    assert findings == []
+
+
+def test_password_lock_and_update_password_are_not_secrets(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: lock users\n"
+        "      ansible.builtin.user:\n"
+        "        name: \"{{ item }}\"\n"
+        "        password_lock: true\n"
+        "        update_password: on_create\n"
+        "        password_expire_max: 90\n"
+        "      loop: [a, b]\n",
+    )
+    assert findings == []
+
+
+def test_password_in_set_fact_or_task_vars_with_loop_is_safe(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: build facts\n"
+        "      ansible.builtin.set_fact:\n"
+        "        db_password: \"{{ item }}\"\n"
+        "      loop: [a]\n"
+        "    - name: with vars\n"
+        "      ansible.builtin.debug:\n"
+        "        msg: hi\n"
+        "      vars:\n"
+        "        admin_password: x\n"
+        "      loop: [a]\n",
+    )
+    assert findings == []
+
+
+def test_password_in_loop_data_is_not_a_module_param(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - name: show accounts\n"
+        "      ansible.builtin.debug:\n"
+        "        var: item.name\n"
+        "      loop:\n"
+        "        - name: a\n"
+        "          password: x\n",
+    )
+    assert findings == []
+
+
+def test_password_loop_pragma_suppresses(tmp_path: Path) -> None:
+    (tmp_path / "site.yml").write_text(
+        "# security: allow-ansible-no-log-disabled-on-secret-task\n"
+        "- hosts: all\n  tasks:\n"
+        "    - name: create users\n"
+        "      ansible.builtin.user:\n"
+        "        password: \"{{ item.password }}\"\n"
+        "      loop: \"{{ users }}\"\n",
+        encoding="utf-8",
+    )
+    assert AnsibleNoLogDisabledOnSecretTaskGuard().run(tmp_path, mkprofile(tmp_path, features={"ansible"})) == []
+
+
+_LOOP_TASK = (
+    "      - name: create users\n"
+    "        ansible.builtin.user:\n"
+    "          password: \"{{ item.password }}\"\n"
+    "        loop: \"{{ users }}\"\n"
+)
+
+
+def test_block_level_no_log_true_covers_a_looping_task(tmp_path: Path) -> None:
+    findings = _run_loop(tmp_path, "    - block:\n" + _LOOP_TASK + "      no_log: true\n")
+    assert [f.rule for f in findings if f.rule == _LOOP_RULE] == []
+
+
+def test_play_level_no_log_true_covers_a_looping_task(tmp_path: Path) -> None:
+    (tmp_path / "site.yml").write_text(
+        "- hosts: all\n  no_log: true\n  tasks:\n" + _LOOP_TASK.replace("      - ", "    - ", 1)
+        .replace("\n        ", "\n      "),
+        encoding="utf-8",
+    )
+    findings = AnsibleNoLogDisabledOnSecretTaskGuard().run(tmp_path, mkprofile(tmp_path, features={"ansible"}))
+    assert [f.rule for f in findings if f.rule == _LOOP_RULE] == []
+
+
+def test_block_without_no_log_and_a_sibling_outside_the_block_still_fire(tmp_path: Path) -> None:
+    findings = _run_loop(
+        tmp_path,
+        "    - block:\n" + _LOOP_TASK + "      no_log: true\n"
+        "    - name: unprotected\n"
+        "      ansible.builtin.user:\n"
+        "        password: \"{{ item.password }}\"\n"
+        "      loop: \"{{ users }}\"\n",
+    )
+    hits = [f for f in findings if f.rule == _LOOP_RULE]
+    assert len(hits) == 1 and hits[0].location.endswith("site.yml:9")
+    findings = _run_loop(tmp_path, "    - block:\n" + _LOOP_TASK + "      no_log: false\n")
+    assert [f.rule for f in findings if f.rule == _LOOP_RULE] != []
