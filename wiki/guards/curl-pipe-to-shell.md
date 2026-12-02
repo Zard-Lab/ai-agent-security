@@ -53,11 +53,11 @@ interpolation in `run:` steps, not curl-pipe-to-shell).
 
 ## Detection design
 
-1. **`applies()` gate** — returns `True` unconditionally. The guard has three scan scopes
+1. **`applies()` gate** — returns `True` unconditionally. The guard has four scan scopes
    with *different* gating rules (see point 2), and `applies()` can only express a
    single boolean for the whole guard — it cannot say "scope A only if feature X, scope
-   B always." Since the `.sh` scope is universal, the guard is always at least partially
-   relevant, so `applies()` returning `True` and pushing the Dockerfile-specific gate
+   B always." Since the `.sh` scope (and now the GitHub Actions workflow scope) is universal,
+   the guard is always at least partially relevant, so `applies()` returning `True` and pushing the Dockerfile-specific gate
    into `run()` is the only way to honor both halves of the intended behavior without
    either false-negative-ing every `.sh` file in a non-Docker repo (gating the whole
    guard on `"docker" in profile.features` would do that) or scanning Dockerfiles that
@@ -79,8 +79,17 @@ interpolation in `run:` steps, not curl-pipe-to-shell).
      (plain or `f`-prefixed) is extracted, and the pattern in point 4 is matched against that
      text alone, so `subprocess.run("grep curl file | bash")` stays silent for the same reason
      the `.sh` form does. Fires MEDIUM as `curl-pipe-to-shell/python-subprocess-literal`.
-   - All three file lists pass through `is_nonproduct_path()` first (test/fixture/example
-     paths excluded).
+   - GitHub Actions workflow files (`.github/workflows/*.yml`/`.yaml`, direct children
+     only) — **unconditional** (mined from poutine's (boostsecurityio/poutine)
+     `unverified_script_exec` rule; cross-checked against this guard's own source first — the
+     `.sh`/`.bash` scope does NOT cover a workflow YAML file's `run:` step, since it has
+     neither extension). Both inline (`run: curl ... | bash`) and block-scalar (`run: |`
+     followed by indented lines) forms are scanned, line by line against the same pattern.
+     Fires MEDIUM as `curl-pipe-to-shell/workflow-run-step`.
+   - All file lists except the workflow scope pass through `is_nonproduct_path()` first
+     (test/fixture/example paths excluded) — the workflow scope does not, mirroring the other
+     GitHub-Actions-specific guards (`actions-sha-pin`, `actions-script-injection`), which treat
+     `.github/workflows/` as always in-scope regardless of archive/example path heuristics.
 3. **Line handling:** each file's text is joined with
    `join_dockerfile_continuations()` first (a generic backslash-line-continuation
    joiner, despite the name — reused as-is rather than duplicated) so a `RUN curl ... \`
@@ -106,8 +115,16 @@ interpolation in `run:` steps, not curl-pipe-to-shell).
    multi-stage `curl ... | grep ... | bash` true positive. `python3` alongside `python`;
    `zsh`/`dash` added as common POSIX-family shells.
 5. **Inline opt-out pragma:** `# security: allow-curl-pipe-shell` on the offending line.
-6. **Severity / rule / standards:** fires MEDIUM, one rule
-   `curl-pipe-to-shell/unverified-pipe`, standards `["OWASP:A08", "CWE-829"]`.
+6. **Severity / rule / standards:** fires MEDIUM, rule `curl-pipe-to-shell/unverified-pipe`
+   (`.sh`/Dockerfile scope), `curl-pipe-to-shell/python-subprocess-literal` (Python scope), or
+   `curl-pipe-to-shell/workflow-run-step` (GitHub Actions scope), standards
+   `["OWASP:A08", "CWE-829"]`.
+
+**Known limitation (workflow scope only):** a curl-pipe-shell command split across multiple
+physical lines with a trailing backslash inside a block-scalar `run:` (rare in practice) is not
+joined before matching, unlike the Dockerfile scope's `join_dockerfile_continuations` — each
+line is checked independently. Accepted trade-off for a low-effort extension; the common
+single-line shape is what this closes.
 
 ## When NOT to flag
 
@@ -148,6 +165,12 @@ interpolation in `run:` steps, not curl-pipe-to-shell).
 | `test_silent_on_curl_as_argument_not_command_inside_sink_string` | `grep curl file \| bash` inside a sink string stays silent |
 | `test_silent_on_commented_out_sink_call_example` | a `#`-commented sink call stays silent |
 | `test_pragma_silences_python_scope` | the pragma silences the Python scope |
+| `test_fires_on_inline_run_curl_pipe_bash` | inline `run: curl ... \| bash` fires (workflow scope) |
+| `test_fires_on_block_scalar_run_curl_pipe_shell` | block-scalar `run: \|` body line fires |
+| `test_silent_on_workflow_download_only_no_pipe` | download-only `run:` stays silent |
+| `test_silent_on_workflow_curl_as_argument_not_command` | `grep curl file \| sh` in a `run:` stays silent |
+| `test_pragma_silences_workflow_scope` | the pragma silences the workflow scope |
+| `test_silent_on_non_run_step_fields` | a `uses:` step (no `run:` key) is never scanned |
 
 ## Known bypasses
 
@@ -169,10 +192,11 @@ interpolation in `run:` steps, not curl-pipe-to-shell).
   not false-positiving on `curl` as an argument (`grep curl file | sh`): `time curl` and `grep
   curl` are structurally identical, so position alone cannot distinguish them. The removed FP is
   the more common case, so the anchor stays and this narrow miss is documented, not chased.
-- **File types beyond `.sh`/`.bash`/Dockerfile/Python:** a `.zsh`, `.ps1`, Makefile recipe
-  line, or CI YAML `run:` block containing the same pattern is not scanned by this guard (scope
-  is deliberately narrow — `.sh`/`.bash` scripts, Dockerfile `RUN` when `docker` is detected,
-  and Python shell-sink string literals when `python` is detected).
+- **File types beyond `.sh`/`.bash`/Dockerfile/Python/GitHub-Actions-workflow:** a `.zsh`,
+  `.ps1`, or Makefile recipe line containing the same pattern is not scanned by this guard
+  (scope is deliberately narrow — `.sh`/`.bash` scripts, Dockerfile `RUN` when `docker` is
+  detected, Python shell-sink string literals when `python` is detected, and GitHub Actions
+  `run:` steps).
 - **Python scope, per line and literal only.** The sink call and its whole string argument
   must sit on one line, so a multi-line call, a command built by concatenation or held in a
   variable, an aliased sink (`from subprocess import run`), a raw `r"..."` string, and the list

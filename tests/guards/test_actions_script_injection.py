@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.actions_script_injection import ActionsScriptInjectionGuard
 from tests.guards._common import *  # noqa: F401,F403
 
@@ -99,6 +101,94 @@ def test_cache_trust_boundary_fires_across_two_files(tmp_path: Path) -> None:
     assert "build.yml" in matches[0].message
 
 
+def test_cache_trust_boundary_fires_on_workflow_run_trigger(tmp_path: Path) -> None:
+    # zizmor cross-check: a `workflow_run`-triggered job runs with the base repo's
+    # privileges but carries attacker-influenced context from the triggering run -- zizmor's own
+    # dangerous-trigger set for this exact threat class includes it alongside pull_request_target.
+    _wf_named(
+        tmp_path, "build.yml",
+        "on:\n  workflow_run:\n    workflows: ['CI']\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          cache: 'pnpm'\n",
+    )
+    _wf_named(
+        tmp_path, "release.yml",
+        "on:\n  push:\n    tags: ['v*']\n"
+        "jobs:\n"
+        "  publish:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    permissions:\n"
+        "      id-token: write\n"
+        "    steps:\n"
+        "      - uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          cache: 'pnpm'\n",
+    )
+    findings = ActionsScriptInjectionGuard().run(tmp_path, mkprofile(tmp_path, features={"python"}))
+    matches = [f for f in findings if f.rule == "actions-script-injection/cache-trust-boundary"]
+    assert len(matches) == 1
+
+
+def test_cache_trust_boundary_fires_on_issue_comment_trigger(tmp_path: Path) -> None:
+    # zizmor cross-check: `issue_comment` runs on every PR/issue comment, including from first-time
+    # contributors, with full repo-token privileges -- also in zizmor's dangerous-trigger set.
+    _wf_named(
+        tmp_path, "build.yml",
+        "on:\n  issue_comment:\n    types: [created]\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          cache: 'pnpm'\n",
+    )
+    _wf_named(
+        tmp_path, "release.yml",
+        "on:\n  push:\n    tags: ['v*']\n"
+        "jobs:\n"
+        "  publish:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    permissions:\n"
+        "      id-token: write\n"
+        "    steps:\n"
+        "      - uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          cache: 'pnpm'\n",
+    )
+    findings = ActionsScriptInjectionGuard().run(tmp_path, mkprofile(tmp_path, features={"python"}))
+    matches = [f for f in findings if f.rule == "actions-script-injection/cache-trust-boundary"]
+    assert len(matches) == 1
+
+
+def test_cache_trust_boundary_push_trigger_still_stays_silent(tmp_path: Path) -> None:
+    # FP-bait: confirms the widened trigger match didn't accidentally broaden past the
+    # intended set -- an ordinary `push` trigger (no tags filter, not one of the dangerous ones)
+    # must still stay silent even when paired with a privileged cache-using job elsewhere.
+    _wf_named(
+        tmp_path, "build.yml",
+        "on:\n  push:\n    branches: ['main']\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          cache: 'pnpm'\n",
+    )
+    _wf_named(
+        tmp_path, "release.yml",
+        "on:\n  push:\n    tags: ['v*']\n"
+        "jobs:\n"
+        "  publish:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    permissions:\n"
+        "      id-token: write\n"
+        "    steps:\n"
+        "      - uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          cache: 'pnpm'\n",
+    )
+    findings = ActionsScriptInjectionGuard().run(tmp_path, mkprofile(tmp_path, features={"python"}))
+    assert [f for f in findings if f.rule == "actions-script-injection/cache-trust-boundary"] == []
+
+
 def test_cache_trust_boundary_is_review_confidence_not_proven(tmp_path: Path) -> None:
     # PR #741 review, Major 3: cache-trust-boundary is CRITICAL on an acknowledged heuristic
     # signal (the guard's own wiki doc admits cache-key scoping isn't modeled), so it belongs in
@@ -161,7 +251,7 @@ def test_cache_trust_boundary_self_referencing_job_wording_is_accurate(tmp_path:
     msg = matches[0].message
     assert "elsewhere in this repo" not in msg
     assert "build-and-publish" in msg
-    assert "itself pull-request-reachable" in msg
+    assert "itself fork/attacker-reachable" in msg
 
 
 def test_cache_trust_boundary_fires_same_file_two_jobs(tmp_path: Path) -> None:
@@ -286,3 +376,33 @@ def test_actions_script_injection_scans_top_level_not_subdir_copy(tmp_path: Path
     assert len(findings) == 1  # only the top-level ci.yml, not the subdir copy
     assert findings[0].location.endswith("ci.yml:4")
 
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "pull_request_review",
+        "pull_request_review_comment",
+        "workflow_dispatch",
+        "schedule:\n    - cron: '0 0 * * *'",
+    ],
+)
+def test_cache_trust_boundary_neighbouring_triggers_stay_silent(tmp_path: Path, trigger: str) -> None:
+    # FP-bait for the widened `workflow_run`/`issue_comment` match: triggers whose names merely
+    # resemble a dangerous one (the `\b` boundary must hold) are not PR-reachable here.
+    on = f"on:\n  {trigger}:\n" if ":" not in trigger else f"on:\n  {trigger}\n"
+    _wf_named(
+        tmp_path, "build.yml",
+        on + "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/setup-node@v4\n"
+        "        with:\n"
+        "          cache: 'pnpm'\n",
+    )
+    _wf_named(
+        tmp_path, "release.yml",
+        "on:\n  push:\n    tags: ['v*']\n"
+        "jobs:\n  publish:\n    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n"
+        "    steps:\n      - uses: actions/setup-node@v4\n        with:\n          cache: 'pnpm'\n",
+    )
+    findings = ActionsScriptInjectionGuard().run(tmp_path, mkprofile(tmp_path, features={"python"}))
+    assert [f for f in findings if f.rule == "actions-script-injection/cache-trust-boundary"] == []

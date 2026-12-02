@@ -209,6 +209,7 @@ marker of the current registry state, not a feature drop.
 One line per patch release (`v0.MINOR.Z`, Z > 0): non-breaking fixes, hygiene, and new detections.
 Newest first; the full notes for each live in its GitHub Release.
 
+- **v0.22.7** (2026-12-02): 8 new GitHub Actions CI/CD guards from the zizmor and poutine research; curl-pipe-to-shell covers CI run steps; cache poisoning covers workflow_run and issue_comment
 - **v0.22.6** (2026-11-30): 7 new and 9 extended agent and AI guards from research batch 5; CWE-377 and CWE-320 retired; an unusable --baseline stops the run
 - **v0.22.5** (2026-11-30): 15 new and 8 extended cloud IaC and container guards from research batches 2 and 3 (HashiCorp FSBP, Azure storage, GCP compute, compose-lint, kics, ansible-lint)
 - **v0.22.4** (2026-11-30): 12 new and 3 extended Kubernetes and policy guards from research batch 1 (kyverno, gatekeeper, kube-linter, checkov)

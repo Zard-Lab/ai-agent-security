@@ -53,7 +53,14 @@ _PRAGMA = re.compile(r"#\s*security:\s*allow-actions-interpolation")
 # correlation pass, unrelated to the run:-interpolation check above.
 _JOB_START = re.compile(r"^  ([\w-]+):\s*$", re.MULTILINE)
 _ON_SECTION = re.compile(r"(?ms)^on:.*?(?=^\S|\Z)")
-_PULL_REQUEST_REACHABLE = re.compile(r"\bpull_request(?:_target)?\b")
+# zizmor cross-check (2026-11-11): zizmor's own `cache-poisoning` audit treats
+# `pull_request`/`pull_request_target`, `workflow_run` and `issue_comment` as equally
+# fork/attacker-reachable trigger surfaces for this exact threat class — a `workflow_run` job
+# runs with the BASE repo's privileges while its `workflow_run.*` context carries attacker
+# influence from the triggering run, and `issue_comment` runs on every PR/issue comment
+# (including from first-time contributors) with full repo-token privileges. Verified this file
+# was missing both — only `pull_request`/`pull_request_target` were matched.
+_PULL_REQUEST_REACHABLE = re.compile(r"\b(?:pull_request(?:_target)?|workflow_run|issue_comment)\b")
 _CACHE_ACTION = re.compile(r"uses:\s*actions/cache(?:/save|/restore)?@", re.IGNORECASE)
 _CACHE_CAPABLE_SETUP_ACTION = re.compile(
     r"uses:\s*(?:actions/setup-(?:node|python|go|java)|pnpm/action-setup)@", re.IGNORECASE
@@ -182,23 +189,24 @@ class ActionsScriptInjectionGuard(Guard):
                 writer_desc = ", ".join(f"`{rel(root, wf)}:{wj}`" for wf, wj, _ in other_writers[:3])
                 message = (
                     f"Job `{job_name}` has `id-token: write` (OIDC publish privilege) and "
-                    "uses a GitHub Actions cache, while a pull-request-reachable job "
+                    "uses a GitHub Actions cache, while a fork/attacker-reachable job "
                     f"elsewhere in this repo also writes to a cache ({writer_desc}). A "
-                    "crafted PR can poison the shared cache; when the privileged job later "
-                    "restores it, the poisoned content executes with publish credentials — "
-                    "the pattern used in the 2026 TanStack npm supply-chain compromise (an "
-                    "OIDC token was extracted from the runner process and used to publish "
-                    "84 malicious package versions)."
+                    "crafted PR, workflow_run, or issue comment can poison the shared cache; "
+                    "when the privileged job later restores it, the poisoned content executes "
+                    "with publish credentials — the pattern used in the 2026 TanStack npm "
+                    "supply-chain compromise (an OIDC token was extracted from the runner "
+                    "process and used to publish 84 malicious package versions)."
                 )
             else:
                 message = (
                     f"Job `{job_name}` has `id-token: write` (OIDC publish privilege), uses a "
-                    "GitHub Actions cache, and is itself pull-request-reachable — no other job "
-                    "writes to a cache, but this one does. A crafted PR can poison the cache on "
-                    "one (PR-triggered) run; a later, privileged run of this same job restores "
-                    "the poisoned content and executes it with publish credentials — the same "
-                    "trust-boundary crossing as the 2026 TanStack npm supply-chain compromise, "
-                    "collapsed onto a single job instead of split across two workflow files."
+                    "GitHub Actions cache, and is itself fork/attacker-reachable — no other job "
+                    "writes to a cache, but this one does. A crafted PR, workflow_run, or issue "
+                    "comment can poison the cache on one (triggered) run; a later, privileged "
+                    "run of this same job restores the poisoned content and executes it with "
+                    "publish credentials — the same trust-boundary crossing as the 2026 "
+                    "TanStack npm supply-chain compromise, collapsed onto a single job instead "
+                    "of split across two workflow files."
                 )
             out.append(
                 Finding(

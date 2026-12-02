@@ -1,6 +1,14 @@
 # Guard
 * [acp-vulnerabilities](acp-vulnerabilities.md) - Agent Communication Protocol (ACP) implementation has security vulnerabilities.
 * [actions-allow-unsecure-commands](actions-allow-unsecure-commands.md) - GitHub Actions workflow sets ACTIONS_ALLOW_UNSECURE_COMMANDS to a truthy value.
+* [actions-confused-deputy-merge](actions-confused-deputy-merge.md) - An actor-only identity check gates a privileged merge/approve action on a pull_request_target-triggered job.
+* [actions-container-credential-hardcoded](actions-container-credential-hardcoded.md) - A GitHub Actions workflow job's container:/services: block has a hardcoded registry password.
+* [actions-debug-enabled](actions-debug-enabled.md) - ACTIONS_RUNNER_DEBUG/ACTIONS_STEP_DEBUG is set to true in a workflow, increasing runner log verbosity.
+* [actions-default-permissions-risky-event](actions-default-permissions-risky-event.md) - A workflow triggered by pull_request_target/issue_comment declares no explicit permissions block.
+* [actions-if-always-true](actions-if-always-true.md) - A job/step if: condition concatenates multiple expression blocks, which GitHub evaluates as a non-empty, always-truthy string.
+* [actions-job-all-secrets](actions-job-all-secrets.md) - A GitHub Actions job serializes or dynamically indexes the whole secrets context.
+* [actions-persisted-credential-leak](actions-persisted-credential-leak.md) - GitHub Actions checkout persists a repo-write credential that an artifact upload can ship off the runner.
+* [actions-pr-self-hosted-runner](actions-pr-self-hosted-runner.md) - A self-hosted GitHub Actions runner is used in a job reachable from a pull_request trigger.
 * [actions-script-injection](actions-script-injection.md) - No untrusted GitHub-context interpolation in run: steps.
 * [actions-sha-pin](actions-sha-pin.md) - GitHub Actions pinned to a commit SHA.
 * [agent-headless-trust-surface](agent-headless-trust-surface.md) - A coding-agent CLI is run headlessly in CI, or checked-in settings/instruction files persist trust across every invocation.

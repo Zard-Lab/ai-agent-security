@@ -6,6 +6,31 @@
       "acp-vulnerabilities/org-scoped-token",
       "acp-vulnerabilities/unclamped-sampling-params"
     ],
+    "actions-confused-deputy-merge": [
+      "actions-confused-deputy-merge/actor-only-merge-gate"
+    ],
+    "actions-container-credential-hardcoded": [
+      "actions-container-credential-hardcoded/hardcoded-registry-password"
+    ],
+    "actions-debug-enabled": [
+      "actions-debug-enabled/debug-env-true"
+    ],
+    "actions-default-permissions-risky-event": [
+      "actions-default-permissions-risky-event/no-permissions-declared"
+    ],
+    "actions-if-always-true": [
+      "actions-if-always-true/multiple-expression-blocks"
+    ],
+    "actions-job-all-secrets": [
+      "actions-job-all-secrets/to-json-secrets"
+    ],
+    "actions-persisted-credential-leak": [
+      "actions-persisted-credential-leak/persisted-credential-artifact-leak",
+      "actions-persisted-credential-leak/unscoped-persisted-credential"
+    ],
+    "actions-pr-self-hosted-runner": [
+      "actions-pr-self-hosted-runner/self-hosted-on-pr-trigger"
+    ],
     "actions-allow-unsecure-commands": [
       "actions-allow-unsecure-commands/unsecure-commands-enabled"
     ],
@@ -414,7 +439,8 @@
       "ctypes-load-downloaded-library/ctypes-load-after-download"
     ],
     "curl-pipe-to-shell": [
-      "curl-pipe-to-shell/unverified-pipe"
+      "curl-pipe-to-shell/unverified-pipe",
+      "curl-pipe-to-shell/workflow-run-step"
     ],
     "dataset-injection": [
       "dataset-injection/payload-marker"
@@ -1811,6 +1837,15 @@
     ".env.example": "a52441320374545171896062918155da0e265f444880f5b01610680c295db91a",
     ".env.local": "e2c94f32ea3f6cb1413cb09e56bffb18cdf6ac508060805bfe28a0c65efdfd04",
     ".github/workflows/agent.yml": "b40f2ffa410dbd8aff9ca99381ae36c802b38bd2d188dbbd1455dce592d90ae3",
+    ".github/workflows/ci-confused-deputy-merge.yml": "bcf71a47fa92c1e39c32b25d5703d00b5a02b528d56e0c549211313242e55720",
+    ".github/workflows/ci-container-credential.yml": "6ce02a547de8e6db07dc6266830afd80a1cb6f7d2f6acc06e7e3fc2c1590161e",
+    ".github/workflows/ci-curl-pipe-shell.yml": "fe4a464344c87452cf6dbb7cb77745f020bb75141ab87dfe6bf4c2afbd8918c4",
+    ".github/workflows/ci-debug-enabled.yml": "1cba7b48c80cf97b8150877f9a2399f67f31f3a4cb3dcd00b2d23b46b00e3093",
+    ".github/workflows/ci-default-permissions-risky-event.yml": "05485af30a4b18fa63d0f2056ba91876c9cd1d399c2a02b2fe98175cec8e2b82",
+    ".github/workflows/ci-if-always-true.yml": "db95aed77b9eb59e05e66778fea73f6decd776e9ac2f9fd7dcee4753141f0e17",
+    ".github/workflows/ci-job-all-secrets.yml": "94601852d514500a20c1bc0b21b15fa1292ab0907883744f1711ac0c47009ef0",
+    ".github/workflows/ci-persisted-credential-leak.yml": "96beca6f415bfb30f8c30986f054417fae1ae63c662b8c84eedcbbf8592d317e",
+    ".github/workflows/ci-pr-self-hosted-runner.yml": "2889b52355a62bca951db55dfd998cdc878de603ed12736a808352527675a4d6",
     ".github/workflows/ci.yml": "e5a75a9c336c2f79ff95e645467ac11fa9922111d97a496e45ab4138cb1d4493",
     ".github/workflows/deploy.yml": "f81242be6f2af674a872db9b742da4846d98383f45400672f4762675c4624794",
     ".github/workflows/release.yml": "1122f4152ad24e991622afe37ea2d8b85fcb1288b53799402c7c39a3ed281d5d",

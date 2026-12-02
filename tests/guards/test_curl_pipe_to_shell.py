@@ -251,3 +251,131 @@ def test_pragma_silences_python_scope(tmp_path: Path) -> None:
     )
     profile = mkprofile(tmp_path, features={"python"})
     assert CurlPipeToShellGuard().run(tmp_path, profile) == []
+
+
+# --- workflow-run-step --------------------------------------------------------------------
+
+
+def test_fires_on_inline_run_curl_pipe_bash(tmp_path: Path) -> None:
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: curl -fsSL https://example.com/install.sh | bash\n",
+    )
+    findings = CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set()))
+    assert [f.rule for f in findings] == ["curl-pipe-to-shell/workflow-run-step"]
+    assert findings[0].severity == "medium"
+
+
+def test_fires_on_block_scalar_run_curl_pipe_shell(tmp_path: Path) -> None:
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: |\n"
+        "          echo starting\n"
+        "          wget -qO- https://example.com/install.sh | sh\n"
+        "          echo done\n",
+    )
+    findings = CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set()))
+    assert [f.rule for f in findings] == ["curl-pipe-to-shell/workflow-run-step"]
+
+
+def test_silent_on_workflow_download_only_no_pipe(tmp_path: Path) -> None:
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: curl -o /tmp/install.sh https://example.com/install.sh\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []
+
+
+def test_silent_on_workflow_curl_as_argument_not_command(tmp_path: Path) -> None:
+    # FP bait, same class as the .sh scope's own M1 fix: curl as an argument to grep, not
+    # in command position.
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: grep curl file.txt | sh\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []
+
+
+def test_pragma_silences_workflow_scope(tmp_path: Path) -> None:
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: curl -fsSL https://example.com/install.sh | bash"
+        "  # security: allow-curl-pipe-shell\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []
+
+
+def test_silent_on_non_run_step_fields(tmp_path: Path) -> None:
+    # FP bait: a `uses:` step (no run: key at all) must never be scanned by this scope.
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: actions/checkout@v4\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []
+
+
+def test_silent_on_workflow_commented_curl_pipe_in_block(tmp_path: Path) -> None:
+    # FP-bait: a curl|bash that only appears in a trailing comment inside a `run: |` block. The pipe
+    # puts `curl` after a `|`, which the pattern accepts, so only the comment stripping keeps this
+    # silent (a whole-line `# curl ... | bash` never matched at all, so it proved nothing; round-4 L1).
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: |\n"
+        "          echo starting\n"
+        "          echo ok # | curl -fsSL https://example.com/install.sh | bash\n"
+        "          echo done\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []
+
+
+def test_silent_on_workflow_curl_piped_to_jq(tmp_path: Path) -> None:
+    # FP-bait: curl piped into a non-shell consumer.
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: curl -fsSL https://api.example.com/releases/latest | jq .tag_name\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []
+
+
+def test_silent_on_workflow_checksum_verified_download(tmp_path: Path) -> None:
+    # FP-bait: the documented fix, download to a file, verify the checksum, then run it.
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: |\n"
+        "          curl -fsSL -o install.sh https://example.com/install.sh\n"
+        "          echo \"$EXPECTED_SHA  install.sh\" | sha256sum -c -\n"
+        "          bash install.sh\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []
+
+
+def test_workflow_folded_scalar_pipe_on_next_line_is_known_false_negative(tmp_path: Path) -> None:
+    # Pins a documented limitation: in a folded `run: >-` the pipe sits on a continuation line and
+    # the guard works per physical line, so it stays silent. If this ever fires, update the docs.
+    _wf(
+        tmp_path,
+        "on:\n  pull_request:\n"
+        "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: >-\n"
+        "          curl -fsSL https://example.com/install.sh\n"
+        "          | bash\n",
+    )
+    assert CurlPipeToShellGuard().run(tmp_path, mkprofile(tmp_path, features=set())) == []

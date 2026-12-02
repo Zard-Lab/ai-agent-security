@@ -80,6 +80,9 @@ _LEGACY_UNANCHORED: frozenset[str] = frozenset()
 # This is a SCOPE declaration, not a defect list — a new guard with whole-file scope is added here
 # on purpose, and moving a guard in or out is a #622-class decision, never a side effect.
 _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
+    "actions-confused-deputy-merge", "actions-container-credential-hardcoded",
+    "actions-default-permissions-risky-event", "actions-persisted-credential-leak",
+    "actions-pr-self-hosted-runner",
     "sql-readonly-gate-string-match",
     "js-python-source-interpolation",
     "untrusted-manifest-name-path-join",

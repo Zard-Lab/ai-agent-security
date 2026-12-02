@@ -9,6 +9,18 @@ from agentsec.checkmeta import CheckMeta
 from agentsec.detect import StackProfile
 from agentsec.guards.acp_vulnerabilities import AcpVulnerabilitiesGuard
 from agentsec.guards.actions_allow_unsecure_commands import ActionsAllowUnsecureCommandsGuard
+from agentsec.guards.actions_confused_deputy_merge import ActionsConfusedDeputyMergeGuard
+from agentsec.guards.actions_container_credential_hardcoded import (
+    ActionsContainerCredentialHardcodedGuard,
+)
+from agentsec.guards.actions_debug_enabled import ActionsDebugEnabledGuard
+from agentsec.guards.actions_default_permissions_risky_event import (
+    ActionsDefaultPermissionsRiskyEventGuard,
+)
+from agentsec.guards.actions_if_always_true import ActionsIfAlwaysTrueGuard
+from agentsec.guards.actions_job_all_secrets import ActionsJobAllSecretsGuard
+from agentsec.guards.actions_persisted_credential_leak import ActionsPersistedCredentialLeakGuard
+from agentsec.guards.actions_pr_self_hosted_runner import ActionsPrSelfHostedRunnerGuard
 from agentsec.guards.actions_script_injection import ActionsScriptInjectionGuard
 from agentsec.guards.actions_sha_pin import ActionsShaPinGuard
 from agentsec.guards.agent_headless_trust_surface import AgentHeadlessTrustSurfaceGuard
@@ -587,9 +599,17 @@ from agentsec.runners.trivy import TrivyRunner
 
 ALL_GUARDS: list[Guard] = [
     AcpVulnerabilitiesGuard(),
+    ActionsConfusedDeputyMergeGuard(),
+    ActionsDebugEnabledGuard(),
+    ActionsDefaultPermissionsRiskyEventGuard(),
+    ActionsIfAlwaysTrueGuard(),
+    ActionsJobAllSecretsGuard(),
+    ActionsPrSelfHostedRunnerGuard(),
     ActionsShaPinGuard(),
     ActionsAllowUnsecureCommandsGuard(),
     ActionsScriptInjectionGuard(),
+    ActionsPersistedCredentialLeakGuard(),
+    ActionsContainerCredentialHardcodedGuard(),
     AiInstructionPoisoningGuard(),
     AiDockerGuard(),
     AnsibleNoLogDisabledOnSecretTaskGuard(),

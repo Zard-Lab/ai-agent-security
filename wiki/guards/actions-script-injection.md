@@ -93,9 +93,13 @@ publish compromise).
 `_job_slices(text)` — a locally-duplicated copy of `ci_secret_env_unscoped.py`'s job-slicing
 regex (small and self-contained enough that duplicating it beat introducing a cross-guard import
 for a guard file with no existing job-aware infrastructure of its own). `_pr_reachable(text)`
-checks the `on:` block for bare `pull_request` OR `pull_request_target` (broader than
-`ci-secret-env-unscoped.py`'s bare-`pull_request`-only check, since either trigger can carry
-fork-influenced job content that writes to a cache). `_job_uses_caching(job_slice)` is true for a
+checks the `on:` block for `pull_request`, `pull_request_target`, `workflow_run`, or
+`issue_comment` (broader than `ci-secret-env-unscoped.py`'s bare-`pull_request`-only check, since
+all four triggers can carry fork/attacker-influenced job content that writes to a cache —
+`workflow_run` runs with the base repo's privileges while carrying attacker-influenced context
+from the triggering run, and `issue_comment` runs on every PR/issue comment, including from
+first-time contributors, with full repo-token privileges; cross-checked against zizmor's own
+dangerous-trigger set for this exact threat class). `_job_uses_caching(job_slice)` is true for a
 direct `actions/cache[/save|/restore]@` reference, or a setup-* action reference PLUS a `cache:`
 key anywhere in that job's slice.
 

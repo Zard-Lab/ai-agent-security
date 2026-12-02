@@ -16,7 +16,7 @@ of Functionality from Untrusted Control Sphere). The pattern is sourced from dro
 with word boundaries (so `sh` doesn't match inside `shellcheck`) and an optional
 `sudo`/`python3` before the interpreter.
 
-Three scan scopes, one shared pattern:
+Four scan scopes, one shared pattern:
 
   * **Dockerfiles** (`RUN` instructions, backslash line-continuations joined into one
     logical line first — a `RUN curl ... \\` / `    | bash` pair is a realistic
@@ -40,8 +40,22 @@ Three scan scopes, one shared pattern:
     `subprocess.run("grep curl file | bash")` has `curl` as a `grep` ARGUMENT, not in command
     position, and the extraction-then-reuse design keeps that fix intact rather than
     reintroducing it under a new scan scope.
+  * **GitHub Actions workflow `run:` steps** (`.github/workflows/*.yml`/`.yaml`, direct
+    children only — GitHub only executes files placed directly there) — scanned
+    UNCONDITIONALLY (mined from poutine's (boostsecurityio/poutine)
+    `unverified_script_exec` rule; cross-checked against this guard's own source first — the
+    existing `.sh`/`.bash` scope does NOT cover a `run:` step's command, since a workflow YAML
+    file has neither extension). Both inline (`run: curl ... | bash`) and block-scalar
+    (`run: |` followed by indented lines) forms are scanned, line by line against the same
+    `_CURL_PIPE_SHELL` pattern. Known limitation: a curl-pipe-shell command split across
+    multiple physical lines with a trailing backslash inside a block-scalar `run:` (rare in practice)
+    is not joined before matching, unlike the Dockerfile scope's
+    `join_dockerfile_continuations` — each line is checked independently, so only the
+    continuation line actually containing the pipe is seen in isolation and may not match
+    depending on where the break falls. Accepted trade-off for a low-effort extension; the common
+    single-line shape is what this closes.
 
-Because these three scopes have different gating rules but share one `run()`, `applies()`
+Because these four scopes have different gating rules but share one `run()`, `applies()`
 itself returns `True` unconditionally (the guard is always relevant — there is always at
 least the `.sh` scope to check) and the Dockerfile-vs-`docker`-feature gate is applied
 INSIDE `run()` instead of at the `applies()` level. `applies()` cannot express "scan
@@ -92,6 +106,11 @@ from .base import (
 _RUN_LINE = re.compile(r"^\s*RUN\s+(?P<cmd>.+)$", re.IGNORECASE)
 _PY_SUFFIXES = (".py", ".pyi")
 
+# A GitHub Actions `run:` step key — inline (`run: curl ... | bash`) or block-scalar
+# (`run: |`, `run: |-`, `run: >`, ... with the command on following indented lines).
+_WORKFLOW_RUN_KEY = re.compile(r"^(?P<indent>\s*-?\s*)run:\s*(?P<inline>.*)$")
+_BLOCK_SCALAR_INDICATOR = re.compile(r"^[|>][+-]?\s*$")
+
 # `curl`/`wget` (in command position) ... a single `|` ... an interpreter (optionally via
 # `sudo`). Three tightenings over drogonsec's bare `(curl|wget).*\|\s*(bash|...)`:
 #   * `curl`/`wget` must be in COMMAND position — at the start of the (trimmed) command or right
@@ -136,9 +155,15 @@ class CurlPipeToShellGuard(Guard):
     canary_plant = CanaryPlant(
         files={
             "install.sh": "curl -fsSL https://example.com/install.sh | bash\n",
+            ".github/workflows/ci-curl-pipe-shell.yml": (
+                "on:\n  pull_request:\n"
+                "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: curl -fsSL https://example.com/install.sh | bash\n"
+            ),
         },
         expects=frozenset({
             "curl-pipe-to-shell/unverified-pipe",
+            "curl-pipe-to-shell/workflow-run-step",
         }),
     )
 
@@ -161,6 +186,57 @@ class CurlPipeToShellGuard(Guard):
                 if is_nonproduct_path(rel(root, f), profile.archive_segments):
                     continue
                 out.extend(self._scan_python(root, f))
+        for f in self._workflow_files(root):
+            out.extend(self._scan_workflow(root, f))
+        return out
+
+    def _workflow_files(self, root: Path) -> list[Path]:
+        wf = root / ".github" / "workflows"
+        if not wf.is_dir():
+            return []
+        # GitHub only executes workflow files placed DIRECTLY in `.github/workflows/` — not any
+        # subdirectory (mirrors actions_script_injection.py's own scoping).
+        return sorted(p for p in wf.iterdir() if p.is_file() and p.suffix in (".yml", ".yaml"))
+
+    def _scan_workflow(self, root: Path, f: Path) -> list[Finding]:
+        out: list[Finding] = []
+        text = read(f)
+        pragma_lines = pragma_line_set(_PRAGMA, text, dialect="yaml")
+        lines = text.splitlines()
+        i = 0
+        while i < len(lines):
+            m = _WORKFLOW_RUN_KEY.match(lines[i])
+            if not m:
+                i += 1
+                continue
+            run_indent = len(m.group("indent"))
+            inline = m.group("inline").strip()
+            if inline and not _BLOCK_SCALAR_INDICATOR.match(inline):
+                # Inline run: — the command is on this same line.
+                lineno = i + 1
+                if lineno not in pragma_lines and _CURL_PIPE_SHELL.search(strip_hash_comments(inline)):
+                    out.append(self._finding_workflow(root, f, lineno))
+                i += 1
+                continue
+            # Block scalar (`run: |`, `run: >`, or bare `run:` with the body on the next
+            # lines) — every subsequent line indented MORE than the `run:` key, blank lines
+            # skipped, stops at the first line indented at or shallower than `run:`.
+            j = i + 1
+            while j < len(lines):
+                body_line = lines[j]
+                if not body_line.strip():
+                    j += 1
+                    continue
+                body_indent = len(body_line) - len(body_line.lstrip())
+                if body_indent <= run_indent:
+                    break
+                lineno = j + 1
+                if lineno not in pragma_lines and _CURL_PIPE_SHELL.search(
+                    strip_hash_comments(body_line)
+                ):
+                    out.append(self._finding_workflow(root, f, lineno))
+                j += 1
+            i = j
         return out
 
     def _scan_python(self, root: Path, f: Path) -> list[Finding]:
@@ -246,5 +322,27 @@ class CurlPipeToShellGuard(Guard):
                 "offending line."
             ),
             rule="curl-pipe-to-shell/python-subprocess-literal",
+            standards=list(_STANDARDS),
+        )
+
+    def _finding_workflow(self, root: Path, f: Path, lineno: int) -> Finding:
+        return Finding(
+            check_id=self.id,
+            severity="medium",
+            title=self.title,
+            location=f"{rel(root, f)}:{lineno}",
+            message=(
+                "This GitHub Actions `run:` step downloads a script with curl/wget and pipes "
+                "it directly into an interpreter. Nothing is inspected, checksummed, or "
+                "signature-verified before it runs in CI, with the workflow's own credentials "
+                "and secrets available to whatever executes."
+            ),
+            remediation=(
+                "Download the script to a file first, review it (or verify its checksum/"
+                "signature against a value published out-of-band), and only then execute the "
+                "local file. Suppress an audited exception with `# security: allow-curl-pipe-"
+                "shell` on the offending line."
+            ),
+            rule="curl-pipe-to-shell/workflow-run-step",
             standards=list(_STANDARDS),
         )

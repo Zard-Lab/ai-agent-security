@@ -1,6 +1,6 @@
 {
-  "version": "0.22.6",
-  "released": "2026-11-30",
+  "version": "0.22.7",
+  "released": "2026-12-02",
   "owasp_edition": "2021",
   "items": [
     {
@@ -225,6 +225,40 @@
         "ci-secret-env-unscoped"
       ],
       "verified_by": "tests/guards/test_ci_secret_env_unscoped.py::test_ci_secret_env_unscoped_fires"
+    },
+    {
+      "id": "1-actions-persisted-credential-leak",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "actions/checkout sets persist-credentials: false (or the persisted credential is never uploaded as a build artifact)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A02",
+        "CWE-522"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-persisted-credential-leak"
+      ],
+      "verified_by": "tests/guards/test_actions_persisted_credential_leak.py::test_checkout_plus_upload_artifact_dot_path_fires_high"
+    },
+    {
+      "id": "1-actions-container-credential-hardcoded",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "No hardcoded registry password in a workflow job's container:/services: credentials block",
+      "severity": "high",
+      "standards": [
+        "OWASP:A02",
+        "CWE-798"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-container-credential-hardcoded"
+      ],
+      "verified_by": "tests/guards/test_actions_container_credential_hardcoded.py::test_job_container_hardcoded_password_fires"
     },
     {
       "id": "2a-short-lived-access-tokens",
@@ -11673,6 +11707,106 @@
         "rds-backup-retention-too-short"
       ],
       "verified_by": "tests/guards/test_rds_backup_retention_too_short.py::test_db_instance_missing_retention_fires"
+    },
+    {
+      "id": "1-actions-confused-deputy-merge",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "No actor-only check gating a pull_request_target auto-merge/approve (confused deputy)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A01",
+        "CWE-863"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-confused-deputy-merge"
+      ],
+      "verified_by": "tests/guards/test_actions_confused_deputy_merge.py::test_actor_only_gate_with_merge_fires_high"
+    },
+    {
+      "id": "1-actions-pr-self-hosted-runner",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "No self-hosted runner used in a pull_request-triggered job",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A01",
+        "CWE-284"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-pr-self-hosted-runner"
+      ],
+      "verified_by": "tests/guards/test_actions_pr_self_hosted_runner.py::test_self_hosted_on_pull_request_fires_medium"
+    },
+    {
+      "id": "1-actions-default-permissions-risky-event",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "Workflow on pull_request_target/issue_comment declares explicit permissions",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A01",
+        "CWE-276"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-default-permissions-risky-event"
+      ],
+      "verified_by": "tests/guards/test_actions_default_permissions_risky_event.py::test_pull_request_target_no_permissions_fires"
+    },
+    {
+      "id": "1-actions-job-all-secrets",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "No job serializes or dynamically indexes the whole secrets context",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A02",
+        "CWE-200"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-job-all-secrets"
+      ],
+      "verified_by": "tests/guards/test_actions_job_all_secrets.py::test_to_json_secrets_fires"
+    },
+    {
+      "id": "1-actions-debug-enabled",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "No ACTIONS_RUNNER_DEBUG/ACTIONS_STEP_DEBUG set to true in workflow",
+      "severity": "low",
+      "standards": [
+        "CWE-532"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-debug-enabled"
+      ],
+      "verified_by": "tests/guards/test_actions_debug_enabled.py::test_actions_step_debug_true_fires"
+    },
+    {
+      "id": "1-actions-if-always-true",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "No if: condition concatenates multiple expression blocks",
+      "severity": "high",
+      "standards": [
+        "CWE-697"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "actions-if-always-true"
+      ],
+      "verified_by": "tests/guards/test_actions_if_always_true.py::test_two_expression_blocks_fires_high"
     },
     {
       "id": "6c-dockerfile-run-isolation-weakening",
