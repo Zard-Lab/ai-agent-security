@@ -47,9 +47,9 @@ services:
 ## Detection design
 
 1. **applies() gate** — `"docker" in profile.features` (set by `detect.py` when a Dockerfile or
-   `docker-compose*` file is present).
-2. **Files scanned** — `iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml")`,
-   filtered by `_is_docker_compose()`.
+   Compose file, `compose.yaml` included, is present).
+2. **Files scanned** — `iter_compose_files(root)` (every Compose file, `compose.yaml` included),
+   skipping local-dev compose files (`is_dev_compose_file`).
 3. **Parse** — a `ports:`-block state machine (mirrors `ai_docker._check_mcp_port_exposed`): track
    the `ports:` key indent; for each list-item entry, handle both forms:
    - **Short syntax** (scalar) — split `host:hostport:container` / `host:container` / bare `container`.

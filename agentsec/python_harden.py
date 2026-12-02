@@ -43,6 +43,13 @@ from agentsec.runners.base import exec_capture, which
 
 UvRunner = Callable[[list[str], Path], "tuple[int, str, str]"]
 
+
+def _uv_exec(args: list[str], cwd: Path) -> tuple[int, str, str]:
+    """`uv` here is the user's own toolchain locking their own project, so it keeps their whole
+    environment (`UV_*`, `PIP_*`, index credentials): the scanner allowlist (#1214) is for tools
+    reading untrusted repo content, which this is not."""
+    return exec_capture(args, cwd, inherit_env=True)
+
 _TOOL_UV_HEADER = re.compile(r"^[^\S\n]*\[tool\.uv\]\s*$", re.M)
 _EXCLUDE_NEWER_LINE = re.compile(r"^[^\S\n]*exclude-newer\s*=", re.M)
 
@@ -132,7 +139,7 @@ def harden(
     run_lock: bool = True,
     scaffold_exceptions: bool = False,
     dry_run: bool = False,
-    uv_runner: UvRunner = exec_capture,
+    uv_runner: UvRunner = _uv_exec,
 ) -> HardenResult:
     """Harden every detected Python dependency dir under `root`."""
     root = root.resolve()

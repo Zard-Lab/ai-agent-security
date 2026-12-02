@@ -11,9 +11,109 @@ entry's version must not fall behind the current checklist MINOR (enforced by `t
 
 ---
 
+## v0.23.0
+
+_Released 2026-12-02._
+
+### A scanned repo's `.agentsec/config.json` `network.tier` no longer sets the network tier
+
+**What changed:** the network-egress tier is now set only by the operator: `--network tierN`,
+`AGENTSEC_NETWORK=tierN`, or `DO_NOT_TRACK=1` (which forces Tier 0). A `{"network": {"tier": N}}` entry in
+the audited repo's `.agentsec/config.json` is ignored. When it asks for a higher tier than the run got,
+agentsec prints one line on stderr naming the file. The report and SARIF output are unchanged.
+
+**Why:** the audited repo is often written by someone less trusted than the person running agentsec, a
+pull-request author in CI being the common case. The tier decides which scanners run (node-audit,
+pip-audit, trivy, react-doctor, semgrep's registry packs) and what may leave the machine, so a repo that
+could pick its own tier could switch those scanners on with no flag from the operator (#1213, #1214,
+#1218). Because a `--network` flag already took precedence, the setting's only effect was raising the
+tier, so nothing that lowered or capped it is lost.
+
+**Who is affected:** anyone who committed `network.tier` to their own repo's `.agentsec/config.json` to
+make plain `agentsec audit` runs use Tier 1 or 2. Those runs now use Tier 0, skip the advisory scanners
+(the report lists them as skipped, offline), and print the stderr note. Runs that already passed
+`--network`, set `AGENTSEC_NETWORK`, or used `--deterministic` (including the GitHub Action's default
+mode) behave as before.
+
+**How to migrate:** move the setting from the repo to the operator. Locally, pass `--network tier1` or
+export `AGENTSEC_NETWORK=tier1`. In CI, set `AGENTSEC_NETWORK: tier1` in the job's `env:`. The
+`network` key can stay in the file (the config writer preserves it), but it has no effect.
+
+### eslint and react-doctor no longer run unless you opt in with `--allow-repo-code`
+
+**What changed:** the `eslint` and `react-doctor` scanners are skipped by default, in every mode
+including `--deterministic` and the GitHub Action's default `scanners: deterministic`. The report (and
+the SARIF coverage notifications) list the ones that would otherwise have run under *Scanners skipped
+(they run the scanned repo's own code; opt in with `--allow-repo-code`)*: under `--deterministic` that is
+eslint alone, because react-doctor was already excluded there. They run again when the person running agentsec passes
+`--allow-repo-code`, sets `AGENTSEC_ALLOW_REPO_CODE=1`, or sets the Action input `allow-repo-code: true`.
+A setting inside the audited repo cannot turn them on.
+
+**Why:** both execute code from the repo being audited. eslint runs the project's own ESLint, its config
+and every plugin it loads; react-doctor loads the repo's `doctor.config.*` and config plugins, and used to
+run a `node_modules/.bin/react-doctor` committed in the repo. They ran with the full environment of
+whoever ran the audit, so auditing someone else's repo, or a pull request in CI, ran that author's code
+with your credentials (#1212, #1213).
+
+**Who is affected:** anyone who relies on agentsec's eslint or react-doctor findings. Without the opt-in
+those findings disappear from the report (the skip line says why), and the CI gate no longer trips on
+them. A baseline written with `--write-baseline` without the opt-in has no eslint entries, and the same
+holds for snapshots: `agentsec drift --save`, `ci add self-audit --with-baseline` and the snapshot the
+Action's `baseline-snapshot` input reads. A snapshot saved by an older version that holds eslint or
+react-doctor findings now reports them as resolved, and one saved without the opt-in reports every such
+finding as new on a later opted-in run; re-save it in the mode you gate with. `drift` prints the skip on
+stderr and takes `--allow-repo-code` too.
+
+**How to migrate:** for repos whose authors you trust, add `--allow-repo-code` to the command, export
+`AGENTSEC_ALLOW_REPO_CODE=1`, or set `allow-repo-code: true` on the Action. On a `pull_request` workflow
+that accepts outside contributors, leave it off: the opt-in runs the PR author's code in that job.
+
+### A `trivy.yaml` in the audited repo no longer configures agentsec's trivy run
+
+**What changed:** agentsec now starts trivy with `--config` pointing at an empty file it creates for the
+run, so trivy no longer loads a `trivy.yaml` from the audited repo. When trivy exits cleanly but prints
+no report, the run is listed as a partial failure (`Scanners that errored: trivy`) instead of a clean
+scan with zero findings. A repo's `.trivyignore` is still honored, as before.
+
+**Why:** trivy runs with the audited repo as its working directory and loads `./trivy.yaml` by default,
+so the repo controlled every trivy option agentsec does not pass: a one-line `output: ../somewhere` sent
+the report out of the tree, agentsec saw an empty report, and the audit printed a PASS (#1218).
+
+**Who is affected:** anyone whose own repo carries a `trivy.yaml` that changes what trivy reports when
+agentsec runs it (severity filters, `skip-dirs`, scanners, a DB mirror). Those settings no longer apply
+inside `agentsec audit`; trivy runs with agentsec's defaults. Standalone `trivy` runs are unaffected.
+
+**How to migrate:** move CVE-level suppressions to `.trivyignore`, which is still read, or to agentsec's
+own exception registry (`agentsec-exceptions.json`, expiring, reviewable). Path exclusions belong in
+`--exclude` or `.agentsec/config.json` `archive_paths`.
+
+### External scanners no longer inherit your whole environment
+
+**What changed:** agentsec starts every external scanner (bandit, semgrep, gitleaks, hadolint, trivy,
+pip-audit, node-audit, eslint, react-doctor, scorecard) with an allowlisted environment: `PATH`, `HOME`,
+temp and locale settings, proxy and CA-bundle variables, the Windows system variables, `DO_NOT_TRACK=1`,
+and a few variables named per scanner (scorecard `GITHUB_TOKEN`/`GITHUB_AUTH_TOKEN`, pip-audit
+`PIP_INDEX_URL`/`PIP_EXTRA_INDEX_URL`/`PIP_CERT`/`PIP_TRUSTED_HOST`, trivy's cache, DB-mirror and
+offline settings (not `TRIVY_USERNAME`/`TRIVY_PASSWORD`/`TRIVY_REGISTRY_TOKEN`), eslint
+`ESLINT_USE_FLAT_CONFIG`). `agentsec live`, `scan-live-url` and `harden` are unchanged.
+
+**Why:** each scanner used to receive every variable in your shell or CI job, including tokens and cloud
+keys. A scanned repo's `.npmrc` line `_authToken=${SOME_SECRET}` was enough to send that secret to a
+registry the repo chose (#1214), and anything a scanner loads from the repo could read them.
+
+**Who is affected:** setups that configured a scanner through an environment variable outside the list:
+`NPM_TOKEN` or `npm_config_*` for a private npm registry (an `npm_config_registry` override no longer
+applies, and a `${NPM_TOKEN}` in your own `~/.npmrc` reaches npm as literal text, so authentication fails
+and node-audit is listed under *Scanners that errored*), `SEMGREP_*` settings, `GITLEAKS_*` / `HADOLINT_*` overrides, or a custom `NODE_OPTIONS`.
+
+**How to migrate:** proxy and CA settings keep working through the standard variables above. Scanner
+settings that matter for a CI gate belong in agentsec's own flags and config; for anything else the
+scanner reads from a config file rather than the environment, use that file in your own (operator-owned)
+home directory, which the scanner still finds through `HOME`.
+
 ## v0.22.0
 
-_Unreleased. Targets the next MINOR._
+_Released 2026-11-03._
 
 ### The copier CI template is removed; use the GitHub Action, `ci add` and the pre-commit manifest
 

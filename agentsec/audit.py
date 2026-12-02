@@ -39,6 +39,12 @@ _LOC_LINE_SUFFIX = re.compile(r":\d+(?::\d+)?$")
 _UNPARSED_SHOWN = 5  # files named in the #1001 notice; the rest are counted
 
 
+# One wording for every place the repo-code skip is disclosed (report footer, SARIF, triage header).
+REPO_CODE_SKIP_LABEL = (
+    "Scanners skipped (they run the scanned repo's own code; opt in with `--allow-repo-code`)"
+)
+
+
 @dataclass
 class AuditResult:
     profile: StackProfile
@@ -48,6 +54,9 @@ class AuditResult:
     tools_unavailable: list[str] = field(default_factory=list)
     tools_errored: list[str] = field(default_factory=list)
     tools_offline_skipped: list[str] = field(default_factory=list)  # egressing runners skipped below their tier
+    # Runners that would execute the scanned repo's own code, skipped because the operator did not
+    # opt in with `--allow-repo-code` / `AGENTSEC_ALLOW_REPO_CODE` (#1212).
+    tools_repo_code_skipped: list[str] = field(default_factory=list)
     # Runners that RAN but with a reduced rule/check set at the active configuration (#434).
     # Each entry is a rendered "<runner-id> — <reason>" line (mirrors harden-host's probe
     # disclosure style). Distinct from `tools_errored`/`tools_offline_skipped`: the scanner
@@ -156,6 +165,8 @@ class AuditResult:
                 "Scanners skipped (offline — raise `--network` to enable): "
                 + ", ".join(self.tools_offline_skipped)
             )
+        if self.tools_repo_code_skipped:
+            out.append(REPO_CODE_SKIP_LABEL + ": " + ", ".join(self.tools_repo_code_skipped))
         out.extend(f"Reduced coverage: {n}" for n in self.tools_reduced)
         if self.tools_errored:
             out.append("Scanners that errored: " + ", ".join(self.tools_errored))
@@ -325,6 +336,7 @@ def audit(
     deterministic: bool = False,
     guard_budget: float | None = None,
     guard_workers: int = 1,
+    allow_repo_code: bool = False,
 ) -> AuditResult:
     """Run the applicable static guards (and, if installed, the deterministic
     scanners) against `root`, merge any `extra_findings` (e.g. ingested external
@@ -386,6 +398,7 @@ def audit(
     errored: list[str] = []
     skipped: list[str] = []
     offline_skipped: list[str] = []  # egressing runners skipped because the active tier is too low
+    repo_code_skipped: list[str] = []  # runners that execute repo code, without the operator's opt-in
     reduced: list[str] = []  # runners that ran with a reduced rule set (#434)
     budget_exceeded: list[str] = []  # guards killed over the per-guard time budget (#677)
     guards_unbudgeted = False  # the worker never started; guards ran through the legacy loop
@@ -427,6 +440,12 @@ def audit(
                 # Checked first so a deterministic CI run excludes them silently (not as an
                 # offline-skip), matching the F1 behavior.
                 if deterministic and not r.deterministic:
+                    continue
+                # Trust gate (#1212): a runner that executes code the scanned repo supplies runs only
+                # on the operator's opt-in. Checked before the tier gate so the report names the
+                # opt-in the user actually needs, rather than only "offline".
+                if r.executes_repo_code and not allow_repo_code:
+                    repo_code_skipped.append(r.id)
                     continue
                 # G5 egress gate (RFC #135): a runner that phones out (tier_required ≥ 1) is
                 # skipped — disclosed (offline-skipped), not run, so nothing egresses — when the
@@ -666,6 +685,7 @@ def audit(
         tools_unavailable=sorted(unavailable),
         tools_errored=sorted(errored),
         tools_offline_skipped=sorted(offline_skipped),
+        tools_repo_code_skipped=sorted(repo_code_skipped),
         tools_reduced=sorted(reduced),
         suppressed=outcome.suppressed,
         lapsed=outcome.lapsed,

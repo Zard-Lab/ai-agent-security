@@ -93,8 +93,8 @@ from .base import (
     is_dev_compose_file,
     is_nonproduct_path,
     is_reference_sql_path,
+    iter_compose_files,
     iter_files,
-    iter_files_named,
     pragma_present,
     read,
     rel,
@@ -495,7 +495,7 @@ class DbRolePrivilegeExcessiveGuard(Guard):
 
     def _scan_compose(self, root: Path) -> list[Finding]:
         out: list[Finding] = []
-        for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml"):
+        for f in iter_compose_files(root):
             if is_dev_compose_file(f.name):
                 # A local dev compose file using `postgres`/`postgres` is the overwhelmingly
                 # common, low-value-signal dev convention (see module docstring §4) — not a

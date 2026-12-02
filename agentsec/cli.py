@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from agentsec import __version__
-from agentsec.audit import AuditResult
+from agentsec.audit import REPO_CODE_SKIP_LABEL, AuditResult
 from agentsec.audit import audit as run_audit
 from agentsec.console import force_utf8_stdio
 from agentsec.detect import StackProfile
@@ -638,10 +638,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         from datetime import UTC, datetime
 
         from agentsec import net, update_check
-        from agentsec.config import load_repo_config
 
         cli_tier = getattr(args, "network", None) or "tier1"
-        tier = net.resolve_tier(config_tier=load_repo_config(Path()).network_tier, cli=cli_tier)
+        tier = net.resolve_tier(cli=cli_tier)
         manifest = net.Manifest(tier=tier)
         if tier < 1:
             print("note: --check-updates needs network tier 1, but the active tier is 0 "
@@ -1055,14 +1054,16 @@ def _cmd_drift(args: argparse.Namespace) -> int:
 
     if args.save:
         result = run_audit(repo, run_scanners=not args.guards_only,
-                           exceptions_path=Path(os.devnull))
+                           exceptions_path=Path(os.devnull), allow_repo_code=_allow_repo_code(args))
+        _note_repo_code_skip(result)
         n = save_snapshot(result.findings, snapshot_path)
         print(f"Saved snapshot: {n} finding(s) → {snapshot_path}")
         return 0
 
     snapshot = read_snapshot(snapshot_path)
     result = run_audit(repo, run_scanners=not args.guards_only,
-                       exceptions_path=Path(os.devnull))
+                       exceptions_path=Path(os.devnull), allow_repo_code=_allow_repo_code(args))
+    _note_repo_code_skip(result)
     diff = diff_snapshot(result.findings, snapshot)
 
     report = to_markdown(diff, snapshot_path)
@@ -1147,6 +1148,8 @@ def _meta_lines(result: AuditResult, extra_meta: list[str]) -> list[str]:
             "_Scanners skipped (offline — raise `--network` to enable):_ "
             f"{', '.join(result.tools_offline_skipped)}"
         )
+    if result.tools_repo_code_skipped:
+        meta.append(f"_{REPO_CODE_SKIP_LABEL}:_ {', '.join(result.tools_repo_code_skipped)}")
     for note in result.tools_reduced:
         # #434: a runner that RAN with a reduced rule set is listed plainly under
         # "Checks run" — without this line the report is indistinguishable from a
@@ -1417,8 +1420,38 @@ def _resolve_network(args: argparse.Namespace, repo: Path) -> tuple[int, bool, b
     cli = getattr(args, "network", None)
     if (kev_on or epss_on) and cli is None:
         cli = "tier1"
-    tier = net.resolve_tier(config_tier=load_repo_config(repo).network_tier, cli=cli)
+    tier = net.resolve_tier(cli=cli)
+    # Advise the operator routes only when the operator made no tier decision at all: under
+    # DO_NOT_TRACK, an explicit --network or AGENTSEC_NETWORK, or --deterministic (which caps the tier
+    # to 0 inside audit()), "pass --network tierN" is advice their own setting overrides.
+    operator_chose = (
+        getattr(args, "network", None) is not None
+        or bool(os.environ.get("AGENTSEC_NETWORK"))
+        or bool(os.environ.get("DO_NOT_TRACK"))
+        or bool(getattr(args, "deterministic", False))
+    )
+    _note_ignored_repo_tier(repo, load_repo_config(repo).network_tier, tier, advise=not operator_chose)
     return tier, kev_on, epss_on
+
+
+_REPO_TIER_NOTED: set[Path] = set()
+
+
+def _note_ignored_repo_tier(repo: Path, requested: int | None, tier: int, *, advise: bool) -> None:
+    """Say so when the scanned repo's `.agentsec/config.json` asks for a higher egress tier than the
+    operator granted. The repo cannot raise it (#1213), and a user who set the key on purpose must not
+    be left wondering why the advisory scanners stopped running. Once per repo per process."""
+    if requested is None or requested <= tier:
+        return
+    key = repo.absolute()
+    if key in _REPO_TIER_NOTED:
+        return
+    _REPO_TIER_NOTED.add(key)
+    cfg = repo / ".agentsec" / "config.json"
+    hint = (f" Set it as the operator: --network tier{int(requested)} or AGENTSEC_NETWORK=tier{int(requested)}."
+            if advise else "")
+    print(f"note: ignoring network.tier={int(requested)} in {cfg}: a scanned repository cannot raise "
+          f"the egress tier.{hint}", file=sys.stderr)
 
 
 def _disclose_network(tier: int, kev_on: bool, epss_on: bool = False) -> None:
@@ -1491,8 +1524,8 @@ def _cmd_network(args: argparse.Namespace) -> int:
         print("\nBlocked at this tier (raise the tier to enable):")
         for feat, dest, _sends, t in blocked:
             print(f"  {feat}  → {dest}  [needs tier {t}]")
-    print("\nSet via `--network tierN`, AGENTSEC_NETWORK=tierN, or "
-          ".agentsec/config.json {\"network\": {\"tier\": N}}. DO_NOT_TRACK=1 forces tier 0.")
+    print("\nSet via `--network tierN` or AGENTSEC_NETWORK=tierN (a scanned repo's "
+          ".agentsec/config.json cannot raise it). DO_NOT_TRACK=1 forces tier 0.")
     return 0
 
 
@@ -1578,7 +1611,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
                         exceptions_path=Path(os.devnull), extra_findings=extra,
                         excludes=args.exclude, changed_paths=changed_paths,
                         deterministic=True, guard_budget=args.guard_budget,
-                        guard_workers=_guard_workers(args))
+                        guard_workers=_guard_workers(args), allow_repo_code=_allow_repo_code(args))
         # #677 / #821 review High-1: a baseline is a claim about the WHOLE current posture,
         # so a partial scan must never bake one. Refuse (nothing written) rather than write
         # a snapshot that silently omits whatever the killed guard would have found — a
@@ -1606,7 +1639,8 @@ def _cmd_audit(args: argparse.Namespace) -> int:
                        exceptions_path=baseline, extra_findings=extra,
                        excludes=args.exclude, changed_paths=changed_paths,
                        kev=kev_on, epss=epss_on, network_tier=tier, deterministic=deterministic,
-                       guard_budget=args.guard_budget, guard_workers=_guard_workers(args))
+                       guard_budget=args.guard_budget, guard_workers=_guard_workers(args),
+                       allow_repo_code=_allow_repo_code(args))
     if deterministic:
         print("deterministic mode: live-advisory scanners (node-audit, pip-audit, trivy, "
               "react-doctor) excluded for reproducibility; semgrep runs its local LLM/agent "
@@ -1735,6 +1769,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
             extra_findings=_ingest_findings(getattr(args, "ingest", None)),
             network_tier=tier,
             deterministic=bool(getattr(args, "deterministic", False)),
+            allow_repo_code=_allow_repo_code(args),
         )
         findings = result.findings
         profile = result.profile  # reuse the audit's detection — no second repo walk
@@ -2178,7 +2213,8 @@ def _cmd_live(args: argparse.Namespace) -> int:
     result = run_audit(Path(args.path), run_scanners=not args.guards_only,
                        exceptions_path=baseline, extra_findings=extra,
                        skip_static=args.live_only, excludes=args.exclude,
-                       guard_budget=args.guard_budget, guard_workers=_guard_workers(args))
+                       guard_budget=args.guard_budget, guard_workers=_guard_workers(args),
+                       allow_repo_code=_allow_repo_code(args))
     return _emit(result, args, live_meta)
 
 
@@ -2396,6 +2432,32 @@ def _add_scanner_selection_args(p: argparse.ArgumentParser) -> None:
         "--ingest", action="append", metavar="KIND=PATH",
         help="Merge an external report (zap=…, splinter=…, sarif=…). Repeatable.",
     )
+    _add_allow_repo_code_arg(p)
+
+
+def _add_allow_repo_code_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--allow-repo-code", action="store_true",
+        help="Also run the scanners that execute the scanned repo's own code (eslint: the project's "
+             "eslint, config and plugins; react-doctor: its repo config and plugins). Off by default "
+             "because the repo may be written by someone you trust less than yourself, and they run "
+             "with your environment. Same as AGENTSEC_ALLOW_REPO_CODE=1.",
+    )
+
+
+def _allow_repo_code(args: argparse.Namespace) -> bool:
+    """The operator's opt-in to runners that execute repo code (#1212): the flag, or the env var
+    with DO_NOT_TRACK's truthiness ("0"/"false" mean no). Never read from the scanned repo."""
+    from agentsec import net
+
+    return bool(getattr(args, "allow_repo_code", False)) or net.env_flag("AGENTSEC_ALLOW_REPO_CODE")
+
+
+def _note_repo_code_skip(result: AuditResult) -> None:
+    """stderr line for commands with no report footer of their own (`drift`), so a snapshot taken
+    without the opt-in does not silently lack the repo-code scanners' findings (#1220 review M1)."""
+    if result.tools_repo_code_skipped:
+        print(f"note: {REPO_CODE_SKIP_LABEL}: {', '.join(result.tools_repo_code_skipped)}", file=sys.stderr)
 
 
 def _add_audit_args(p: argparse.ArgumentParser) -> None:
@@ -2481,7 +2543,6 @@ def _cmd_corpus_scan(args: argparse.Namespace) -> int:
     import dataclasses
 
     from agentsec import net
-    from agentsec.config import load_repo_config
     from agentsec.corpus import (
         corpus_scan,
         is_local_repo,
@@ -2577,7 +2638,7 @@ def _cmd_corpus_scan(args: argparse.Namespace) -> int:
 
     default_tier = "tier1" if needs_network else "tier0"
     cli_net = getattr(args, "network", None) or default_tier
-    tier = net.resolve_tier(config_tier=load_repo_config(Path(".")).network_tier, cli=cli_net)
+    tier = net.resolve_tier(cli=cli_net)
     if needs_network and tier < 1:
         print("corpus-scan needs network tier 1 — it clones remote repos and/or queries GitHub. "
               "Active tier is 0 (DO_NOT_TRACK / --network tier0). For an offline run, pass "
@@ -2761,6 +2822,7 @@ def main(argv: list[str] | None = None) -> int:
         "--guards-only", action="store_true",
         help="Skip external scanners when capturing/comparing",
     )
+    _add_allow_repo_code_arg(p_drift)
     p_drift.add_argument(
         "--no-fail", action="store_true",
         help="Always exit 0 even when regressions are detected",

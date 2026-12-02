@@ -48,6 +48,7 @@ _ENUMS: dict[str, tuple[str, ...]] = {
     "MODE": ("gate", "advisory"),
     "SCANNERS": ("deterministic", "guards-only", "all"),
     "COVERAGE": ("true", "false"),
+    "ALLOW_REPO_CODE": ("true", "false"),
     "UPLOAD_SARIF": ("true", "false"),
 }
 
@@ -428,6 +429,7 @@ def test_default_inputs_build_the_documented_command(tmp_path: Path) -> None:
     assert _flag(argv, "--format") == "summary" and _flag(argv, "--top") == "50"
     assert _flag(argv, "--fail-on") == "high" and _flag(argv, "--annotations") == "10"
     assert "--deterministic" in argv and "--guards-only" not in argv
+    assert "--allow-repo-code" not in argv   # repo code never runs by default (#1212)
     assert "--no-fail" not in argv
     assert not any(a in argv for a in ("--baseline", "--baseline-snapshot", "--exclude"))
     assert run.outputs["sarif"] == _flag(argv, "--sarif-out")
@@ -450,7 +452,27 @@ def test_inputs_map_onto_their_flags(tmp_path: Path) -> None:
     _, guards_argv = _run_fake(tmp_path / "g", rc=0, write_sarif=True, path="tests/fixtures/action_clean",
                                scanners="guards-only")
     assert "--guards-only" in guards_argv and "--deterministic" not in guards_argv
+    _, repo_code_argv = _run_fake(tmp_path / "r", rc=0, write_sarif=True, path="tests/fixtures/action_clean",
+                                  allow_repo_code="true")
+    assert "--allow-repo-code" in repo_code_argv and "--deterministic" in repo_code_argv
 
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("event", "allow", "warned"),
+    [("pull_request", "true", True), ("pull_request_target", "true", True),
+     ("push", "true", False), ("pull_request", "false", False)],
+)
+def test_allow_repo_code_on_a_pull_request_run_warns(
+    tmp_path: Path, event: str, allow: str, warned: bool
+) -> None:
+    """On a PR run the opt-in executes the PR author's code with this job's environment (#1212)."""
+    run, _ = _run_fake(tmp_path, rc=0, write_sarif=True, path="tests/fixtures/action_clean",
+                       allow_repo_code=allow, fake_env={"GITHUB_EVENT_NAME": event})
+    assert run.returncode == 0, run.stdout + run.stderr
+    warning = [ln for ln in run.stdout.splitlines() if ln.startswith("::warning") and "allow-repo-code" in ln]
+    assert bool(warning) is warned, run.stdout
 
 @needs_bash
 @pytest.mark.parametrize("mode", ["gate", "advisory"])

@@ -20,6 +20,67 @@ automatically by `scripts/cut-release.py <version> --summary "..."` when the rel
 
 ## Major Releases
 
+## v0.23.0 - The scanned repo cannot steer the scanners
+
+**Date**: 2026-12-02
+**Focus**: Only the operator decides what runs, what reaches the network and what scanners can see
+**Stability**: Stable
+
+### Overview
+agentsec often audits code written by someone less trusted than the person running it, a pull-request
+author in CI being the common case. This release closes four ways that code could steer the audit. It
+could raise the network tier through `.agentsec/config.json`. It could run its own code through eslint
+and react-doctor. It could reconfigure trivy so the report went elsewhere and the audit read as a clean
+PASS. And every scanner inherited the operator's whole environment, tokens included. Each of these is a
+change in default behaviour, which makes this a MINOR release. Every one is listed with its migration
+in `BREAKING_CHANGES.md`.
+
+### Key Changes
+#### 🔒 Security
+- **The network tier is operator-only**: a repo's `.agentsec/config.json` `network.tier` is ignored, and
+  a stderr note names the file when it asked for more. Set the tier with `--network`,
+  `AGENTSEC_NETWORK` or `DO_NOT_TRACK` (#1213, #1219).
+- **eslint and react-doctor need `--allow-repo-code`**: both run the audited repo's own code, so they are
+  skipped by default in every mode and listed as skipped with the reason. Opt in with
+  `--allow-repo-code`, `AGENTSEC_ALLOW_REPO_CODE=1` or the Action input `allow-repo-code: true` (#1212,
+  #1220).
+- **trivy ignores the repo's `trivy.yaml`**: it is started with an agentsec-owned empty `--config`, and an
+  empty report now counts as a partial failure rather than a clean scan. `.trivyignore` is still honored
+  (#1218, #1222).
+- **Scanners get an allowlisted environment**: `PATH`, `HOME`, temp, locale, proxy and CA variables plus
+  a few per-scanner settings. Tokens and cloud keys in your shell or CI job no longer reach them (#1214,
+  #1223).
+#### ✨ Features
+- **`jwt-token-kind-confusion`** (new guard, 539 total): a route any signed-in user can call mints a JWT
+  with no kind marker that a shared `jwt.decode` elsewhere would accept (RFC 8725 section 2.8), plus a
+  new checklist item `2a-jwt-token-kinds-distinguished` (#1211).
+- **`compose.yaml` is scanned**: detection and every compose guard read the Compose spec's preferred
+  `compose.yaml` / `compose.yml` names, not only `docker-compose*` (#1195, #1196).
+- **Agent-runner marker**: the shared `compose_service_runs_untrusted_code` gate recognises a compose
+  service that runs a CI or agent runner (label, known runner image, or a headless agent command), the
+  base for the #1195 runtime-posture rules. The headless-agent patterns now match only the agent's own
+  command word (#1197).
+
+### Schema / On-disk Changes
+- None. The `network` key in `.agentsec/config.json` is still read and preserved, and now has no effect.
+
+### Impact
+**User-Facing**:
+- Runs that relied on a repo-committed tier, on eslint or react-doctor findings, on a repo `trivy.yaml`,
+  or on scanner settings passed through the environment (`NPM_TOKEN`, `npm_config_*`, `SEMGREP_*`)
+  change. Each case and its fix is in `BREAKING_CHANGES.md`.
+- A snapshot or baseline written with eslint or react-doctor findings shows them as resolved until it is
+  re-saved in the mode you gate with.
+**Developer-Facing**:
+- `Runner.executes_repo_code` marks a runner that needs the opt-in, and scanners start through the
+  allowlisted environment. The seven patch releases since v0.22.0 are listed under `## Patch Releases`.
+
+### GitHub Issues Addressed
+- #1212, #1218; #1213 and #1214 (part A); #1195 (compose names and the runner marker). PRs #1196, #1197,
+  #1211, #1219, #1220, #1222, #1223. The HOME/`.npmrc` follow-up (#1224) ships in a later release.
+
+---
+
 ## v0.22.0 - The CI channel: a GitHub Action, pinned installs and the pre-commit manifest
 
 **Date**: 2026-11-03

@@ -111,6 +111,7 @@ from .base import (
     comment_dialect_for,
     is_dev_compose_file,
     is_nonproduct_path,
+    iter_compose_files,
     iter_files_named,
     pragma_present,
     read,
@@ -288,7 +289,7 @@ class DefaultServiceCredentialGuard(Guard):
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:
         out: list[Finding] = []
-        for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml"):
+        for f in iter_compose_files(root):
             if is_dev_compose_file(f.name):
                 continue
             rel_path = rel(root, f)

@@ -51,7 +51,7 @@ one pass (via `iter_compose_services()`) before deciding on a single finding for
 than emitting per-service.
 
 1. **applies() gate** — `"docker" in profile.features`.
-2. **Files scanned** — `iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml")`,
+2. **Files scanned** — `iter_compose_files(root)` (every Compose file, `compose.yaml` included),
    skipping `is_dev_compose_file()` names.
 3. **Parse** — `iter_compose_services()` collects every service in the file. If there are fewer
    than 2 services, the file is skipped (no peer to laterally move to). Each service's OWN block

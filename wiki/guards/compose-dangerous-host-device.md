@@ -41,7 +41,8 @@ Mined from compose-lint's dangerous-devices rule, re-derived without a dependenc
 ## Detection design
 
 1. `applies()` gate: `"docker" in profile.features`.
-2. Scans every `docker-compose*.yml` / `.yaml`, skipping `is_dev_compose_file` files.
+2. Scans every Docker Compose file (`compose.yaml` included) via `iter_compose_files`, skipping
+   `is_dev_compose_file` files.
 3. `iter_compose_services()` plus an indent-tracked read of the `devices:` and
    `device_cgroup_rules:` keys: block lists, inline flow lists, and the long form
    (`source:` / `permissions:`).

@@ -45,7 +45,7 @@ exactly one was a real bare `/var/lib` mount — so it is matched *exactly*, not
 ## Detection design
 
 1. `applies()` gate — `"docker" in profile.features`.
-2. Scans every `docker-compose*.yml`/`.yaml` file via `iter_files_named`, skipping
+2. Scans every Docker Compose file (`compose.yaml` included) via `iter_compose_files`, skipping
    `is_dev_compose_file` files (matching the project's other compose guards).
 3. Uses the new shared `iter_compose_services()` helper (`agentsec/guards/base.py`) to
    isolate each service block, then walks its `volumes:` list with an indent-tracked scan

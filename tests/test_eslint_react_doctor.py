@@ -318,7 +318,8 @@ def test_eslint_skip_is_disclosed_in_the_report(
     monkeypatch.setattr("agentsec.audit.select_runners", lambda profile: [EslintRunner()])
     monkeypatch.setattr("agentsec.audit.select_guards", lambda profile: [])
     monkeypatch.setattr("agentsec.audit.detect", lambda root: prof)
-    res = audit(tmp_path, exceptions_path=Path("/dev/null"))
+    # Opted in (#1212): this pins the not-installed disclosure, which sits behind the trust gate.
+    res = audit(tmp_path, exceptions_path=Path("/dev/null"), allow_repo_code=True)
     assert "eslint" in res.tools_unavailable
     assert "eslint" not in res.tools_errored and "eslint" not in res.ran
     notices = res.coverage_notices()

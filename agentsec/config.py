@@ -50,8 +50,9 @@ class RepoConfig:
 
     archive_segments: frozenset[str] = field(default_factory=frozenset)
     nonproduct_segments: frozenset[str] = field(default_factory=frozenset)
-    # Network-egress tier from `.agentsec/config.json` `{"network": {"tier": 0|1|2}}` — see
-    # `net.resolve_tier` (CLI/env/DO_NOT_TRACK override this). None = unset (→ default 0).
+    # `.agentsec/config.json` `{"network": {"tier": 0|1|2}}`, parsed for DISCLOSURE only: it never
+    # sets the egress tier, because the scanned repo must not raise it (#1213). The CLI notes an
+    # ignored request (`cli._note_ignored_repo_tier`). None = unset.
     network_tier: int | None = None
 
 

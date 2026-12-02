@@ -14,7 +14,8 @@ the FastAPI route helpers), the per-route bare-factory matchers `PER_ROUTE_AUTH_
 `PER_ROUTE_PRIV_FACTORY` (read only through `route_deps_carry_auth`, never block-wide), plus the
 shared LLM call-site matcher `LLM_CALL` (after the auth signals) and the OpenAI/Anthropic SDK
 `create` shape `LLM_SDK_CREATE` beside it, which only nominates a candidate: confirm one with
-`is_llm_sdk_create_call`.
+`is_llm_sdk_create_call`. For compose, `HEADLESS_AGENT_RES` (headless coding-agent invocations) and
+`AGENT_RUNNER_IMAGES` (CI-runner and agent-sandbox images) back `compose_service_runs_untrusted_code`.
 
 The index is generated from each helper's own docstring by
 `python scripts/gen_guard_helpers_index.py --write`; `tests/test_guard_helpers_index.py` fails CI
@@ -49,8 +50,10 @@ Path classification (what to skip)
   is_llm_framework_repo            True if this repo IS the LLM framework library being developed (not an...
 
 Docker Compose
+  iter_compose_files               All Docker Compose files under `root`: `compose.yaml`/`compose.yml`...
   is_compose_interpolation_only    True if `value` carries no literal baked into the compose file: a bare...
   iter_compose_services            Yield `(service_name, start_line, body_lines)` for each top-level...
+  compose_service_runs_untrusted_code Why a compose service (one `iter_compose_services` body) executes code...
 
 SQL text
   opens_sql_escape_string          True if the `'` at `quote_i` opens a Postgres `E'…'` escape string.
@@ -162,7 +165,7 @@ from typing import Literal, NamedTuple
 
 from agentsec.astutil import parse_cache_run, safe_ast_parse
 from agentsec.checkmeta import UNDECLARED_AREA, Tier
-from agentsec.detect import NONPRODUCT_DIR_ALT, StackProfile
+from agentsec.detect import NONPRODUCT_DIR_ALT, StackProfile, is_compose_file
 from agentsec.findings import Finding
 from agentsec.walk import walk_files
 
@@ -965,6 +968,15 @@ _COMPOSE_VAR_REF = re.compile(
 
 
 # === helpers: Docker Compose ================================================================================
+def iter_compose_files(root: Path) -> list[Path]:
+    """All Docker Compose files under `root`: `compose.yaml`/`compose.yml`, every
+    `docker-compose*.yml`/`.yaml`, and the other `compose.*`/`compose-*` names when the file has a
+    top-level `services:` key (`detect.is_compose_file`, the same test the `docker` feature uses).
+    Honors the shared walk excludes. Use this, never a `docker-compose*` glob: the glob missed the
+    Compose spec's preferred name (#1195)."""
+    return [f for f in walk_files(root) if is_compose_file(f)]
+
+
 def is_compose_interpolation_only(value: str) -> bool:
     """True if `value` carries no literal baked into the compose file: a bare `$VAR`/`${VAR}`
     reference, an empty-fallback default (`${VAR:-}`/`${VAR-}`), or an error-message form
@@ -7214,3 +7226,142 @@ def iter_compose_services(
         out.append((name, start, body))
         i = j
     return out
+
+
+# Headless coding-agent invocations: an agent CLI run non-interactively (`claude -p`, `codex exec`,
+# `gemini --yolo`, ...), the agent GitHub Actions, and the approval-bypass flags. Moved here from
+# `agent_headless_trust_surface` so `compose_service_runs_untrusted_code` reads a container's
+# `command:` with the same list rather than a copy that drifts.
+# The agent name must be its own command word: `(?<![\w.-])` and `(?![\w./-])`, not `\b`, which
+# took `-` and `/` as boundaries and read `claude-code-router start -p 3456` (`-p` is its port),
+# `aider-docs build --yes` and `litellm --model gemini/gemini-pro -p 4000` as headless agents
+# (#1197 review). The npm/pip package names that run the same CLI (`npx @anthropic-ai/claude-code`,
+# `npx @google/gemini-cli`, ...) and a Windows `.exe`/`.cmd`/`.bat` suffix are allowed explicitly, so the
+# tighter boundary does not drop the usual CI invocation.
+HEADLESS_AGENT_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?<![\w.-])claude(?:-code)?(?:\.(?:exe|cmd|bat))?(?![\w./-])[^\n|&;]*?(?:\s-p\b|--print\b|--dangerously-skip-permissions\b|--permission-mode[= ]+bypassPermissions)", re.I),
+    re.compile(r"\banthropics/claude-code(?:-base)?-action\b", re.I),
+    re.compile(r"(?<![\w.-])gemini(?:-cli)?(?:\.(?:exe|cmd|bat))?(?![\w./-])[^\n|&;]*?(?:\s-p\b|--yolo\b|--approval-mode[= ]+yolo|-y\b)", re.I),
+    re.compile(r"\b(?:google-github-actions/run-gemini-cli|google-gemini/[\w.-]*gemini[\w.-]*action)\b", re.I),
+    re.compile(r"(?<![\w.-])qwen(?:-code)?(?:\.(?:exe|cmd|bat))?(?![\w./-])[^\n|&;]*?\s-p\b", re.I),
+    re.compile(r"(?<![\w.-])cursor-agent(?:\.(?:exe|cmd|bat))?(?![\w./-])[^\n|&;]*?(?:\s-p\b|--print\b)", re.I),
+    re.compile(r"(?<![\w.-])aider(?:\.(?:exe|cmd|bat))?(?![\w./-])[^\n|&;]*?(?:--yes\b|--yolo\b)", re.I),
+    re.compile(r"(?<![\w.-])codex(?:\.(?:exe|cmd|bat))?(?![\w./-])[^\n|&;]*?(?:\bexec\b|--full-auto\b|--dangerously-bypass-approvals(?:-and-sandbox)?\b)", re.I),
+    re.compile(r"\bopenai/codex-action\b", re.I),
+    re.compile(r"(?<![\w.-])opencode(?:-ai)?(?:\.(?:exe|cmd|bat))?(?![\w./-])[^\n|&;]*?\brun\b", re.I),
+    re.compile(r"--dangerously-skip-permissions\b|--dangerously-bypass-approvals(?:-and-sandbox)?\b", re.I),
+)
+
+# Container images whose job is to execute code they did not ship: CI runners and agent sandboxes.
+# Repository paths with the registry host, tag and digest removed. Curated, not exhaustive; each one
+# was checked to exist on its registry on 2026-11-20 (Docker Hub, or ghcr.io where named). Extend it
+# from field data, and say where the image is published in the commit.
+AGENT_RUNNER_IMAGES: frozenset[str] = frozenset({
+    "actions/actions-runner",         # ghcr.io, GitHub Actions Runner Controller's runner image
+    "summerwind/actions-runner",      # Docker Hub, the legacy ARC runner
+    "myoung34/github-runner",         # Docker Hub, self-hosted GitHub Actions runner
+    "gitlab/gitlab-runner",           # Docker Hub
+    "gitea/act_runner",               # Docker Hub, Gitea Actions runner
+    "woodpeckerci/woodpecker-agent",  # Docker Hub
+    "drone/drone-runner-docker",      # Docker Hub
+    "buildkite/agent",                # Docker Hub
+    "jenkins/inbound-agent",          # Docker Hub
+    "all-hands-ai/runtime",           # ghcr.io, the OpenHands sandbox runtime (pre-rename org)
+    "openhands/runtime",              # ghcr.io, the OpenHands sandbox runtime
+})
+# The explicit opt-in: `labels: {agentsec.runner: "true"}` (or the list form `agentsec.runner=true`).
+# The key may be quoted; it must be the label's own key, not text inside another label (`desc: "set
+# agentsec.runner: true"`, `com.example.agentsec.runner=true`).
+_RUNNER_LABEL = re.compile(r"""^\s*(?:-\s*)?["']?agentsec\.runner["']?\s*[:=]\s*["']?true["']?\s*$""", re.I)
+_RUNNER_LABEL_FLOW = re.compile(
+    r"""(?:^|[\[{,])\s*["']?agentsec\.runner["']?\s*[:=]\s*["']?true["']?\s*(?=[\]},]|$)""", re.I
+)
+_SERVICE_KEY = re.compile(r"""^(?P<indent>\s*)["']?(?P<key>[A-Za-z0-9_.-]+)["']?\s*:(?P<value>.*)$""")
+# `image: ${RUNNER_IMAGE:-myoung34/github-runner:latest}`: the default is the image that runs when
+# the variable is unset, so it is the one to read.
+_IMAGE_VAR_DEFAULT = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*:?-(?P<default>[^}]*)\}$")
+# The headless-agent patterns carry a lazy `[^\n|&;]*?`, and a block-list `command:` is joined into
+# one string, so an uncapped scan is quadratic in the list (measured 7.1s at 8,000 items). A real
+# agent invocation is far shorter; one buried past this many characters is a documented miss.
+_MAX_AGENT_COMMAND_CHARS = 4096
+
+
+def _image_repository(ref: str) -> str:
+    """`ghcr.io/actions/actions-runner:2.321.0@sha256:...` -> `actions/actions-runner`: the digest,
+    the tag and a registry host (a first segment holding `.` or `:`, or `localhost`) removed, plus
+    Docker Hub's implicit `library/`. Lowercased. A `${VAR:-image}` / `${VAR-image}` reference
+    reads as its default."""
+    ref = ref.strip().strip("\"'")
+    if m := _IMAGE_VAR_DEFAULT.match(ref):
+        ref = m.group("default").strip()
+    ref = ref.split("@", 1)[0].lower()
+    parts = ref.split("/")
+    if len(parts) > 1 and ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
+        parts = parts[1:]
+    parts[-1] = parts[-1].split(":", 1)[0]
+    if len(parts) == 2 and parts[0] == "library":
+        parts = parts[1:]
+    return "/".join(parts)
+
+
+def _service_keys(body_lines: list[tuple[int, str]]) -> dict[str, list[str]]:
+    """A compose service's DIRECT keys -> their text: the inline value plus every deeper line under
+    the key (a block list or mapping), comments stripped. Keys nested further down (`build:`'s own
+    `labels:`, `healthcheck:`'s `test:`) are not direct keys and are not returned."""
+    keys: dict[str, list[str]] = {}
+    child_indent: int | None = None
+    current: str | None = None
+    for _lineno, raw in body_lines[1:]:
+        line = strip_hash_comments(raw).rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if child_indent is None:
+            child_indent = indent
+        if indent == child_indent and not line.lstrip().startswith("-"):
+            m = _SERVICE_KEY.match(line)
+            current = m.group("key").lower() if m else None
+            if current is not None and m is not None:
+                keys.setdefault(current, []).append(m.group("value").strip())
+        elif current is not None:
+            # Deeper lines, and a block list written at the key's own indent (`command:` then
+            # `- claude` at the same column, which YAML allows), both belong to the current key.
+            keys[current].append(line.strip())
+    return keys
+
+
+def compose_service_runs_untrusted_code(body_lines: list[tuple[int, str]]) -> str | None:
+    """Why a compose service (one `iter_compose_services` body) executes code it did not ship, or
+    `None`. The agent-runner marker that the runtime-posture rules gate on (#1195): an explicit
+    `agentsec.runner: "true"` label, an image in `AGENT_RUNNER_IMAGES`, or a `command:`/`entrypoint:`
+    that runs a headless coding agent (`HEADLESS_AGENT_RES`). Conservative on purpose: an LLM app, a
+    docker-socket mount or `privileged: true` is not a runner by itself. Commented-out lines never
+    count. Total: never raises.
+
+    A lower bound, not a parser: it does not see a flow-mapping service (`r: {image: ...}`), an
+    image or command inherited through a YAML anchor, `<<:` merge or `extends:`, an image named
+    through interpolation (`${REG}/gitlab/gitlab-runner`; a `${VAR:-image}` default is read), a
+    `build:` service whose Dockerfile starts `FROM` a runner image, or an agent invocation past the
+    first 4,096 characters of a `command:`. A rule gated on it stays silent on those. A list-form
+    `command:` is read joined into one line, so a flag from a later element can complete an agent
+    match (`[claude, --version, "ping -p"]` reads as runner)."""
+    keys = _service_keys(body_lines)
+    labels = keys.get("labels", [])
+    inline = labels[0] if labels else ""
+    # A flow collection (`[...]`/`{...}`) may be spread over several lines; read it whole. A block
+    # list or mapping is read line by line, so text inside one label never reads as the key.
+    flow = " ".join(labels) if inline.startswith(("[", "{")) else inline
+    if _RUNNER_LABEL_FLOW.search(flow) or any(_RUNNER_LABEL.match(v) for v in labels[1:]):
+        return 'label agentsec.runner: "true"'
+    for value in keys.get("image", [])[:1]:
+        repo = _image_repository(value)
+        if repo in AGENT_RUNNER_IMAGES:
+            return f"runner image {repo}"
+    for key in ("command", "entrypoint"):
+        text = " ".join(keys.get(key, []))[:_MAX_AGENT_COMMAND_CHARS]
+        text = re.sub(r"""[\[\]",']|(?:^|\s)-\s""", " ", text)
+        for rx in HEADLESS_AGENT_RES:
+            hit = rx.search(text)
+            if hit:
+                return f"headless agent {key} ({hit.group(0).strip()})"
+    return None

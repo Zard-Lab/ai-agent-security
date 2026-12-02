@@ -34,8 +34,8 @@ from .base import (
     CanaryPlant,
     Guard,
     is_dev_compose_file,
+    iter_compose_files,
     iter_compose_services,
-    iter_files_named,
     pragma_present,
     read,
     rel,
@@ -81,7 +81,7 @@ class ComposeTmpfsInsecureOptionsGuard(Guard):
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:  # noqa: ARG002
         out: list[Finding] = []
-        for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml"):
+        for f in iter_compose_files(root):
             if is_dev_compose_file(f.name):
                 continue
             text = read(f)

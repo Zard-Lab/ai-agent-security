@@ -13,8 +13,11 @@ additional `trivy image` invocation, merged into the same `Results` the `fs` sca
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +45,14 @@ _IMAGE_REF_FROM_ARTIFACT = re.compile(r"`([^`]+)`")
 # `parse()` to read, so it round-trips through that one `json.dumps()`/`json.loads()` pair like any
 # other key, a plain bool value, nothing fragile about it.
 _IMAGE_SCAN_MARKER = "_agentsec_image_scan"
+
+# Operator trivy settings forwarded into the scanner's allowlisted environment (#1214): configuration
+# only, no credentials. See the comment in `TrivyRunner.invoke`.
+_TRIVY_FORWARDED_CONFIG = frozenset({
+    "TRIVY_CACHE_DIR", "TRIVY_CACHE_BACKEND", "TRIVY_DB_REPOSITORY", "TRIVY_JAVA_DB_REPOSITORY",
+    "TRIVY_CHECKS_BUNDLE_REPOSITORY", "TRIVY_OFFLINE_SCAN", "TRIVY_SKIP_DB_UPDATE",
+    "TRIVY_SKIP_JAVA_DB_UPDATE", "TRIVY_SKIP_CHECK_UPDATE", "TRIVY_TIMEOUT",
+})
 
 
 def _image_refs(profile: StackProfile) -> list[str]:
@@ -85,23 +96,50 @@ class TrivyRunner(Runner):
         return True
 
     def invoke(self, root: Path, profile: StackProfile) -> str:
+        # Pin trivy's config to an empty file agentsec owns (#1218). Without `--config`, trivy loads
+        # `./trivy.yaml` from its cwd, which is the scanned repo, so the repo controls every option the
+        # argv does not set: a one-line `output: ../x` sent the report outside the tree and left stdout
+        # empty, which read as a clean scan. Measured on trivy 0.73.0: an empty `--config` file stops
+        # the repo file loading even with cwd at the repo, and is accepted as a valid config.
+        # cwd deliberately stays at the repo: trivy reads `.trivyignore` from its cwd (also measured),
+        # and moving it would silently void a user's own ignore file.
+        fd, config = tempfile.mkstemp(prefix="agentsec-trivy-", suffix=".yaml")
+        os.close(fd)
+        try:
+            return self._invoke(root, profile, config)
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(config)
+
+    def _invoke(self, root: Path, profile: StackProfile, config: str) -> str:
         # Suppress Trivy's own egress (version-check ping + telemetry) via env vars,
         # not CLI flags: an older Trivy ignores an unknown TRIVY_* var, whereas an
         # unknown flag would make it exit non-zero and drop all output. The vuln-DB
         # fetch remains — it's inherent to CVE scanning and is the user's opt-in.
-        env = {"TRIVY_SKIP_VERSION_CHECK": "true", "TRIVY_DISABLE_TELEMETRY": "true"}
+        # The scanner env allowlist (#1214) withholds the operator's environment. Their trivy
+        # CONFIGURATION (cache, DB mirrors, offline mode) is forwarded by name; never the whole `TRIVY_`
+        # prefix, because `trivy image <ref>` talks to a registry the scanned repo's Dockerfile names and
+        # `TRIVY_USERNAME`/`TRIVY_PASSWORD`/`TRIVY_REGISTRY_TOKEN` would go with it (#1223 review M1).
+        # The two no-egress switches then override whatever the shell said.
+        env = {k: v for k, v in os.environ.items() if k.upper() in _TRIVY_FORWARDED_CONFIG}
+        env.update({"TRIVY_SKIP_VERSION_CHECK": "true", "TRIVY_DISABLE_TELEMETRY": "true"})
         # `--skip-dirs` keeps the recursive `fs` walk out of vendored/generated trees. `secret` +
         # `misconfig` run over the whole walk, so without this trivy anchors findings INSIDE a
         # gitignored `.venv` under the scan root — the same mis-attribution #860 fixes for bandit.
         # The lock/requirements files that carry the authoritative dependency signal live in the
         # user's tree and are NOT skipped (measured), so `vuln` coverage of the real deps is intact.
         _, fs_out, _ = exec_capture_or_raise(
-            ["trivy", "fs", "--quiet", "--format", "json", "--scanners", "vuln,secret,misconfig",
-             *trivy_skip_dirs_args(), str(root)],
+            ["trivy", "fs", "--quiet", "--format", "json", "--config", config,
+             "--scanners", "vuln,secret,misconfig", *trivy_skip_dirs_args(), str(root)],
             cwd=root,
             timeout=600,
             env_extra=env,
         )
+        if not fs_out.strip():
+            # A clean trivy scan still prints a JSON report (SchemaVersion, Results), so exit 0 with
+            # nothing on stdout means the report went somewhere else or trivy died quietly. Never
+            # read that as zero findings (#1218).
+            self.note_partial_failure("fs scan: trivy exited 0 but printed no report")
         try:
             fs_data: Any = json.loads(fs_out) if fs_out else {}
         except json.JSONDecodeError as e:
@@ -125,13 +163,17 @@ class TrivyRunner(Runner):
                     # `--` marks the end of options so `ref` is never read as a flag by trivy's
                     # own Cobra-based parser, even if `_image_refs()`'s own `-`-prefix rejection
                     # were ever bypassed (#684 review, Medium 3 — belt-and-braces).
-                    ["trivy", "image", "--image-src", "remote", "--quiet", "--format", "json", "--", ref],
+                    ["trivy", "image", "--image-src", "remote", "--quiet", "--format", "json",
+                     "--config", config, "--", ref],
                     cwd=root,
                     timeout=300,
                     env_extra=env,
                 )
             except ScannerExecError as e:
                 self.note_partial_failure(f"{ref}: {e}")
+                continue
+            if not img_out.strip():
+                self.note_partial_failure(f"{ref}: trivy exited 0 but printed no report")
                 continue
             try:
                 img_data: Any = json.loads(img_out) if img_out else {}

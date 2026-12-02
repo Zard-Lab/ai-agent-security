@@ -166,6 +166,26 @@ renders it `✓ <installed> (pinned <pin>)`, ahead rather than stale, and does n
 - **Node tools** (node-audit, eslint, react-doctor) need a Node toolchain (`npm` / `npx`), so `pip` can't
   help there either. Without one they degrade to *skipped*, like any other missing scanner.
 
+**Scanners that run your repo's own code are opt-in.** eslint runs the project's own ESLint, which
+loads the project's config and every plugin it names, and react-doctor loads the repo's
+`doctor.config.*` and config plugins. Both execute code from the repo being audited, with your
+environment, so agentsec skips them unless you pass `--allow-repo-code` (or set
+`AGENTSEC_ALLOW_REPO_CODE=1`; the GitHub Action input is `allow-repo-code: true`). The report lists them
+under *Scanners skipped (they run the scanned repo's own code)* so the gap is never silent. Opt in only
+for repos whose authors you trust as much as yourself; a repo's own `.agentsec/config.json` cannot opt in.
+
+**Scanners see only part of your environment.** agentsec runs each external scanner with an allowlisted
+environment: `PATH`, `HOME`, temp and locale settings, proxy and CA-bundle variables, and the Windows
+system variables, plus a few named per scanner (scorecard's `GITHUB_TOKEN`/`GITHUB_AUTH_TOKEN`, pip-audit's
+`PIP_INDEX_URL`/`PIP_EXTRA_INDEX_URL`/`PIP_CERT`/`PIP_TRUSTED_HOST`, trivy's cache, DB-mirror and
+offline settings such as `TRIVY_CACHE_DIR` and `TRIVY_DB_REPOSITORY` but never its registry credentials,
+eslint's `ESLINT_USE_FLAT_CONFIG`). An index URL with `user:password@` in it does reach pip-audit, which
+sends it to that index: you chose the index, so that is intended. Tokens, cloud credentials, `npm_config_*` and `NPM_TOKEN` are not passed on, so a
+scanned repo's config cannot interpolate them into a request: npm sends an unset `${NPM_TOKEN}` as that
+literal text (measured on npm 11). The same applies to a private registry set up in your own `~/.npmrc`
+with `${NPM_TOKEN}`: authentication fails, and node-audit is listed under *Scanners that errored* rather
+than reporting a clean audit.
+
 **Network tiers.** bandit runs fully offline (Tier 0). semgrep also runs at Tier 0, but loads only its
 local LLM/agent rule pack: the OSS registry packs (`p/python`, `p/owasp-top-ten`, `p/secrets`) are a
 network fetch gated behind `--network tier1`, so a host that can never reach Tier 1 gets no general
@@ -174,6 +194,11 @@ at Tier 0). pip-audit is a live-advisory scanner too: skipped at Tier 0, it need
 OSV. So on a truly air-gapped host, expect full offline SAST from bandit plus semgrep's local pack, with
 the registry packs and pip-audit no-ops until they have advisory network. See the Tier-0 note in
 the maintainers' onboarding notes for the full offline story.
+
+Only the operator sets the tier: `--network tierN`, `AGENTSEC_NETWORK=tierN`, or `DO_NOT_TRACK=1` (forces
+Tier 0). A `network.tier` in the scanned repo's own `.agentsec/config.json` is ignored, with a one-line
+note on stderr, because the repo being audited is often written by someone you trust less than yourself
+(a pull-request author in CI) and the tier decides which scanners run and what leaves the machine.
 
 ## 2. How it works (the mental model)
 
@@ -298,7 +323,7 @@ agentsec trifecta .
 
 ## 8. `coverage` — checklist score card
 
-The machine-readable security checklist (616 items, versioned + sha-stamped into every report) rendered as
+The machine-readable security checklist (617 items, versioned + sha-stamped into every report) rendered as
 a per-section score card for your detected stack, plus your remaining manual to-do list.
 
 ```bash
@@ -705,6 +730,7 @@ Three ways, smallest to largest:
    | `fail-on` | `high` | lowest severity that fails the gate: `critical`, `high` or `medium` |
    | `mode` | `gate` | `gate` fails the job when the gate trips; `advisory` reports, warns and passes |
    | `scanners` | `deterministic` | `deterministic` (guards plus installed static scanners, reproducible), `guards-only`, or `all` |
+   | `allow-repo-code` | `false` | `true` also runs eslint and react-doctor, which execute the scanned repo's own code with the job's environment; on `pull_request` that is the PR author's code (`--allow-repo-code`) |
    | `baseline` | empty | exception registry (`--baseline`); empty uses the CLI default |
    | `baseline-snapshot` | empty | a saved snapshot (`agentsec audit --save-snapshot`): only findings new since it fail the gate or get annotated |
    | `exclude` | empty | path patterns to drop, one per line (`--exclude`) |

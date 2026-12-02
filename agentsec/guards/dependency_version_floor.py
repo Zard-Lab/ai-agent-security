@@ -571,7 +571,7 @@ class DependencyVersionFloorGuard(Guard):
 
     def applies(self, profile: StackProfile) -> bool:
         # `profile.has_docker` (detect.py) is true only for a file named exactly `Dockerfile` or
-        # `docker-compose*`. `docker_base_images` is populated by a separate, broader walk that
+        # a Compose file (`detect.is_compose_file`). `docker_base_images` is populated by a separate, broader walk that
         # also reads `Dockerfile.<x>`/`*.dockerfile` (detect.py's artifact-layer Go-evidence scan),
         # so a repo whose only Dockerfile is e.g. `Dockerfile.prod` or `worker.Dockerfile` can have
         # a non-empty `docker_base_images` while `has_docker` stays False — this guard would then

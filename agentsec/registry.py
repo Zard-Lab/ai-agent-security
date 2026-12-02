@@ -297,6 +297,7 @@ from agentsec.guards.jwt_alg import JwtAlgGuard
 from agentsec.guards.jwt_claims_validated import JwtClaimsValidatedGuard
 from agentsec.guards.jwt_exp_too_long import JwtExpTooLongGuard
 from agentsec.guards.jwt_key_source_allowlist import JwtKeySourceAllowlistGuard
+from agentsec.guards.jwt_token_kind_confusion import JwtTokenKindConfusionGuard
 from agentsec.guards.k8s_allow_privilege_escalation import K8sAllowPrivilegeEscalationGuard
 from agentsec.guards.k8s_automount_serviceaccount_token import K8sAutomountServiceaccountTokenGuard
 from agentsec.guards.k8s_credential_env_literal import K8sCredentialEnvLiteralGuard
@@ -731,6 +732,7 @@ ALL_GUARDS: list[Guard] = [
     JwtClaimsValidatedGuard(),
     JwtExpTooLongGuard(),
     JwtKeySourceAllowlistGuard(),
+    JwtTokenKindConfusionGuard(),
     K8sCredentialEnvLiteralGuard(),
     K8sPrivilegedContainerGuard(),
     K8sHostNamespaceSharingGuard(),

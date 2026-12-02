@@ -42,7 +42,7 @@ runtime-directory descent tier not reproduced here (documented as a known gap be
 ## Detection design
 
 1. `applies()` gate — `"docker" in profile.features`.
-2. Scans every `docker-compose*.yml`/`.yaml` file via `iter_files_named`, skipping
+2. Scans every Docker Compose file (`compose.yaml` included) via `iter_compose_files`, skipping
    `is_dev_compose_file` files.
 3. Uses `iter_compose_services()` + an indent-tracked `volumes:` walk, same shape as
    `compose-writable-host-root-mount`. Imports and reuses that guard's

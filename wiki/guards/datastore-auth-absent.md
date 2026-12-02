@@ -49,7 +49,7 @@ A 9_Agent_SaaS-shaped app routinely adds Redis (rate-limit / session / agent-mem
 
 1. **applies()** — `"docker" in profile.features` (there is no `redis`/`mongo` feature in `detect.py`;
    `docker` is the same gate `compose-db-port-exposed` uses).
-2. **Files scanned** — `iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml")`.
+2. **Files scanned** — `iter_compose_files(root)` (every Compose file, `compose.yaml` included).
 3. **Parse** — `_iter_services()` is a stdlib line parser (PyYAML is dev-only). It finds the top-level
    `services:` key, takes the first service header's indent as the service-indent, and groups each
    `name:` header with the lines beneath it until the next same-indent header or a dedent out of

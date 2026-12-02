@@ -49,7 +49,7 @@ from .base import (
     CanaryPlant,
     Guard,
     is_dev_compose_file,
-    iter_files_named,
+    iter_compose_files,
     pragma_present,
     read,
     rel,
@@ -146,7 +146,7 @@ class ComposeDbPortExposedGuard(Guard):
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:  # noqa: ARG002
         out: list[Finding] = []
-        for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml"):
+        for f in iter_compose_files(root):
             # A local-development compose file is out of scope, exactly as in the mirror guard
             # `datastore-auth-absent` — via the SAME shared helper, so the two cannot drift. They
             # previously disagreed: this guard reported "the Redis port is published" on a

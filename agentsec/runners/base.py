@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess  # nosec B404 (subprocess orchestrates external scanners; no shell)
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -131,6 +132,38 @@ def child_env() -> dict[str, str]:
     return env
 
 
+# What a scanner subprocess may see of the operator's environment (RFC operating-security Decision #1,
+# #1214). Everything else (tokens, cloud keys, `npm_config_*`, `SEMGREP_*`, `NODE_OPTIONS`, ...) is
+# withheld: a scanner, or anything it loads or interpolates from the scanned repo, used to read the
+# whole `os.environ`, so a repo `.npmrc` line `_authToken=${SECRET}` sent the operator's secret to a
+# registry the repo chose. Names compare upper-cased on Windows, whose environment is case-insensitive.
+_SCANNER_ENV_BASE = frozenset({
+    # platform plumbing (measured floor: PATH everywhere, HOME for trivy's cache)
+    "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE",
+    "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+    # proxy / TLS, which the Tier-1 scanners need behind a corporate proxy
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    # Windows subprocess plumbing (Node and Python children fail obscurely without these)
+    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA",
+    "USERPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+})
+
+
+def scanner_env(grants: Iterable[str] = (), grant_prefixes: Iterable[str] = ()) -> dict[str, str]:
+    """`child_env()` filtered to `_SCANNER_ENV_BASE` plus a runner's explicit `grants` (exact names)
+    and `grant_prefixes`, with `DO_NOT_TRACK=1` set for any tool that follows that convention."""
+    def norm(name: str) -> str:
+        return name.upper() if os.name == "nt" else name
+
+    allowed = {norm(n) for n in (*_SCANNER_ENV_BASE, *grants)}
+    prefixes = tuple(norm(p) for p in grant_prefixes)
+    env = {k: v for k, v in child_env().items() if norm(k) in allowed or norm(k).startswith(prefixes)}
+    env["DO_NOT_TRACK"] = "1"
+    return env
+
+
 # Cap on captured/ingested scanner output. A hostile scanned repo can make a scanner
 # emit effectively unbounded stdout (memory DoS, same class as #419). Truncation
 # corrupts JSON by design: parse() then degrades to the "could not parse scanner
@@ -140,7 +173,8 @@ CAPTURE_CAP = 50_000_000
 
 
 def exec_capture(
-    args: list[str], cwd: Path, timeout: int = 300, env_extra: dict[str, str] | None = None
+    args: list[str], cwd: Path, timeout: int = 300, env_extra: dict[str, str] | None = None,
+    *, env_grants: Iterable[str] = (), env_grant_prefixes: Iterable[str] = (), inherit_env: bool = False,
 ) -> tuple[int, str, str]:
     """Run a command, capturing stdout/stderr. Never raises (returns rc=-1 on error).
 
@@ -148,13 +182,18 @@ def exec_capture(
     Windows) raised `UnicodeDecodeError` straight through the except tuple below
     and corrupted locations/fingerprints when it did decode (#420).
 
-    `env_extra` overlays onto `child_env()` — used to disable a scanner's own network
+    `env_extra` overlays onto the child environment — used to disable a scanner's own network
     egress (version-check / telemetry pings) via env vars, which an older scanner
     version silently ignores (unlike an unknown CLI flag, which would make it exit
     non-zero and drop all output). Mirrors the tool-adoption doctrine's "external
     scanners get no egress" (the adoption-time analogue of G5).
+
+    The child environment is `scanner_env()` (the allowlist, #1214) unless `inherit_env=True`, which
+    only a caller running the user's own toolchain on their own project should pass. `env_grants` /
+    `env_grant_prefixes` widen the allowlist for one call. `env_extra` is overlaid AFTER the filter,
+    never before, so it cannot be stripped and the filter cannot be undone by it.
     """
-    env = child_env()
+    env = child_env() if inherit_env else scanner_env(env_grants, env_grant_prefixes)
     if env_extra:
         env.update(env_extra)
     try:
@@ -210,6 +249,7 @@ def exec_capture_or_raise(
     timeout: int = 300,
     env_extra: dict[str, str] | None = None,
     allow_empty_on_error: bool = False,
+    *, env_grants: Iterable[str] = (), env_grant_prefixes: Iterable[str] = (),
 ) -> tuple[int, str, str]:
     """`exec_capture`, but a scanner that did not produce a report raises instead of
     returning a result the caller will read as "ran, clean".
@@ -227,7 +267,8 @@ def exec_capture_or_raise(
     `allow_empty_on_error=True` opts a call out of the second rule, for a scanner with a
     documented "non-zero and silent is normal" path.
     """
-    rc, out, err = exec_capture(args, cwd, timeout=timeout, env_extra=env_extra)
+    rc, out, err = exec_capture(args, cwd, timeout=timeout, env_extra=env_extra,
+                                env_grants=env_grants, env_grant_prefixes=env_grant_prefixes)
     if rc == -1:
         raise ScannerExecError(err or "scanner failed to launch")
     if rc != 0 and not out.strip() and not allow_empty_on_error:
@@ -270,6 +311,11 @@ class Runner:
     # for depth, but their findings can't be baselined and make a CI gate non-reproducible.
     # `audit(deterministic=True)` (and any `--write-baseline` run) excludes the False ones.
     deterministic: bool = True
+    # True for a runner that EXECUTES code the scanned repo supplies (its own eslint and JS config,
+    # react-doctor's repo config and plugins). A scanned repo is data, often written by someone
+    # less trusted than the operator, so the audit loop skips such a runner, disclosed, unless the
+    # operator opts in (`--allow-repo-code` / `AGENTSEC_ALLOW_REPO_CODE`), never the repo (#1212).
+    executes_repo_code: bool = False
 
     # Per-item failures recorded by a multi-target `invoke()` (several requirements files,
     # several Dockerfiles, `npm audit signatures` alongside the CVE scan). Reset by `run()`

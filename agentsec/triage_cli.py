@@ -47,6 +47,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from agentsec.audit import REPO_CODE_SKIP_LABEL
 from agentsec.findings import location_matches, strip_line_suffix
 from agentsec.triage import (
     VERDICT_VALUES,
@@ -111,6 +112,8 @@ def source_lines(result: AuditResult, *, scanners_ran: bool) -> list[str]:
     if result.tools_offline_skipped:
         lines.append("  scanners skipped (offline — raise --network to enable): "
                      f"{', '.join(result.tools_offline_skipped)}")
+    if result.tools_repo_code_skipped:
+        lines.append(f"  {REPO_CODE_SKIP_LABEL.lower()}: {', '.join(result.tools_repo_code_skipped)}")
     for note in result.tools_reduced:
         lines.append(f"  reduced coverage: {note}")
     if result.tools_errored:
@@ -150,7 +153,7 @@ def run(args: argparse.Namespace) -> int:
     # set IS the audit set). `_resolve_network` reads every optional flag through getattr, so a
     # bare Namespace (the test double) is fine.
     from agentsec.audit import audit
-    from agentsec.cli import _ingest_findings, _resolve_network
+    from agentsec.cli import _allow_repo_code, _ingest_findings, _resolve_network
 
     repo = Path(args.repo)
     triage_path = Path(args.triage_file) if args.triage_file else repo / "agentsec-triage.json"
@@ -169,6 +172,7 @@ def run(args: argparse.Namespace) -> int:
         extra_findings=_ingest_findings(getattr(args, "ingest", None)),
         network_tier=tier,
         deterministic=bool(getattr(args, "deterministic", False)),
+        allow_repo_code=_allow_repo_code(args),
     )
     findings = result.findings
 

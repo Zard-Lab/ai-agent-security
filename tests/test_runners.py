@@ -247,7 +247,7 @@ def test_pip_audit_invoke_tolerates_null_dependencies(tmp_path: Path, monkeypatc
 
     (tmp_path / "requirements.txt").write_text("requests\n", encoding="utf-8")
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         return 0, '{"dependencies": null}', ""
 
     monkeypatch.setattr(pa_mod, "exec_capture_or_raise", fake_exec)
@@ -337,7 +337,7 @@ def test_gitleaks_invoke_unlinks_report_on_launch_failure(
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
-    def boom(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def boom(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         raise ScannerExecError("timed out")
 
     monkeypatch.setattr(gl_mod, "exec_capture_or_raise", boom)
@@ -357,7 +357,7 @@ def test_pip_audit_invoke_keeps_partial_results_when_one_file_fails(
     (tmp_path / "requirements.txt").write_text("a\n", encoding="utf-8")
     (tmp_path / "requirements-dev.txt").write_text("b\n", encoding="utf-8")
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         if "dev" in args[2]:
             raise ScannerExecError("timed out")
         return 0, '{"dependencies": [{"name": "a", "version": "1", "vulns": []}]}', ""
@@ -376,7 +376,7 @@ def test_pip_audit_invoke_raises_when_all_files_fail(
 
     (tmp_path / "requirements.txt").write_text("a\n", encoding="utf-8")
 
-    def boom(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def boom(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         raise ScannerExecError("timed out")
 
     monkeypatch.setattr(pa_mod, "exec_capture_or_raise", boom)
@@ -393,7 +393,7 @@ def test_hadolint_invoke_keeps_partial_results_when_one_dockerfile_fails(
     (tmp_path / "Dockerfile").write_text("FROM x\n", encoding="utf-8")
     (tmp_path / "Dockerfile.dev").write_text("FROM y\n", encoding="utf-8")
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         if args[-1].endswith(".dev"):
             raise ScannerExecError("timed out")
         return 0, '[{"code": "DL3006", "level": "warning", "file": "Dockerfile", "line": 1, "message": "m"}]', ""
@@ -413,7 +413,7 @@ def test_node_audit_invoke_keeps_cve_results_when_signatures_fails(
 
     cve_json = '{"vulnerabilities": {"lodash": {"severity": "high", "via": [{"title": "t"}]}}}'
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         if "signatures" in args:
             raise ScannerExecError("timed out")
         return 0, cve_json, ""
@@ -444,7 +444,7 @@ def test_trivy_invoke_disables_egress(tmp_path: Path, monkeypatch) -> None:  # t
 
     captured: dict[str, object] = {}
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         captured["env_extra"] = env_extra
         return 0, '{"Results": []}', ""
 
@@ -490,7 +490,7 @@ def test_trivy_invoke_scans_each_foreign_artifacts_image(tmp_path: Path, monkeyp
 
     calls: list[list[str]] = []
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         calls.append(args)
         if "image" in args:
             ref = args[-1]
@@ -525,7 +525,7 @@ def test_trivy_invoke_rejects_flag_injection_via_crafted_from_line(tmp_path: Pat
 
     calls: list[list[str]] = []
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         calls.append(args)
         return 0, json.dumps({"Results": [{"Target": "requirements.txt", "Vulnerabilities": []}]}), ""
 
@@ -543,7 +543,7 @@ def test_trivy_invoke_no_image_scan_without_foreign_artifacts(tmp_path: Path, mo
 
     calls: list[list[str]] = []
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         calls.append(args)
         return 0, '{"Results": []}', ""
 
@@ -558,7 +558,7 @@ def test_trivy_image_scan_failure_is_a_partial_failure_not_fatal(tmp_path: Path,
     import agentsec.runners.trivy as trivy_mod
     from agentsec.runners.base import ScannerExecError
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         if "image" in args:
             raise ScannerExecError("manifest unknown: image not found")
         return 0, json.dumps({"Results": [{"Target": "requirements.txt", "Vulnerabilities": [
@@ -584,7 +584,7 @@ def test_trivy_image_scan_finding_has_a_third_party_remediation(tmp_path: Path, 
     # giving them a distinct remediation + a `trivy-image/` rule prefix (review-tier signal).
     import agentsec.runners.trivy as trivy_mod
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         if "image" in args:
             return 0, json.dumps({"Results": [{"Target": "caddy:2.7", "Vulnerabilities": [
                 {"VulnerabilityID": "CVE-IMG", "PkgName": "stdlib", "InstalledVersion": "1.26.3",
@@ -628,7 +628,7 @@ def test_trivy_egress_disclosure_mentions_the_registry() -> None:
 
 
 def _fake_semgrep_exec(captured: dict, rc: int = 0, out: str = '{"results": []}', err: str = ""):  # type: ignore[no-untyped-def]
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         captured["args"] = args
         return rc, out, err
     return fake_exec
@@ -810,7 +810,7 @@ def test_scorecard_invoke_passes_repo_flag(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_AUTH_TOKEN", "x")
     captured: dict[str, object] = {}
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         captured["args"] = args
         return 0, _SCORECARD_RAW, ""
 
@@ -1081,7 +1081,7 @@ def test_trivy_invoke_skips_vendored_trees(tmp_path: Path, monkeypatch) -> None:
 
     captured: dict[str, list[str]] = {}
 
-    def fake_exec(args, cwd, timeout=300, env_extra=None):  # type: ignore[no-untyped-def]
+    def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         captured["args"] = args
         return 0, '{"Results": []}', ""
 

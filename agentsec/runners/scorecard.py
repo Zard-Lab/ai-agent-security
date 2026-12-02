@@ -13,7 +13,7 @@ Repo mode needs the GitHub API, so this mirrors `trivy`: `tier_required = 1`
 (scores drift as upstream repo metadata + the OSV DB change, so it is excluded
 from `--deterministic`/baseline runs). It reads a `GITHUB_AUTH_TOKEN` /
 `GITHUB_TOKEN` **from the user's environment** (agentsec never stores or emits
-it — `child_env()` inherits it into the child). It **skips cleanly** (returns
+it — `invoke()` grants exactly these two names through the scanner env allowlist, #1214). It **skips cleanly** (returns
 nothing) when the binary is absent, the checkout has no GitHub remote, or no
 token is present — an audit never fails because Scorecard couldn't run.
 
@@ -120,6 +120,7 @@ class ScorecardRunner(Runner):
             ["scorecard", f"--repo=github.com/{slug}", "--format=json", "--show-details"],
             cwd=root,
             timeout=600,
+            env_grants=("GITHUB_AUTH_TOKEN", "GITHUB_TOKEN"),  # scorecard --repo needs a token (#1214)
         )
         return out or ""
 

@@ -41,7 +41,7 @@ Sourced from compose-lint's `TmpfsInsecureOptionsRule` (`CL-0022`).
 ## Detection design
 
 1. `applies()` gate — `"docker" in profile.features`.
-2. Scans every `docker-compose*.yml`/`.yaml` file via `iter_files_named`, skipping
+2. Scans every Docker Compose file (`compose.yaml` included) via `iter_compose_files`, skipping
    `is_dev_compose_file` files.
 3. Uses `iter_compose_services()`, then handles both compose `tmpfs:` forms: a scalar
    single-line value (`tmpfs: /tmp:exec`) and a list of strings

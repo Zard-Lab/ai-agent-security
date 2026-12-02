@@ -40,7 +40,7 @@ Sourced from compose-lint's `LoggingDisabledRule` (`CL-0014`).
 ## Detection design
 
 1. `applies()` gate — `"docker" in profile.features`.
-2. Scans every `docker-compose*.yml`/`.yaml` file via `iter_files_named`, skipping
+2. Scans every Docker Compose file (`compose.yaml` included) via `iter_compose_files`, skipping
    `is_dev_compose_file` files.
 3. Uses `iter_compose_services()`, then a nested `logging:` block scan for
    `driver: none` (quoted or bare), indent-tracked the same way as the other block-keyed

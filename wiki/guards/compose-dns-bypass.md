@@ -47,8 +47,8 @@ services:
 ## Detection design
 
 1. **applies() gate** — `"docker" in profile.features` (set by `detect.py` for any Dockerfile /
-   `docker-compose*` file), like the sibling `compose-db-port-exposed`.
-2. **Files scanned** — `iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml")`.
+   Compose file, `compose.yaml` included), like the sibling `compose-db-port-exposed`.
+2. **Files scanned** — `iter_compose_files(root)` (every Compose file, `compose.yaml` included).
 3. **Parse** — `_parse_services()`, an indentation-aware scan of the `services:` map (no PyYAML —
    the house pattern, mirrors `compose_db_port_exposed._scan`). Inline `#` comments are stripped
    first (`strip_hash_comments`). Per service it records: `dns:` presence + the IPv4s it lists

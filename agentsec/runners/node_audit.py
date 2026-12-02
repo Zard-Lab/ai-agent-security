@@ -25,6 +25,24 @@ from .base import Runner, ScannerExecError, as_list, exec_capture_or_raise
 _SEP = "\n\x1e\n"
 
 
+def _json_error(out: str) -> str | None:
+    """The failure npm/pnpm report under `--json`, or None for a real report.
+
+    A failed audit (registry unreachable, auth refused, bad lockfile) still prints a JSON body on stdout
+    with rc 1, so `exec_capture_or_raise` does not raise and the body used to parse as zero advisories.
+    Measured on npm 11.19.0 with an unreachable registry: `{"message": "request to ... failed, reason:
+    getaddrinfo EAI_AGAIN ...", "error": {"summary": "", "detail": ""}}` (#1223 review M2)."""
+    try:
+        data: Any = json.loads(out) if out.strip() else None
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("error"), dict):
+        return None
+    err: dict[str, Any] = data["error"]
+    parts = [str(x) for x in (err.get("code"), err.get("summary"), data.get("message"), err.get("detail")) if x]
+    return "; ".join(parts)[:300] or "reported an error"
+
+
 class NodeAuditRunner(Runner):
     id = "node-audit"
     area = "Dependencies"
@@ -45,6 +63,8 @@ class NodeAuditRunner(Runner):
         fe = root / profile.frontend_dir if profile.frontend_dir else root
         tool = self.binary_name(profile)
         _, cve, _ = exec_capture_or_raise([tool, "audit", "--json"], cwd=fe)
+        if (why := _json_error(cve)) is not None:
+            raise ScannerExecError(f"{tool} audit: {why}")
         parts = [cve or "{}"]
         # `audit signatures` is npm-only; pnpm has no equivalent subcommand.
         if tool == "npm":
@@ -58,6 +78,9 @@ class NodeAuditRunner(Runner):
                 # typosquat check; swallowing its failure left the run indistinguishable from
                 # one where every signature verified (#432 review).
                 self.note_partial_failure(f"npm audit signatures: {e}")
+                sig = ""
+            if (why := _json_error(sig)) is not None:
+                self.note_partial_failure(f"npm audit signatures: {why}")
                 sig = ""
             if sig:
                 parts.append(sig)

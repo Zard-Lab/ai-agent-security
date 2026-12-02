@@ -33,12 +33,14 @@ class _FakeResult:
         *,
         tools_unavailable: list[str] | None = None,
         tools_offline_skipped: list[str] | None = None,
+        tools_repo_code_skipped: list[str] | None = None,
         tools_reduced: list[str] | None = None,
         tools_errored: list[str] | None = None,
     ) -> None:
         self.findings = findings
         self.tools_unavailable = tools_unavailable or []
         self.tools_offline_skipped = tools_offline_skipped or []
+        self.tools_repo_code_skipped = tools_repo_code_skipped or []
         self.tools_reduced = tools_reduced or []
         self.tools_errored = tools_errored or []
 

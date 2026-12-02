@@ -43,7 +43,11 @@ only check against a poisoned skill/config file.
    (CRITICAL): scans `.github/workflows/*.yml`/`.yaml` (YAML comments stripped) for a
    coding-agent CLI invoked with a flag/action that removes the interactive prompt
    (`claude -p`/`--dangerously-skip-permissions`, `gemini --yolo`, `codex exec`/`--full-auto`,
-   `aider --yes`, `cursor-agent`, first-party agent GitHub Actions, ...). The plain finding is
+   `aider --yes`, `cursor-agent -p`, first-party agent GitHub Actions, ...). The agent name must
+   be its own command word, so a tool named after one (`claude-code-router start -p 3456`,
+   `litellm --model gemini/gemini-pro -p 4000`) does not match, while the package-runner forms
+   (`npx @anthropic-ai/claude-code -p`, `npx @google/gemini-cli -p`) and a Windows `.exe`/`.cmd`/`.bat` suffix do
+   (`guards/base.py::HEADLESS_AGENT_RES`, tightened in #1197). The plain finding is
    MEDIUM and declared `surfacing`: it flags an architecture to confirm (the upstream
    `claude-code-action` workflow trips it on every adopting repo), not a proven bug, so it does
    not fail a default `--fail-on high` gate. Severity escalates to CRITICAL only when BOTH hold:
@@ -95,6 +99,10 @@ only check against a poisoned skill/config file.
 | `test_pragma_suppresses_findings` | Inline pragma silences it |
 | `test_agent_headless_trust_surface_pragma_quoted_in_a_string_does_not_suppress_yaml`, `test_agent_headless_trust_surface_pragma_in_a_run_block_shell_comment_suppresses`, `test_agent_headless_trust_surface_pragma_quoted_in_a_string_does_not_suppress_toml`, `test_agent_headless_trust_surface_pragma_comment_suppresses_toml` | A pragma quoted in a string literal or quoted scalar does not suppress; a real comment still opts the file out (#424 E6); a `#` shell comment inside a workflow `run: |` script still opts out |
 | `test_guard_applies_universally` | `applies()` is unconditionally `True` |
+| `test_headless_agent_package_forms_fire` | `npx @anthropic-ai/claude-code -p`, `npx @google/gemini-cli -p`, `claude -p` and `cursor-agent -p` still fire after the #1197 boundary change |
+| `test_tool_named_after_an_agent_does_not_fire` | `claude-code-router start -p 3456`, `litellm --model gemini/gemini-pro -p 4000` and a bare `echo cursor-agent` stay silent |
+| `test_narrowed_agent_boundary_still_fires` | The real headless forms of aider (`--yes-always`, `python -m aider`, `uvx --from aider-chat aider`), codex (`npx -y @openai/codex exec`, an absolute path), opencode (`npx opencode-ai@latest run`) and qwen (`npx @qwen-code/qwen-code -p`) still fire after the #1197 boundary change |
+| `test_hyphenated_tool_named_after_an_agent_does_not_fire` | A hyphenated tool named after an agent (`aider-lint`, `codex-mcp-server`, `opencode-server`, `qwen-agent`) stays silent; each fired under the old `\bname\b` boundary |
 
 ## Known bypasses
 

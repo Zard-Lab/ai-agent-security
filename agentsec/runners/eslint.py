@@ -8,6 +8,10 @@ everything else is reported at `info` so style lint doesn't trip the gate.
 
 Mirrors the donor's `frontend-eslint.yml`: `eslint . --format json`.
 
+**Opt-in only (#1212).** Running the project's own ESLint executes code the scanned repo supplies
+(the binary, its JS config and every plugin it loads), so the runner is `executes_repo_code` and the
+audit runs it only when the operator passes `--allow-repo-code` / `AGENTSEC_ALLOW_REPO_CODE=1`.
+
 **Precondition (#714).** This runner scans with the project's own ESLint, so it runs only
 when that ESLint can actually run: its binary resolves under `node_modules/.bin`, a config
 is discoverable, AND the installed major version accepts that config's vocabulary (eslint 9
@@ -43,9 +47,8 @@ _LEGACY_CONFIGS = (
 )
 _ESLINT_CONFIGS = _FLAT_CONFIGS + _LEGACY_CONFIGS
 # The deprecated escape hatch that still makes eslintrc valid on ESLint 9. Checking the
-# environment is exact rather than a guess: `exec_capture` builds the child env from
-# `child_env()`, which is `dict(os.environ)` plus a PATH append, so the scanner subprocess
-# sees precisely what we see here.
+# environment is exact rather than a guess: `invoke()` grants this one variable through the scanner
+# env allowlist (#1214), so the scanner subprocess sees precisely the value we read here.
 _FLAT_OPT_OUT = "ESLINT_USE_FLAT_CONFIG"
 # npm/pnpm/bun all write the shim under `node_modules/.bin`; Windows adds .cmd/.ps1 wrappers.
 _ESLINT_BINS = ("eslint", "eslint.cmd", "eslint.ps1")
@@ -129,6 +132,8 @@ class EslintRunner(Runner):
     area = "Web & browser"
     binary = "npx"  # node ships npx; binary_name() picks pnpm when present
     install_hint = "npm/pnpm + eslint in the project (e.g. eslint-plugin-security)"
+    # The project's own eslint binary, config and plugins all come from the scanned tree (#1212).
+    executes_repo_code = True
 
     def applies(self, profile: StackProfile) -> bool:
         return "frontend" in profile.features
@@ -182,7 +187,7 @@ class EslintRunner(Runner):
             if tool == "pnpm"
             else ["npx", "--no-install", "eslint", ".", "--format", "json"]
         )
-        _, out, _ = exec_capture_or_raise(args, cwd=fe)
+        _, out, _ = exec_capture_or_raise(args, cwd=fe, env_grants=(_FLAT_OPT_OUT,))
         return out or "[]"
 
     def parse(self, raw: str) -> list[Finding]:

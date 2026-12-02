@@ -83,8 +83,8 @@ ports:
    detected stack. Filtering happens inside `run()`.
 
 2. **Files scanned:**
-   - DKR012: `docker-compose*.yml`, `docker-compose*.yaml`, `Dockerfile*`, `*.dockerfile`
-   - DKR014: `docker-compose*.yml`, `docker-compose*.yaml` only (Dockerfiles have no ports section)
+   - DKR012: every Compose file (`iter_compose_files`), `Dockerfile*`, `*.dockerfile`
+   - DKR014: Compose files only (Dockerfiles have no ports section)
 
 3. **Patterns:**
    - DKR012 compose: Lines starting with `- ` (volume entries) that contain an AI keyword

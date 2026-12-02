@@ -92,3 +92,15 @@ def test_applies_gate() -> None:
     g = ComposeDangerousHostDeviceGuard()
     assert g.applies(mkprofile(Path("."), features={"docker"})) is True
     assert g.applies(mkprofile(Path("."), features=set())) is False
+
+
+@pytest.mark.parametrize("name", ["compose.yaml", "compose.yml", "compose.prod.yaml"])
+def test_compose_spec_file_names_fire(tmp_path: Path, name: str) -> None:
+    # #1195: `compose.yaml` is the Compose spec's preferred name; a `docker-compose*` glob missed it.
+    assert [f.rule for f in _run(tmp_path, _svc("    devices:\n      - /dev/sda:/dev/xvda\n"), name)] == [_RULE]
+
+
+@pytest.mark.parametrize("name", ["compose.dev.yaml", "docker-compose.dev.yml", "k8s-deploy.yaml"])
+def test_dev_and_non_compose_yaml_silent(tmp_path: Path, name: str) -> None:
+    # The widening must not pull in local-development compose files or YAML that is not compose.
+    assert _run(tmp_path, _svc("    devices:\n      - /dev/sda:/dev/xvda\n"), name) == []

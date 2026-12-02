@@ -43,7 +43,7 @@ pragmatic omission for a static guard.
 `NPM_CONFIG_` as equivalent to the matching kebab-case config key — `NPM_CONFIG_IGNORE_
 SCRIPTS=true` is functionally identical to `ignore-scripts=true` in `.npmrc`. This guard
 recognizes a truthy assignment (`true` or `1`, quoted or bare) in two places: a `.env`/
-`.env.*` file or a `docker-compose*.yml`/`.yaml` file (either suppresses the repo-level
+`.env.*` file or a Compose file (`iter_compose_files`; either suppresses the repo-level
 `.npmrc` finding — a compose service's `environment:` block, or a `.env` file compose
 loads for interpolation, governs the `npm install` that runs inside that container), and
 a CI workflow file's own text (suppresses that workflow's per-line CI finding — an `env:`
@@ -82,6 +82,7 @@ from .base import (
     CanaryPlant,
     Guard,
     comment_view,
+    iter_compose_files,
     iter_files,
     iter_files_named,
     join_dockerfile_continuations,
@@ -178,7 +179,7 @@ class NpmIgnoreScriptsGuard(Guard):
         for f in iter_files_named(root, ".env", ".env.*", respect_gitignore=False):
             if _NPM_CONFIG_ENV_TRUE.search(strip_hash_comments(read(f))):
                 return True
-        for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml"):
+        for f in iter_compose_files(root):
             if _NPM_CONFIG_ENV_TRUE.search(strip_hash_comments(read(f))):
                 return True
         return False

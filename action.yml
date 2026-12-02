@@ -37,6 +37,14 @@ inputs:
       guards-only (the dependency-free guards alone), or all (every installed scanner).
     required: false
     default: deterministic
+  allow-repo-code:
+    description: >-
+      true also runs the scanners that execute the scanned repo's own code (eslint with the project's
+      config and plugins, react-doctor with its repo config). On a pull_request run that is the PR's
+      code, with this job's environment, so leave it false unless you trust every author who can open
+      one. Maps to --allow-repo-code.
+    required: false
+    default: "false"
   baseline:
     description: Exception registry to apply (agentsec --baseline). Empty uses the CLI default.
     required: false
@@ -124,6 +132,7 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         MODE: ${{ inputs.mode }}
         SCANNERS: ${{ inputs.scanners }}
+        ALLOW_REPO_CODE: ${{ inputs.allow-repo-code }}
         BASELINE: ${{ inputs.baseline }}
         BASELINE_SNAPSHOT: ${{ inputs.baseline-snapshot }}
         EXCLUDE: ${{ inputs.exclude }}
@@ -145,6 +154,15 @@ runs:
         case "$MODE" in gate|advisory) ;; *) die "mode must be gate or advisory, got: $MODE" ;; esac
         case "$SCANNERS" in deterministic|guards-only|all) ;; *) die "scanners must be deterministic, guards-only or all, got: $SCANNERS" ;; esac
         case "$COVERAGE" in true|false) ;; *) die "coverage must be true or false, got: $COVERAGE" ;; esac
+        case "$ALLOW_REPO_CODE" in true|false) ;; *) die "allow-repo-code must be true or false, got: $ALLOW_REPO_CODE" ;; esac
+        # The opt-in runs the scanned repo's own code with this job's environment; on a PR run that is
+        # the PR author's code, so say so in the run log rather than only in the input's description.
+        if [ "$ALLOW_REPO_CODE" = true ]; then
+          case "${GITHUB_EVENT_NAME:-}" in
+            pull_request|pull_request_target)
+              echo "::warning title=agentsec action::allow-repo-code is on for a ${GITHUB_EVENT_NAME} run: eslint and react-doctor execute the pull request's code with this job's environment" ;;
+          esac
+        fi
         case "$UPLOAD_SARIF" in true|false) ;; *) die "upload-sarif must be true or false, got: $UPLOAD_SARIF" ;; esac
         [[ "$TOP" =~ ^[0-9]+$ ]] || die "top must be a whole number, got: $TOP"
         [[ "$ANNOTATIONS" =~ ^[0-9]+$ ]] || die "annotations must be a whole number, got: $ANNOTATIONS"
@@ -169,6 +187,7 @@ runs:
           deterministic) args+=(--deterministic) ;;
           guards-only) args+=(--guards-only) ;;
         esac
+        [ "$ALLOW_REPO_CODE" = true ] && args+=(--allow-repo-code)
         [ -n "$BASELINE" ] && args+=(--baseline "$BASELINE")
         [ -n "$BASELINE_SNAPSHOT" ] && args+=(--baseline-snapshot "$BASELINE_SNAPSHOT")
         while IFS= read -r pattern || [ -n "$pattern" ]; do

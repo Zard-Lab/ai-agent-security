@@ -36,7 +36,7 @@ The guard fires when a `package.json` is found at the repo root (indicating a No
 `.npmrc` either doesn't exist or doesn't contain `ignore-scripts=true` (spaced form included,
 see #423), and no `NPM_CONFIG_IGNORE_SCRIPTS` env-var equivalent is found either (see "The
 environment-variable form" below) — i.e. NONE of `.npmrc`, `.env`/`.env.*`, or
-`docker-compose*.yml`/`*.yaml` shows the setting enabled.
+any Compose file shows the setting enabled.
 
 It also scans CI workflow files for `npm install` or `npm ci` invocations that lack the
 `--ignore-scripts` flag, using the pattern:
@@ -140,7 +140,7 @@ the file, while the printed remediation said "on the same line".
 - `<root>/.npmrc` — checked for `ignore-scripts=true`
 - `<root>/.env` and `.env.*` (`respect_gitignore=False`) — checked for a truthy
   `NPM_CONFIG_IGNORE_SCRIPTS` (see below); suppresses the repo-level `.npmrc` finding
-- `<root>/docker-compose*.yml` and `*.yaml` — same env-var check, for a service's
+- every Compose file (`iter_compose_files`, `compose.yaml` included) — same env-var check, for a service's
   `environment:` block; also suppresses the repo-level `.npmrc` finding
 - `<root>/.github/workflows/*.yml` and `*.yaml` — scanned for npm install without flag, and
   for the same env-var check (suppresses that file's CI-line findings only, see below).
@@ -162,7 +162,7 @@ in `.npmrc`. The guard recognizes a truthy assignment (`true`/`1`, quoted or bar
 matched against two independent sink groups:
 
 1. **Repo-level (suppresses the `.npmrc` finding):** any `.env`/`.env.*` file, or any
-   `docker-compose*.yml`/`*.yaml` file — a compose service's `environment:` block (mapping
+   Compose file (`compose.yaml` included) — a compose service's `environment:` block (mapping
    or list form) or a `.env` file compose loads for interpolation both govern the `npm
    install` that runs inside that container, the same way `.npmrc` governs a bare local
    install.
@@ -202,7 +202,7 @@ elevates the impact to potential full pipeline compromise.
 
 | Bypass | Notes |
 |---|---|
-| `NPM_CONFIG_IGNORE_SCRIPTS=true` set somewhere other than `.env`/`.env.*`, a `docker-compose*.yml`/`.yaml` file, or the CI workflow file's own text | Detected in those three sink groups (see "The environment-variable form" above); a project setting it through some OTHER mechanism (a shell profile, a Kubernetes manifest, a Makefile `export`) still trips the `.npmrc` finding |
+| `NPM_CONFIG_IGNORE_SCRIPTS=true` set somewhere other than `.env`/`.env.*`, a Compose file, or the CI workflow file's own text | Detected in those three sink groups (see "The environment-variable form" above); a project setting it through some OTHER mechanism (a shell profile, a Kubernetes manifest, a Makefile `export`) still trips the `.npmrc` finding |
 | Per-job/per-step `NPM_CONFIG_IGNORE_SCRIPTS` in one CI job protecting only that job | The CI-side check is file-scoped, not job/step-scoped — a sibling job's genuinely unprotected `npm install` in the same workflow FILE also goes silent |
 | Per-package `scripts.ignore` in advanced npm configs | Not detected; very uncommon. |
 | `pnpm` or `yarn` | This guard targets npm only. `pnpm` has its own `ignore-scripts` config. A project using pnpm exclusively will still trigger if `package.json` is present, because the `.npmrc` check is npm-centric. |

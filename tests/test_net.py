@@ -8,11 +8,10 @@ from agentsec import net
 
 def test_tier_resolution_precedence() -> None:
     # DO_NOT_TRACK wins over everything → 0
-    assert net.resolve_tier(config_tier=2, cli="tier2", env={"DO_NOT_TRACK": "1", "AGENTSEC_NETWORK": "tier2"}) == 0
-    # CLI over env over config
-    assert net.resolve_tier(config_tier=0, cli="tier2", env={"AGENTSEC_NETWORK": "tier1"}) == 2
-    assert net.resolve_tier(config_tier=0, cli=None, env={"AGENTSEC_NETWORK": "tier1"}) == 1
-    assert net.resolve_tier(config_tier=2, cli=None, env={}) == 2
+    assert net.resolve_tier(cli="tier2", env={"DO_NOT_TRACK": "1", "AGENTSEC_NETWORK": "tier2"}) == 0
+    # CLI over env over the default (no config level: the scanned repo cannot pick the tier, #1213)
+    assert net.resolve_tier(cli="tier2", env={"AGENTSEC_NETWORK": "tier1"}) == 2
+    assert net.resolve_tier(cli=None, env={"AGENTSEC_NETWORK": "tier1"}) == 1
     assert net.resolve_tier(env={}) == 0          # default offline
 
 

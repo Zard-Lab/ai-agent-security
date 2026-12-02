@@ -42,6 +42,7 @@ from agentsec.detect import StackProfile
 from agentsec.findings import Finding
 
 from .base import (
+    HEADLESS_AGENT_RES,
     CanaryPlant,
     Guard,
     comment_dialect_for,
@@ -56,19 +57,6 @@ from .base import (
 
 _PRAGMA = re.compile(r"#\s*security:\s*allow-agent-headless-trust-surface")
 
-_HEADLESS_AGENT_RES: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bclaude\b[^\n|&;]*?(?:\s-p\b|--print\b|--dangerously-skip-permissions\b|--permission-mode[= ]+bypassPermissions)", re.I),
-    re.compile(r"\banthropics/claude-code(?:-base)?-action\b", re.I),
-    re.compile(r"\bgemini\b[^\n|&;]*?(?:\s-p\b|--yolo\b|--approval-mode[= ]+yolo|-y\b)", re.I),
-    re.compile(r"\b(?:google-github-actions/run-gemini-cli|google-gemini/[\w.-]*gemini[\w.-]*action)\b", re.I),
-    re.compile(r"\bqwen\b[^\n|&;]*?\s-p\b", re.I),
-    re.compile(r"\bcursor-agent\b", re.I),
-    re.compile(r"\baider\b[^\n|&;]*?(?:--yes\b|--yolo\b)", re.I),
-    re.compile(r"\bcodex\b[^\n|&;]*?(?:\bexec\b|--full-auto\b|--dangerously-bypass-approvals(?:-and-sandbox)?\b)", re.I),
-    re.compile(r"\bopenai/codex-action\b", re.I),
-    re.compile(r"\bopencode\b[^\n|&;]*?\brun\b", re.I),
-    re.compile(r"--dangerously-skip-permissions\b|--dangerously-bypass-approvals(?:-and-sandbox)?\b", re.I),
-)
 _UNTRUSTED_TRIGGER_RE = re.compile(
     r"^[^\S\n]*(?:-\s*)?(pull_request_target|issue_comment|workflow_run|pull_request_review_comment|pull_request_review)\b",
     re.M,
@@ -190,11 +178,11 @@ class AgentHeadlessTrustSurfaceGuard(Guard):
                     continue
                 # (root-caused against the real anthropics/claude-code-action repo): a
                 # commented-out job (a disabled `repository: anthropics/claude-code-base-action`
-                # checkout under a `#`-prefixed block) still hit _HEADLESS_AGENT_RES, since YAML
+                # checkout under a `#`-prefixed block) still hit HEADLESS_AGENT_RES, since YAML
                 # comments were never stripped before scanning -- the same class strip_hash_comments
                 # exists for elsewhere in this codebase.
                 scan_text = strip_hash_comments(text)
-                hit = next((m for rx in _HEADLESS_AGENT_RES if (m := rx.search(scan_text))), None)
+                hit = next((m for rx in HEADLESS_AGENT_RES if (m := rx.search(scan_text))), None)
                 if hit is None:
                     continue
                 # continued: an untrusted TRIGGER alone used to be sufficient for

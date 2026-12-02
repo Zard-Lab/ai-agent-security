@@ -43,7 +43,7 @@ services:
 ## Detection design
 
 1. **applies() gate** — `"docker" in profile.features`.
-2. **Files scanned** — `iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml")`,
+2. **Files scanned** — `iter_compose_files(root)` (every Compose file, `compose.yaml` included),
    skipping `is_dev_compose_file()` names.
 3. **Parse** — `iter_compose_services()` splits the file into per-service blocks. Each service is
    scanned for a `user:` key with a real value, anchored to line-start-plus-whitespace so it can

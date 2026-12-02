@@ -338,6 +338,7 @@ class _FakeAudit:
             findings = found
             tools_unavailable: list[str] = []
             tools_offline_skipped: list[str] = []
+            tools_repo_code_skipped: list[str] = []
             tools_reduced: list[str] = []
             tools_errored: list[str] = []
             unparsed_python: list[tuple[str, str]] = []

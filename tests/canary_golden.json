@@ -880,6 +880,9 @@
     "jwt-key-source-allowlist": [
       "jwt-key-source-allowlist/untrusted-key-source"
     ],
+    "jwt-token-kind-confusion": [
+      "jwt-token-kind-confusion/user-mintable-token-accepted"
+    ],
     "k8s-allow-privilege-escalation": [
       "k8s-allow-privilege-escalation/not-explicitly-disabled"
     ],
@@ -2428,6 +2431,9 @@
     "web_fetch_tool.py": "ff2bf4fe6dd9ed04ca19967df3abb5e0272f1de682c2c6390e6f8185f1c15d0c",
     "web_fetch_tool_http_client.py": "f18f3bcd7a719b2f3f9b9e7ba38ea4d41bf1c1db7a948a04a4027da7511ed856",
     "webhooks_github.py": "dc30e289deb334e577674c94674c187b1509b8e440c6573f1f7608beb067830f",
+    "widget_consumers.py": "cf308a9b3a922325c41854a8cb894edbfabd2688e82f023083f27747cd1fb5f0",
+    "widget_mint_route.py": "d9c8495919d6977f9ec5039b264771a3951bd3762821b0a1113e771ca7bcf658",
+    "widget_verifier.py": "065e4a3226d907933f5a27d764eeed269a6267dce5c6281266795a1934ca15cf",
     "wipe.sh": "b0e26a96689728ee7dc2d50f4a4f55f6ac1b631852c445b5e18edc07fe50aa9d",
     "ws_handler.py": "8b51e2b21fe5f5108cb1aa09289cd335a3cb5e81f3fc532f6265fb71de9183fa",
     "ws_origin_handler.py": "90525728d3b1abfbbcc1998c8ce55ae3effab6c47aaeeedd821496043145ad54",

@@ -43,7 +43,7 @@ character-by-character scan.
 ## Detection design
 
 1. `applies()` gate — `"docker" in profile.features`.
-2. Scans every `docker-compose*.yml`/`.yaml` file via `iter_files_named`, skipping
+2. Scans every Docker Compose file (`compose.yaml` included) via `iter_compose_files`, skipping
    `is_dev_compose_file` files.
 3. Uses `iter_compose_services()`, walks each service's `environment:` block (dict or
    list form, same value-extraction as `compose-credential-env-literal`).

@@ -85,6 +85,19 @@ _RD_CONFIG_NAMES = (
 )
 
 
+def _installed_under(local: Path, root: Path) -> bool:
+    """True when `local` is an installed react-doctor inside the scanned tree.
+
+    npm links `.bin/react-doctor` to `../react-doctor/bin/react-doctor.js` and pnpm writes a shim
+    script, so a symlink is normal; one that resolves OUTSIDE the scanned root is not the project's
+    installed tool, and running it would execute an arbitrary host path (#1213)."""
+    try:
+        resolved = local.resolve(strict=True)
+        return resolved.is_file() and resolved.is_relative_to(root.resolve())
+    except (OSError, RuntimeError):  # missing, or a symlink loop
+        return False
+
+
 class ReactDoctorRunner(Runner):
     id = "react-doctor"
     area = "Web & browser"
@@ -98,6 +111,10 @@ class ReactDoctorRunner(Runner):
     egress_dest = "npm (npx tool fetch)"
     egress_sends = "nothing (Score API + supply-chain lookup disabled; npx fetches the tool)"
     deterministic = False  # live: fetches react-doctor + Socket data at audit time
+    # Even the pinned npx tool runs repo code: 0.5.6 imports `doctor.config.{ts,js,...}` through jiti
+    # and loads `react-doctor.config.json` `plugins` from the scanned tree (read from its published
+    # dist/cli.js). The repo-local binary is the bluntest form of the same thing (#1212, #1213).
+    executes_repo_code = True
 
     def applies(self, profile: StackProfile) -> bool:
         return "frontend" in profile.features
@@ -105,7 +122,7 @@ class ReactDoctorRunner(Runner):
     def invoke(self, root: Path, profile: StackProfile) -> str:
         fe = root / profile.frontend_dir if profile.frontend_dir else root
         local = fe / "node_modules" / ".bin" / "react-doctor"
-        if local.exists():
+        if _installed_under(local, root):
             args = [str(local), *_FLAGS]  # provenance-clean installed tree (flagship style)
         else:
             args = ["npx", "-y", f"react-doctor@{REACT_DOCTOR_VERSION}", *_FLAGS]

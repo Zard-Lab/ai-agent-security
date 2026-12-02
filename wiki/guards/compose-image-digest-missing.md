@@ -47,7 +47,7 @@ target — compose YAML — is different from what `docker_latest_base_tag.py` s
 ## Detection design
 
 1. `applies()` gate — `"docker" in profile.features`.
-2. Scans every `docker-compose*.yml`/`.yaml` file via `iter_files_named`, skipping
+2. Scans every Docker Compose file (`compose.yaml` included) via `iter_compose_files`, skipping
    `is_dev_compose_file` files.
 3. Uses `iter_compose_services()`, then a single-line `image:` match per service.
 4. If the ref already contains `@sha256:`, silent. Otherwise `_split_image_ref()`

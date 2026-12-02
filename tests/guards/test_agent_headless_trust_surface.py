@@ -1,6 +1,8 @@
 """Tests for AgentHeadlessTrustSurfaceGuard — planted-violation + FP-bait per rule."""
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.agent_headless_trust_surface import AgentHeadlessTrustSurfaceGuard
 from tests.guards._common import *  # noqa: F401,F403
 
@@ -335,3 +337,65 @@ def test_agent_headless_trust_surface_pragma_comment_suppresses_toml(tmp_path: P
     assert [f.rule for f in _codex_config(tmp_path / "fires", 'approval_mode = "full-auto"\n')] == [_SETTINGS]
     opted_out = '# security: allow-agent-headless-trust-surface\napproval_mode = "full-auto"\n'
     assert _codex_config(tmp_path / "opted-out", opted_out) == []
+
+
+_ISSUE_COMMENT_JOB = (
+    "on:\n  issue_comment:\n"
+    "jobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n"
+    "      - run: {cmd}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'npx @anthropic-ai/claude-code -p "triage"',
+        'npx @google/gemini-cli -p "triage"',
+        "claude -p triage",
+        'cursor-agent -p "triage"',
+        'cursor-agent --print "triage"',
+        'claude.cmd -p "triage"',
+    ],
+)
+def test_headless_agent_package_forms_fire(tmp_path: Path, cmd: str) -> None:
+    # #1197 tightened the agent-name boundary; the npx package forms must still fire.
+    assert any(f.rule == _CLI for f in _wf(tmp_path, _ISSUE_COMMENT_JOB.format(cmd=cmd)))
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["claude-code-router start -p 3456", "litellm --model gemini/gemini-pro -p 4000", "echo cursor-agent"],
+)
+def test_tool_named_after_an_agent_does_not_fire(tmp_path: Path, cmd: str) -> None:
+    assert not any(f.rule == _CLI for f in _wf(tmp_path, _ISSUE_COMMENT_JOB.format(cmd=cmd)))
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'aider --yes-always --message "fix the bug"',
+        'python -m aider --yes-always --message "fix"',
+        'uvx --from aider-chat aider --yes-always --message "fix"',
+        'npx -y @openai/codex exec "fix the bug"',
+        "/usr/local/bin/codex --full-auto",
+        'npx opencode-ai@latest run "fix the bug"',
+        'opencode run "fix the bug"',
+        'npx @qwen-code/qwen-code -p "triage"',
+        'qwen -p "triage"',
+    ],
+)
+def test_narrowed_agent_boundary_still_fires(tmp_path: Path, cmd: str) -> None:
+    # #1197 changed every agent-name boundary from `\bname\b` to "its own command word"; the real
+    # headless forms of aider, codex, opencode and qwen (package runner, absolute path, module run)
+    # must still fire. The old boundary also matched hyphenated tool names, see the FP-bait below.
+    assert any(f.rule == _CLI for f in _wf(tmp_path, _ISSUE_COMMENT_JOB.format(cmd=cmd)))
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["aider-lint --yes", "codex-mcp-server exec", "opencode-server run", "qwen-agent -p 8000"],
+)
+def test_hyphenated_tool_named_after_an_agent_does_not_fire(tmp_path: Path, cmd: str) -> None:
+    # The benign neighbour the #1197 boundary silences: before it, `\baider\b` matched inside
+    # `aider-lint` (and likewise for codex, opencode, qwen), so these fired.
+    assert not any(f.rule == _CLI for f in _wf(tmp_path, _ISSUE_COMMENT_JOB.format(cmd=cmd)))

@@ -1,5 +1,5 @@
 {
-  "version": "0.22.7",
+  "version": "0.23.0",
   "released": "2026-12-02",
   "owasp_edition": "2021",
   "items": [
@@ -466,6 +466,27 @@
         "jwt-claims-validated"
       ],
       "verified_by": "tests/guards/test_jwt_claims_validated.py::test_jwt_claims_flags_verify_exp_false"
+    },
+    {
+      "id": "2a-jwt-token-kinds-distinguished",
+      "section": "2a",
+      "section_title": "Token Security",
+      "title": "Each kind of JWT (session, widget, identity, refresh) has mutually exclusive validation, so one kind is never accepted as another",
+      "severity": "high",
+      "standards": [
+        "OWASP:A07",
+        "ASVS:9.2.2",
+        "SOC2:CC6.1"
+      ],
+      "applies_when": [
+        "fastapi"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "jwt-token-kind-confusion"
+      ],
+      "verified_by": "tests/guards/test_jwt_token_kind_confusion.py::test_jwt_token_kind_confusion_flags_session_route_minting_a_verifier_token",
+      "cwe": "CWE-290"
     },
     {
       "id": "2b-all-endpoints-authenticated",

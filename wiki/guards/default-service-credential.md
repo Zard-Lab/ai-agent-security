@@ -62,7 +62,7 @@ values in compose/env config.
 
 1. **applies()** — `"docker" in profile.features` (same gate as `compose-db-port-exposed` and
    `datastore-auth-absent` — the JadePuffer shape is specifically a docker-compose deployment).
-2. **Files scanned** — `iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml")`
+2. **Files scanned** — `iter_compose_files(root)` (every Compose file, `compose.yaml` included)
    (skipping `is_dev_compose_file` and `is_nonproduct_path`) for the compose path, plus
    `iter_files_named(root, ".env", ".env.*", respect_gitignore=False)` (still `is_nonproduct_path`
    gated) for the env path — MinIO/Nacos/Grafana credentials routinely live in an `.env` consumed

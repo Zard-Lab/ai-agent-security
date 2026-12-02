@@ -30,7 +30,15 @@ from pathlib import Path
 from agentsec.detect import StackProfile
 from agentsec.findings import Finding
 
-from .base import CanaryPlant, Guard, iter_files_named, pragma_present, read, rel, strip_hash_comments
+from .base import (
+    CanaryPlant,
+    Guard,
+    iter_compose_files,
+    pragma_present,
+    read,
+    rel,
+    strip_hash_comments,
+)
 
 _PRAGMA = "# security: allow-dns-bypass"
 _STANDARDS = ["OWASP:A05", "OWASP-LLM:LLM02"]
@@ -204,7 +212,7 @@ class ComposeDnsBypassGuard(Guard):
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:  # noqa: ARG002
         out: list[Finding] = []
-        for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml"):
+        for f in iter_compose_files(root):
             text = read(f)
             if pragma_present(_PRAGMA, text, dialect="yaml"):
                 continue

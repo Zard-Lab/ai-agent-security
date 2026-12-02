@@ -42,7 +42,7 @@ from pathlib import Path
 from agentsec.detect import StackProfile
 from agentsec.findings import Finding
 
-from .base import CanaryPlant, Guard, iter_files_named, pragma_present, read, rel
+from .base import CanaryPlant, Guard, iter_compose_files, iter_files_named, pragma_present, read, rel
 
 _PRAGMA = "# security: allow-ai-docker"
 
@@ -100,14 +100,6 @@ _MCP_INDICATOR = re.compile(
     r"(?:mcp|@modelcontextprotocol|FastMCP|mcp-server)",
     re.IGNORECASE,
 )
-
-
-def _is_docker_compose(name: str) -> bool:
-    """True for docker-compose*.yml / docker-compose*.yaml filenames."""
-    lower = name.lower()
-    return lower.startswith("docker-compose") and (
-        lower.endswith(".yml") or lower.endswith(".yaml")
-    )
 
 
 def _is_dockerfile(name: str) -> bool:
@@ -172,10 +164,7 @@ class AiDockerGuard(Guard):
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:  # noqa: ARG002
         # Collect all target files using safe walk helpers.
-        compose_files = [
-            f for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml")
-            if _is_docker_compose(f.name)
-        ]
+        compose_files = iter_compose_files(root)
         dockerfile_files = [
             f for f in iter_files_named(
                 root, "Dockerfile", "Dockerfile.*", "*.dockerfile"

@@ -575,6 +575,38 @@ class StackProfile:
         return " ".join(parts)
 
 
+def is_compose_file_name(name: str) -> bool:
+    """True for a Docker Compose file name: `compose.yaml`/`compose.yml` (the Compose spec's
+    preferred names), their override/profile forms (`compose.override.yaml`, `compose-dev.yml`),
+    and every `docker-compose*.yml`/`.yaml`. Case-insensitive. The name half of
+    `is_compose_file`, the one test detection and `guards/base.py::iter_compose_files` share, so
+    the `docker` feature and the compose guards cannot disagree about what a compose file is:
+    they did, and a repo whose only compose file was `compose.yaml` detected no `docker` and got
+    no compose findings at all (#1195)."""
+    stem, dot, ext = name.lower().rpartition(".")
+    if not dot or ext not in ("yml", "yaml"):
+        return False
+    return stem.startswith("docker-compose") or stem == "compose" or stem.startswith(("compose.", "compose-"))
+
+
+_COMPOSE_SERVICES_KEY = re.compile(r"""^["']?services["']?[ \t]*:""", re.M)
+
+
+def is_compose_file(p: Path) -> bool:
+    """True if `p` is a Docker Compose file. `compose.yaml`/`compose.yml` and every
+    `docker-compose*` name count by name alone. The other names `is_compose_file_name` accepts
+    (`compose.<x>.yaml`, `compose-<x>.yml`) also name CI workflows and schemas
+    (`.github/workflows/compose-ci.yml`, `schemas/compose-spec.yaml`), so those must also carry
+    a top-level `services:` key: a workflow's `services:` is indented under a job, and reading
+    one as compose let its env block silence a real `npm-ignore-scripts` finding (#1196 review)."""
+    if not is_compose_file_name(p.name):
+        return False
+    stem = p.name.lower().rpartition(".")[0]
+    if stem == "compose" or stem.startswith("docker-compose"):
+        return True
+    return _COMPOSE_SERVICES_KEY.search(_read(p)) is not None
+
+
 def _walk(root: Path) -> list[Path]:
     """File walk skipping vendored/build dirs, nested git worktrees, and
     `.gitignore`-matched paths (the shared policy in `agentsec.walk`)."""
@@ -695,7 +727,8 @@ def detect(root: Path) -> StackProfile:
 
     # --- docker ---
     prof.has_docker = any(
-        f.name == "Dockerfile" or f.name.startswith("docker-compose") for f in files
+        f.name == "Dockerfile" or f.name.startswith("docker-compose") or is_compose_file(f)
+        for f in files
     )
 
     # --- artifact-layer Go evidence (Dean's review; StackProfile.foreign_artifacts

@@ -258,6 +258,7 @@
 * [jwt-claims-validated](jwt-claims-validated.md) - JWT decode disables a required claim check (exp/aud/iss/signature).
 * [jwt-exp-too-long](jwt-exp-too-long.md) - JWT access-token lifetime exceeds 24 hours.
 * [jwt-key-source-allowlist](jwt-key-source-allowlist.md) - JWT verification key sourced from an unverified token header (jku/x5u/jwk).
+* [jwt-token-kind-confusion](jwt-token-kind-confusion.md) - A token any signed-in user can mint is accepted by a JWT verifier (cross-JWT confusion).
 * [k8s-allow-privilege-escalation](k8s-allow-privilege-escalation.md) - Kubernetes workload doesn't explicitly disable privilege escalation.
 * [k8s-automount-serviceaccount-token](k8s-automount-serviceaccount-token.md) - Kubernetes workload doesn't disable service-account token automount.
 * [k8s-credential-env-literal](k8s-credential-env-literal.md) - Kubernetes container env var with a credential-shaped name and a literal value.

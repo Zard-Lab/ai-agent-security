@@ -47,7 +47,9 @@ class PipAuditRunner(Runner):
             # raises below so run() records the error instead of reporting clean.
             try:
                 _, out, _ = exec_capture_or_raise(
-                    ["pip-audit", "-r", str(req), "--format", "json", "--progress-spinner", "off"], cwd=root
+                    ["pip-audit", "-r", str(req), "--format", "json", "--progress-spinner", "off"], cwd=root,
+                    # a private index is operator configuration pip-audit needs to resolve (#1214)
+                    env_grants=("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_CERT", "PIP_TRUSTED_HOST"),
                 )
             except ScannerExecError as e:
                 failures.append(f"{req.name}: {e}")

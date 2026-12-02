@@ -13,8 +13,9 @@ guard-sandbox import scan). `--kev`/`deps-monitor` import THIS, never `urllib` d
   - **2 — scan-data egress:** findings / code structure to a third party (consent-gated).
 
 **Resolution precedence:** `DO_NOT_TRACK=1` (force 0) > `--network` (CLI) > `AGENTSEC_NETWORK`
-env > `.agentsec/network.json` / `[tool.agentsec.network]` config > default **0**. Tiers are
-monotonic (2 ⇒ 1). Runtime is stdlib-only; nothing here performs I/O at import time.
+env > default **0**. Only the operator sets the tier: a scanned repo's `.agentsec/config.json` is
+data, often authored by someone less trusted than the operator, so it can never raise it (#1213).
+Tiers are monotonic (2 ⇒ 1). Runtime is stdlib-only; nothing here performs I/O at import time.
 
 **Error contract:** a transport failure leaves this module as an `OSError`, which is what every
 caller's except tuple assumes. `http.client` raises a truncated or malformed response as an
@@ -32,7 +33,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 DEFAULT_TIER = 0
-_VALID_TIERS = (0, 1, 2)
 
 
 class EgressRefused(RuntimeError):
@@ -58,16 +58,22 @@ def _truthy(v: object) -> bool:
     return str(v).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def env_flag(name: str) -> bool:
+    """An on/off environment switch read with `DO_NOT_TRACK`'s truthiness ("0"/"false" mean off)."""
+    return _truthy(os.environ.get(name, ""))
+
+
 def parse_tier(value: object) -> int:
     """`'tier1'` / `'1'` / `1` → 1; anything unrecognized → 0 (fail-closed to offline)."""
     s = str(value).strip().lower().removeprefix("tier").strip()
     return int(s) if s in {"0", "1", "2"} else 0
 
 
-def resolve_tier(
-    *, config_tier: int | None = None, cli: object = None, env: dict[str, str] | None = None
-) -> int:
-    """The active tier, honoring the precedence. `DO_NOT_TRACK=1` always wins → 0."""
+def resolve_tier(*, cli: object = None, env: dict[str, str] | None = None) -> int:
+    """The active tier, honoring the precedence. `DO_NOT_TRACK=1` always wins → 0.
+
+    There is deliberately no config input: the only config agentsec reads lives in the scanned
+    repo, and a repo-chosen tier would let a PR author switch on the egressing runners (#1213)."""
     environ = env if env is not None else dict(os.environ)
     if _truthy(environ.get("DO_NOT_TRACK")):
         return 0
@@ -75,8 +81,6 @@ def resolve_tier(
         return parse_tier(cli)
     if environ.get("AGENTSEC_NETWORK"):
         return parse_tier(environ["AGENTSEC_NETWORK"])
-    if config_tier is not None and config_tier in _VALID_TIERS:
-        return config_tier
     return DEFAULT_TIER
 
 
@@ -138,8 +142,8 @@ def get(
     if tier < tier_required:
         raise EgressRefused(
             f"{feature} needs network tier {tier_required}, but the active tier is {tier}. "
-            f"Enable with `--network tier{tier_required}` (or AGENTSEC_NETWORK=tier{tier_required} / "
-            f".agentsec/network.json). DO_NOT_TRACK=1 forces tier 0."
+            f"Enable with `--network tier{tier_required}` (or AGENTSEC_NETWORK=tier{tier_required}). "
+            f"DO_NOT_TRACK=1 forces tier 0."
         )
     return _raw_request(url, body=body, timeout=timeout, headers=headers)
 

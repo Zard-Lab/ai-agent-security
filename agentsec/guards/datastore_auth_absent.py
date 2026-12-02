@@ -45,7 +45,7 @@ from .base import (
     CanaryPlant,
     Guard,
     is_dev_compose_file,
-    iter_files_named,
+    iter_compose_files,
     pragma_present,
     read,
     rel,
@@ -247,7 +247,7 @@ class DatastoreAuthAbsentGuard(Guard):
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:  # noqa: ARG002
         out: list[Finding] = []
-        for f in iter_files_named(root, "docker-compose*.yml", "docker-compose*.yaml"):
+        for f in iter_compose_files(root):
             # A `*.dev.yml` / `*.local.yml` compose is a LOCAL-development environment, where an
             # unauthenticated loopback datastore is conventional and low-risk — keep firing on the
             # prod/base compose (round-2 §H.2). Guard-local, not the shared non-product list. SHARED with

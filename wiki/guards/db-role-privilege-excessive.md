@@ -64,7 +64,7 @@ GRANT ALL PRIVILEGES ON DATABASE appdb TO app_user;
 2. **Files scanned** — SQL: every `.sql` file under `profile.sql_dir` (falling back to `root`),
    filtered through `is_reference_sql_path` (keeps `migrations/`/`alembic/` in scope — the
    deployed schema for SQL guards — while dropping `examples/`/`fixtures/`/`tests/` noise).
-   Compose: every `docker-compose*.yml`/`*.yaml` under `root` via `iter_files_named`, skipping
+   Compose: every Compose file under `root` (`compose.yaml` included) via `iter_compose_files`, skipping
    local-dev compose files (`is_dev_compose_file`) — see "When NOT to flag".
 3. **Patterns** (four independent detectors, comment-stripped via `strip_sql_comments` /
    `strip_hash_comments`):
