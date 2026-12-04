@@ -151,6 +151,7 @@ class K8sCredentialEnvLiteralGuard(Guard):
     id = "k8s-credential-env-literal"
     title = "Kubernetes container env var with a credential-shaped name holds a literal value"
     area = "Kubernetes"
+    attack_stage = "credentials"
 
     # k8s-credential-env.yaml: a Deployment container env DB_PASSWORD with a literal value ->
     # k8s-credential-env-literal/literal-credential (HIGH).

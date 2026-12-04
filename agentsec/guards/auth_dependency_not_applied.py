@@ -525,6 +525,7 @@ class AuthDependencyNotAppliedGuard(Guard):
     id = "auth-dependency-not-applied"
     title = "State-changing route has no auth dependency wired"
     area = "Login & access"
+    attack_stage = "identity"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted across the canary's five shared plant
     # files (`account_admin.py`, `admin_delete.py`, `llm_route.py`, `stripe_webhook.py`,

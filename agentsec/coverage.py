@@ -56,6 +56,10 @@ KNOWN_FEATURES = frozenset({
     "bicep",                                                # Azure Bicep (.bicep) file present
     "redis",                                               # Redis client dependency/import present
     "graphql",                                             # Python GraphQL server library present
+    "spring",                                              # Spring / Spring Boot declared in a Maven/Gradle build file
+    "nestjs",                                              # NestJS (@nestjs/core|common) dependency present
+    "angular",                                             # Angular (@angular/core dependency or angular.json) present
+    "webpack",                                             # webpack dependency or webpack.config.* file present
 })
 
 _STATES = ("covered", "partial", "manual", "na")

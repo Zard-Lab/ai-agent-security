@@ -1,9 +1,9 @@
 {
-  "latest": "0.23.0",
-  "released": "2026-12-02",
-  "guard_count": 539,
-  "item_count": 617,
-  "changelog": "https://github.com/Zard-Lab/ai-agent-security/releases/tag/v0.23.0",
+  "latest": "0.24.0",
+  "released": "2026-12-04",
+  "guard_count": 543,
+  "item_count": 622,
+  "changelog": "https://github.com/Zard-Lab/ai-agent-security/releases/tag/v0.24.0",
   "min_supported": "0.15.0",
   "pack": {
     "url": null,

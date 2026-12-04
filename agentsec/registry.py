@@ -66,6 +66,7 @@ from agentsec.guards.auto_updates_absent import AutoUpdatesAbsentGuard
 from agentsec.guards.autostart_persistence_mechanism import AutostartPersistenceMechanismGuard
 from agentsec.guards.aws_observability_hygiene import AwsObservabilityHygieneGuard
 from agentsec.guards.aws_weak_tls_policy import AwsWeakTlsPolicyGuard
+from agentsec.guards.azure_appservice_basic_publishing_auth import AzureAppserviceBasicPublishingAuthGuard
 from agentsec.guards.azure_keyvault_key_no_expiration import AzureKeyvaultKeyNoExpirationGuard
 from agentsec.guards.azure_keyvault_purge_protection_disabled import (
     AzureKeyvaultPurgeProtectionDisabledGuard,
@@ -337,6 +338,7 @@ from agentsec.guards.langchain_load_prompt import LangchainLoadPromptGuard
 from agentsec.guards.langchain_prompt_template_injection import LangchainPromptTemplateInjectionGuard
 from agentsec.guards.langchain_serialization import LangchainSerializationGuard
 from agentsec.guards.langchain_unsafe_chain import LangchainUnsafeChainGuard
+from agentsec.guards.langflow_auto_login_enabled import LangflowAutoLoginEnabledGuard
 from agentsec.guards.ldap_injection import LdapInjectionGuard
 from agentsec.guards.lethal_trifecta_guard import LethalTrifectaGuard
 from agentsec.guards.litellm_proxy_config import LitellmProxyConfigGuard
@@ -512,11 +514,15 @@ from agentsec.guards.s3_public_access_block_disabled import S3PublicAccessBlockD
 from agentsec.guards.sagemaker_endpoint_config_no_kms import SagemakerEndpointConfigNoKmsGuard
 from agentsec.guards.sagemaker_notebook_exposure import SagemakerNotebookExposureGuard
 from agentsec.guards.sagemaker_notebook_not_encrypted import SagemakerNotebookNotEncryptedGuard
+from agentsec.guards.saml_signature_validation_disabled import (
+    SamlSignatureValidationDisabledGuard,
+)
 from agentsec.guards.sandbox_denylist_bypass import SandboxDenylistBypassGuard
 from agentsec.guards.secret_in_url_query import SecretInUrlQueryGuard
 from agentsec.guards.secret_str_serialized import SecretStrSerializedGuard
 from agentsec.guards.secrets_manager_default_kms import SecretsManagerDefaultKmsGuard
 from agentsec.guards.security_headers import SecurityHeadersGuard
+from agentsec.guards.sensitive_artifact_committed import SensitiveArtifactCommittedGuard
 from agentsec.guards.sensitive_columns import SensitiveColumnsGuard
 from agentsec.guards.sensitive_logging import SensitiveLoggingGuard
 from agentsec.guards.service_role_key import ServiceRoleKeyGuard
@@ -801,6 +807,7 @@ ALL_GUARDS: list[Guard] = [
     LangchainLoadPromptGuard(),
     LangchainPromptTemplateInjectionGuard(),
     LangchainUnsafeChainGuard(),
+    LangflowAutoLoginEnabledGuard(),
     McpConfigSecurityGuard(),
     McpOauthScopeCreepGuard(),
     McpOverprivilegedScopeGuard(),
@@ -947,6 +954,7 @@ ALL_GUARDS: list[Guard] = [
     UploadNoSizeLimitGuard(),
     ForwardedHeaderBlindTrustGuard(),
     RateLimitNoUserKeyGuard(),
+    SamlSignatureValidationDisabledGuard(),
     RateLimitNoPersistentStoreGuard(),
     RdsPubliclyAccessibleGuard(),
     RdsStorageNotEncryptedGuard(),
@@ -1022,6 +1030,7 @@ ALL_GUARDS: list[Guard] = [
     IamPolicyAttachedToUserDirectlyGuard(),
     IamRolePublicAssumeGuard(),
     HardcodedPrivateKeyInSourceGuard(),
+    SensitiveArtifactCommittedGuard(),
     HardcodedLlmProviderKeyGuard(),
     LitellmProxyConfigGuard(),
     WeakSecretKeyLiteralGuard(),
@@ -1041,6 +1050,7 @@ ALL_GUARDS: list[Guard] = [
     AzureStorageNetworkDefaultAllowGuard(),
     AzureStorageContainerPublicAccessGuard(),
     AzureMssqlPubliclyAccessibleGuard(),
+    AzureAppserviceBasicPublishingAuthGuard(),
     AzureStorageAccountHttpsOnlyGuard(),
     ArmRedisSslDisabledGuard(),
     ArmSqlTdeDisabledGuard(),

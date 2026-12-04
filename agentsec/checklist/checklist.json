@@ -1,6 +1,6 @@
 {
-  "version": "0.23.0",
-  "released": "2026-12-02",
+  "version": "0.24.0",
+  "released": "2026-12-04",
   "owasp_edition": "2021",
   "items": [
     {
@@ -487,6 +487,29 @@
       ],
       "verified_by": "tests/guards/test_jwt_token_kind_confusion.py::test_jwt_token_kind_confusion_flags_session_route_minting_a_verifier_token",
       "cwe": "CWE-290"
+    },
+    {
+      "id": "2a-saml-signatures-required",
+      "section": "2a",
+      "section_title": "Token Security",
+      "title": "SAML responses and assertions must carry a verified signature (strict mode on, signature requirements not disabled)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A07"
+      ],
+      "applies_when": [
+        "python",
+        "javascript",
+        "typescript",
+        "java",
+        "ruby"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "saml-signature-validation-disabled"
+      ],
+      "verified_by": "tests/guards/test_saml_signature_validation_disabled.py::test_python3_saml_strict_false_fires_high",
+      "cwe": "CWE-347"
     },
     {
       "id": "2b-all-endpoints-authenticated",
@@ -2573,6 +2596,27 @@
       "verified_by": "tests/guards/test_api_docs_exposed.py::test_api_docs_flags_bare_fastapi"
     },
     {
+      "id": "6a-api-docs-disabled-prod-other-stacks",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "Swagger UI / OpenAPI docs not served in production (Express, NestJS, Spring, static spec files)",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A05"
+      ],
+      "applies_when": [
+        "express",
+        "nestjs",
+        "spring"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "api-docs-exposed"
+      ],
+      "verified_by": "tests/guards/test_api_docs_exposed.py::test_express_unguarded_mount_fires",
+      "cwe": "CWE-200"
+    },
+    {
       "id": "6a-debug-false-default",
       "section": "6a",
       "section_title": "HTTP Security",
@@ -4068,6 +4112,23 @@
         "java-hardcoded-password-key"
       ],
       "verified_by": "tests/guards/test_hardcoded_private_key_in_source.py::test_hardcoded_private_key_in_source_fires_on_every_pem_private_key_label"
+    },
+    {
+      "id": "8-sensitive-artifact-committed",
+      "section": "8",
+      "section_title": "Application Code",
+      "title": "No credential-bearing artifact (Terraform state, VPN client config, kubeconfig with literal credentials, HAR capture) committed to the repo",
+      "severity": "high",
+      "standards": [
+        "OWASP:A02"
+      ],
+      "applies_when": [],
+      "status": "partial",
+      "check_ids": [
+        "sensitive-artifact-committed"
+      ],
+      "verified_by": "tests/guards/test_sensitive_artifact_committed.py::test_no_finding_ever_carries_a_secret_value",
+      "cwe": "CWE-312"
     },
     {
       "id": "8-file-system-race",
@@ -6718,13 +6779,16 @@
       "id": "5-vite-sourcemaps-not-in-prod",
       "section": "5",
       "section_title": "Dependency & Supply Chain",
-      "title": "Vite production build does not ship source maps (build.sourcemap off; no .map in deploy)",
+      "title": "Production build does not ship source maps (Vite, Next.js, webpack, Angular, Create React App: source map options off; no .map in deploy)",
       "severity": "medium",
       "standards": [
         "OWASP:A05"
       ],
       "applies_when": [
-        "frontend"
+        "frontend",
+        "nextjs",
+        "angular",
+        "webpack"
       ],
       "status": "partial",
       "check_ids": [
@@ -11960,6 +12024,45 @@
         "k8s-rbac-binds-default-serviceaccount"
       ],
       "verified_by": "tests/guards/test_k8s_rbac_binds_default_serviceaccount.py::test_default_sa_fires"
+    },
+    {
+      "id": "2b-azure-appservice-basic-publishing-auth",
+      "section": "2b",
+      "section_title": "Access Control",
+      "title": "Azure App Service / Function App does not enable basic-authentication publishing credentials (FTP/SCM/WebDeploy)",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A07",
+        "CWE-308",
+        "CWE-1188"
+      ],
+      "applies_when": [
+        "terraform",
+        "arm",
+        "bicep"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "azure-appservice-basic-publishing-auth"
+      ],
+      "verified_by": "tests/guards/test_azure_appservice_basic_publishing_auth.py::test_arm_allow_true_fires"
+    },
+    {
+      "id": "2b-langflow-auto-login-disabled",
+      "section": "2b",
+      "section_title": "Access Control",
+      "title": "Langflow is not deployed with LANGFLOW_AUTO_LOGIN=true (no-authentication auto-login)",
+      "severity": "high",
+      "standards": [
+        "OWASP:A07",
+        "CWE-306"
+      ],
+      "applies_when": [],
+      "status": "partial",
+      "check_ids": [
+        "langflow-auto-login-enabled"
+      ],
+      "verified_by": "tests/guards/test_langflow_auto_login_enabled.py::test_compose_list_form_published_port_is_high"
     }
   ]
 }

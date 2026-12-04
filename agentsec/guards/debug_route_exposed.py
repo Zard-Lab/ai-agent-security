@@ -134,6 +134,7 @@ class DebugRouteExposedGuard(Guard):
     id = "debug-route-exposed"
     title = "Route path looks like a debug/internal/deprecated endpoint left reachable"
     area = "Web setup"
+    attack_stage = "exposure"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted in the canary's shared
     # `debug_endpoints.py`, which several guards trip at once, so the file stays in `canary.py`'s

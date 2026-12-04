@@ -36,7 +36,7 @@
 * [ansible-setuid-binary-creation](ansible-setuid-binary-creation.md) - Ansible task creates a setuid binary.
 * [ansible-sudo-nopasswd](ansible-sudo-nopasswd.md) - Ansible task grants blanket sudo NOPASSWD:ALL.
 * [ansible-unsafe-lookups-enabled](ansible-unsafe-lookups-enabled.md) - ALLOW_UNSAFE_LOOKUPS enabled — lookup-plugin RCE bypass.
-* [api-docs-exposed](api-docs-exposed.md) - FastAPI docs exposed in production.
+* [api-docs-exposed](api-docs-exposed.md) - API docs and schema exposed in production: FastAPI, Express, NestJS, Spring and static spec files.
 * [apigateway-route-no-authorization](apigateway-route-no-authorization.md) - API Gateway route or method has no authorization.
 * [approval-parser-shell-desync](approval-parser-shell-desync.md) - A command-safety approval check parses a command differently than the shell that actually executes it.
 * [argv-toctou](argv-toctou.md) - A command/argv buffer is rebuilt after approval, with no re-validation before it spawns.
@@ -54,6 +54,7 @@
 * [autostart-persistence-mechanism](autostart-persistence-mechanism.md) - No OS-level autostart/persistence mechanism written from application code.
 * [aws-observability-hygiene](aws-observability-hygiene.md) - AWS Terraform resource missing an observability or durability hygiene control (CloudWatch retention, S3 versioning, S3 access logging).
 * [aws-weak-tls-policy](aws-weak-tls-policy.md) - AWS resource (API Gateway custom domain, OpenSearch/Elasticsearch domain, ALB/NLB listener) allows a weak or unspecified TLS policy.
+* [azure-appservice-basic-publishing-auth](azure-appservice-basic-publishing-auth.md) - Azure App Service / Function App has basic-authentication publishing credentials (FTP, SCM/Kudu, WebDeploy) enabled.
 * [azure-keyvault-key-no-expiration](azure-keyvault-key-no-expiration.md) - Azure Key Vault key with no expiration date.
 * [azure-keyvault-purge-protection-disabled](azure-keyvault-purge-protection-disabled.md) - Azure Key Vault without purge protection.
 * [azure-mssql-publicly-accessible](azure-mssql-publicly-accessible.md) - Azure SQL Server directly reachable from the internet (public_network_access_enabled not false).
@@ -298,6 +299,7 @@
 * [langchain-prompt-template-injection](langchain-prompt-template-injection.md) - LangChain PromptTemplate built from a dynamic template string.
 * [langchain-serialization](langchain-serialization.md) - LangChain unsafe serialization — secrets_from_env=True or langchain-core loads on dynamic content.
 * [langchain-unsafe-chain](langchain-unsafe-chain.md) - LangChain chain executes model output without sandboxing.
+* [langflow-auto-login-enabled](langflow-auto-login-enabled.md) - Langflow deployed with LANGFLOW_AUTO_LOGIN=true, so the instance signs every visitor in as superuser with no authentication.
 * [ldap-injection](ldap-injection.md) - LDAP query built from unescaped untrusted input.
 * [lethal-trifecta](lethal-trifecta.md) - Lethal-trifecta architecture review.
 * [litellm-proxy-config](litellm-proxy-config.md) - A LiteLLM proxy config YAML hardcodes a credential or uses cleartext HTTP to a remote api_base.
@@ -465,11 +467,13 @@
 * [sagemaker-endpoint-config-no-kms](sagemaker-endpoint-config-no-kms.md) - SageMaker endpoint configuration without a customer-managed encryption key.
 * [sagemaker-notebook-exposure](sagemaker-notebook-exposure.md) - SageMaker notebook root access / direct internet, or model without network isolation.
 * [sagemaker-notebook-not-encrypted](sagemaker-notebook-not-encrypted.md) - SageMaker notebook instance without a customer-managed encryption key.
+* [saml-signature-validation-disabled](saml-signature-validation-disabled.md) - SAML signature validation is turned off or not required in the service-provider configuration.
 * [sandbox-denylist-bypass](sandbox-denylist-bypass.md) - A code-execution sandbox's deny-list omits attribute-lookup/introspection bypass primitives.
 * [secret-in-url-query](secret-in-url-query.md) - Secret passed as a URL query parameter (logs, history, Referer exposure).
 * [secret-str-serialized](secret-str-serialized.md) - Pydantic SecretStr field leaked via serialization into a log/APM sink.
 * [secrets-manager-default-kms](secrets-manager-default-kms.md) - Secrets Manager secret without a customer-managed KMS key.
 * [security-headers](security-headers.md) - FastAPI app sets no security response headers.
+* [sensitive-artifact-committed](sensitive-artifact-committed.md) - Flags a credential-bearing artifact (Terraform state, VPN client config, kubeconfig with literal credentials, HAR capture) committed to the repo.
 * [sensitive-columns](sensitive-columns.md) - Sensitive-named column (password/ssn/api_key/credit_card/…) declared in a public-schema table, exposed via the Supabase Data API by definition.
 * [sensitive-logging](sensitive-logging.md) - Sensitive data written to the logger.
 * [service-role-key](service-role-key.md) - Supabase service_role key exposed client-side.
@@ -525,7 +529,7 @@
 * [upload-no-size-limit](upload-no-size-limit.md) - UploadFile route without a file size limit (memory-exhaustion DoS).
 * [upstream-response-unvalidated](upstream-response-unvalidated.md) - Upstream API response used without schema validation.
 * [vite-client-secret](vite-client-secret.md) - VITE_-prefixed secret exposed in client bundle.
-* [vite-sourcemap-prod](vite-sourcemap-prod.md) - Vite build sourcemaps enabled - exposes source to production users.
+* [vite-sourcemap-prod](vite-sourcemap-prod.md) - Production source maps enabled (Vite, Next.js, webpack, Angular, Create React App) - exposes source to production users.
 * [vscode-tasks-auto-exec](vscode-tasks-auto-exec.md) - VSCode task auto-executes on folder open with no user confirmation.
 * [weak-crypto](weak-crypto.md) - No weak / broken cryptography.
 * [weak-password-length-check](weak-password-length-check.md) - Weak minimum password length check.

@@ -87,6 +87,7 @@ class K8sHostpathSensitivePathGuard(Guard):
     id = "k8s-hostpath-sensitive-path"
     title = "Kubernetes hostPath volume targets a sensitive node directory"
     area = "Kubernetes"
+    attack_stage = "blast_radius"
 
     # k8s-hostpath-sensitive-path.yaml: a hostPath of /etc mounted readOnly (so the writable-mount
     # guard stays out of it) -> etc. A /var/log hostPath is the silent control.

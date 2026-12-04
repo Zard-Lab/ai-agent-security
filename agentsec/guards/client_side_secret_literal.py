@@ -398,6 +398,7 @@ class ClientSideSecretLiteralGuard(Guard):
     id = "client-side-secret-literal"
     title = "Hardcoded provider API-key / secret literal in client-side JavaScript"
     area = "Secrets"
+    attack_stage = "credentials"
 
     # components/api_client.js: an OpenAI project key literal in client JS -> fires
     # client-side-secret-literal/hardcoded-api-key-literal.

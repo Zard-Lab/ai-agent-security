@@ -65,6 +65,7 @@ class K8sDashboardDeployedGuard(Guard):
     id = "k8s-dashboard-deployed"
     title = "Kubernetes Dashboard deployed"
     area = "Kubernetes"
+    attack_stage = "exposure"
 
     canary_plant = CanaryPlant(
         files={

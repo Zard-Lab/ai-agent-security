@@ -1,5 +1,8 @@
 """Reporting metadata a check declares about itself — the vocabulary and the protocol.
 
+A fourth, `attack_stage`, is presentation order only (see `ATTACK_STAGE_ORDER`): it breaks ties
+between findings of one severity and nothing else.
+
 Three questions the reporting layer asks about a check ("which app area is this?", "is it a
 baseline-tier check?", "is it a surfacing signal or a proven bug?") used to be answered by
 hand-maintained, id-keyed maps in `findings.py` and `registry.py`, at a distance from the check
@@ -51,6 +54,27 @@ AREA_ORDER: tuple[str, ...] = (
 UNDECLARED_AREA = ""
 FALLBACK_AREA = "Other checks"
 
+# The attack-stage vocabulary, in the order an automated attacker meets things (fix order follows
+# attacker order). ORDERING ONLY: it is a tie-break inside one severity when findings are
+# presented, and never changes a severity, the exit-code gate, a fingerprint, or what a finding
+# says. Being the tie-break, it does decide which findings a capped view keeps (`--top N`,
+# `--annotations N`, the summary top 3). Closed like `AREA_ORDER`; `test_declared_attack_stages_are_in_the_vocabulary` keeps it so.
+#   exposure     what is reachable or discoverable from outside (recon: open consoles, debug
+#                routes, open ports, permissive CORS)
+#   credentials  secrets and keys an attacker can lift once they can read something
+#   identity     the authentication and access-control layer they then try to pass or forge
+#   blast_radius what a foothold can reach or become (privileged workloads, cluster-admin, host mounts)
+# "unclassified" is the class default, sorts after every named stage, and is a legitimate value:
+# a check declares a stage only where it is unambiguous.
+ATTACK_STAGE_ORDER: tuple[str, ...] = (
+    "exposure",
+    "credentials",
+    "identity",
+    "blast_radius",
+    "unclassified",
+)
+UNCLASSIFIED_STAGE = "unclassified"
+
 # The baseline/stack tier split (ship-secure-before-detection). "baseline" is universal hygiene
 # that applies to essentially any app independent of its stack; "stack" is gated on a specific
 # detected capability (payments, supabase, llm, fastapi-routes, sql). A `Literal` (unlike `area`,
@@ -82,3 +106,5 @@ class CheckMeta(Protocol):
     # so nothing re-flags them and demoting them silences a live finding. The default is False so
     # a check that never declares it keeps gating: the safe direction is to demote too little.
     schema_state: bool
+    # Where an attacker meets this check's findings (`ATTACK_STAGE_ORDER`). Presentation order only.
+    attack_stage: str

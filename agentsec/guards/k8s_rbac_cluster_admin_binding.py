@@ -80,6 +80,7 @@ class K8sRbacClusterAdminBindingGuard(Guard):
     id = "k8s-rbac-cluster-admin-binding"
     title = "Kubernetes RBAC binding grants the built-in cluster-admin role"
     area = "Kubernetes"
+    attack_stage = "blast_radius"
 
     # k8s-rbac-cluster-admin-binding.yaml: a RoleBinding whose roleRef names the built-in
     # cluster-admin ClusterRole -> k8s-rbac-cluster-admin-binding/role-is-cluster-admin. A

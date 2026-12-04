@@ -358,3 +358,23 @@ def test_runners_declare_metadata_too() -> None:
     for r in ALL_RUNNERS:
         assert r.area in AREA_ORDER, f"runner {r.id} has no valid area"
         assert r.tier in ("baseline", "stack")
+
+
+# --- attack stage (presentation order only) ----------------------------------
+
+
+def test_declared_attack_stages_are_in_the_vocabulary() -> None:
+    # Keeps the stage vocabulary closed, across EVERY registered check: a typo'd stage would
+    # silently sort as if undeclared.
+    from agentsec.checkmeta import ATTACK_STAGE_ORDER
+
+    bad = sorted({c.attack_stage for c in ALL_CHECKS} - set(ATTACK_STAGE_ORDER))
+    assert not bad, f"attack stages outside the closed vocabulary: {bad} — see checkmeta.ATTACK_STAGE_ORDER"
+
+
+def test_attack_stage_defaults_to_unclassified() -> None:
+    from agentsec.guards.base import Guard
+    from agentsec.runners.base import Runner
+
+    assert Guard.attack_stage == "unclassified"
+    assert Runner.attack_stage == "unclassified"

@@ -58,6 +58,7 @@ class CorsWildcardGuard(Guard):
     id = "cors-wildcard"
     title = "CORS wildcard origin"
     area = "Web setup"
+    attack_stage = "exposure"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted in the canary's shared
     # `app.py`, which several guards trip at once, so the file stays in `canary.py`'s

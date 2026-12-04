@@ -380,7 +380,9 @@ def test_react_doctor_scan_error_is_info() -> None:
 def _captured_argv(monkeypatch: pytest.MonkeyPatch) -> dict:
     calls: dict = {}
 
-    def fake_exec(args: list[str], cwd: Path, timeout: int) -> tuple[int, str, str]:
+    def fake_exec(
+        args: list[str], cwd: Path, timeout: int, env_extra: dict[str, str] | None = None,
+    ) -> tuple[int, str, str]:
         calls["args"] = args
         calls["cwd"] = cwd
         return (0, '{"diagnostics": []}', "")
@@ -393,7 +395,8 @@ def test_react_doctor_invoke_uses_npx_when_not_installed(tmp_path: Path, monkeyp
     calls = _captured_argv(monkeypatch)
     out = ReactDoctorRunner().invoke(tmp_path, mkprofile(tmp_path, features={"frontend"}, frontend_dir="."))
     assert out == '{"diagnostics": []}'
-    assert calls["args"][:3] == ["npx", "-y", f"react-doctor@{rd.REACT_DOCTOR_VERSION}"]
+    # the registry is pinned before the package spec, so a repo .npmrc cannot pick it (#1214 part B)
+    assert calls["args"][:4] == ["npx", "-y", rd.NPM_REGISTRY_ARG, f"react-doctor@{rd.REACT_DOCTOR_VERSION}"]
     assert "--no-telemetry" in calls["args"] and "--json" in calls["args"]
 
 

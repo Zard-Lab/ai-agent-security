@@ -2307,6 +2307,11 @@ _BLOB_SHAPES = [
     pytest.param("server.py", "from fastapi import FastAPI\n", "fastapi", id="fastapi-import"),
     pytest.param("package.json", '{"devDependencies": {"electron": "^30.0.0"}}', "electron",
                  id="electron-dep"),
+    pytest.param("package.json", '{"dependencies": {"@nestjs/core": "^10.0.0"}}', "nestjs", id="nestjs-dep"),
+    pytest.param("package.json", '{"dependencies": {"@angular/core": "^17.0.0"}}', "angular", id="angular-dep"),
+    pytest.param("package.json", '{"devDependencies": {"webpack": "^5.0.0"}}', "webpack", id="webpack-dep"),
+    pytest.param("build.gradle", "plugins { id 'org.springframework.boot' }\n",
+                 "spring", id="spring-gradle-plugin"),
 ]
 
 
@@ -2473,3 +2478,221 @@ def test_detect_k8s_feature_from_service_or_ingress_only(tmp_path: Path) -> None
     prof = detect(tmp_path)
     assert prof.has_k8s_manifest is True
     assert "k8s" in prof.features
+
+
+# --------------------------------------------------------------------------- #
+# Spring / NestJS / Angular / webpack stack features
+# --------------------------------------------------------------------------- #
+
+_NEW_FEATURES = {"spring", "nestjs", "angular", "webpack"}
+
+
+def _new_features(root: Path) -> set[str]:
+    return detect(root).features & _NEW_FEATURES
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "want"),
+    [
+        pytest.param("build.gradle", "plugins {\n  id 'org.springframework.boot' version '3.2.0'\n}\n",
+                     "spring", id="groovy-plugin"),
+        pytest.param("build.gradle",
+                     "dependencies {\n    implementation 'org.springframework.boot:spring-boot-starter-web'\n}\n",
+                     "spring", id="groovy-coordinate"),
+        pytest.param("build.gradle.kts", 'plugins {\n    id("org.springframework.boot") version "3.2.0"\n}\n',
+                     "spring", id="kts-plugin"),
+        pytest.param("build.gradle.kts",
+                     'dependencies {\n    implementation("org.springframework:spring-web:6.1.0")\n}\n',
+                     "spring", id="kts-framework-coordinate"),
+        pytest.param("settings.gradle",
+                     'pluginManagement { plugins { id "org.springframework.boot" version "3.2.0" } }\n',
+                     "spring", id="settings-plugin"),
+        pytest.param("pom.xml",
+                     "<project><parent><groupId>org.springframework.boot</groupId>"
+                     "<artifactId>spring-boot-starter-parent</artifactId></parent></project>\n",
+                     "spring", id="maven-parent"),
+        pytest.param("pom.xml",
+                     "<project><dependencies><dependency><groupId>org.springframework</groupId>"
+                     "<artifactId>spring-webmvc</artifactId></dependency></dependencies></project>\n",
+                     "spring", id="maven-framework"),
+        pytest.param("gradle/libs.versions.toml",
+                     '[plugins]\nspring-boot = { id = "org.springframework.boot", version = "3.3.0" }\n',
+                     "spring", id="catalog-plugin"),
+        pytest.param("gradle/libs.versions.toml",
+                     '[libraries]\nweb = { module = "org.springframework.boot:spring-boot-starter-web" }\n',
+                     "spring", id="catalog-module"),
+        pytest.param("gradle/deps.versions.toml",
+                     '[libraries]\nweb = { group = "org.springframework", name = "spring-web" }\n',
+                     "spring", id="catalog-custom-name-group-key"),
+        pytest.param("build.gradle",
+                     "dependencies {\n    implementation 'com.acme:spring-boot-starter-acme:1.0'\n}\n",
+                     "spring", id="groovy-third-party-starter"),
+        pytest.param("build.gradle.kts",
+                     'dependencies {\n    implementation("io.acme:spring-boot-starter")\n}\n',
+                     "spring", id="kts-third-party-starter"),
+        pytest.param("package.json", '{"dependencies": {"@nestjs/core": "^10.0.0"}}', "nestjs", id="nest-core"),
+        pytest.param("package.json", '{"devDependencies": {"@nestjs/common": "^10.0.0"}}', "nestjs",
+                     id="nest-common-dev"),
+        pytest.param("package.json", '{"dependencies": {"@angular/core": "^17.0.0"}}', "angular",
+                     id="angular-core"),
+        pytest.param("angular.json", "{}\n", "angular", id="angular-json"),
+        pytest.param("package.json", '{"devDependencies": {"webpack": "^5.90.0"}}', "webpack", id="webpack-dev"),
+        pytest.param("package.json", '{"dependencies": {"webpack": "^5.90.0"}}', "webpack", id="webpack-dep"),
+        pytest.param("webpack.config.js", "module.exports = {};\n", "webpack", id="webpack-config-js"),
+        pytest.param("webpack.config.ts", "export default {};\n", "webpack", id="webpack-config-ts"),
+        pytest.param("webpack.prod.config.mjs", "export default {};\n", "webpack", id="webpack-env-config"),
+    ],
+)
+def test_detect_spring_nest_angular_webpack_positive(
+    tmp_path: Path, name: str, content: str, want: str
+) -> None:
+    _plant(tmp_path, name, content)
+    assert _new_features(tmp_path) == {want}
+
+
+def test_detect_spring_from_a_version_catalog_build(tmp_path: Path) -> None:
+    # The common Gradle shape: the build file names Spring only through catalog aliases, so the
+    # catalog is the one place `org.springframework` appears. Without reading it, a real Spring app
+    # was reported N/A for every spring-gated guard (#1236 review).
+    _plant(tmp_path, "build.gradle.kts",
+           "plugins {\n    alias(libs.plugins.spring.boot)\n}\n"
+           "dependencies {\n    implementation(libs.spring.boot.starter.web)\n}\n")
+    assert "spring" not in detect(tmp_path).features
+    _plant(tmp_path, "gradle/libs.versions.toml",
+           "[versions]\nboot = \"3.3.0\"\n\n[plugins]\n"
+           'spring-boot = { id = "org.springframework.boot", version.ref = "boot" }\n\n[libraries]\n'
+           'spring-boot-starter-web = { module = "org.springframework.boot:spring-boot-starter-web" }\n')
+    assert "spring" in detect(tmp_path).features
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        pytest.param("build.gradle", "// id 'org.springframework.boot' version '3.2.0'\n", id="gradle-line-comment"),
+        pytest.param("build.gradle", "/* implementation 'org.springframework.boot:spring-boot-starter' */\n",
+                     id="gradle-block-comment"),
+        pytest.param("build.gradle.kts", '// implementation("org.springframework:spring-web:6")\n',
+                     id="kts-comment"),
+        pytest.param("build.gradle", "description = 'migrating off org.springframework.boot soon'\n",
+                     id="gradle-prose-in-string"),
+        pytest.param("pom.xml",
+                     "<project><!-- <groupId>org.springframework.boot</groupId> --></project>\n",
+                     id="pom-comment"),
+        pytest.param("pom.xml",
+                     "<project><dependency><groupId>org.hibernate</groupId>"
+                     "<artifactId>spring-boot-starters-docs</artifactId></dependency></project>\n",
+                     id="pom-lookalike-artifact"),
+        pytest.param("gradle/libs.versions.toml",
+                     '# spring-boot = { id = "org.springframework.boot", version = "3.3.0" }\n',
+                     id="catalog-hash-comment"),
+        pytest.param("gradle/libs.versions.toml",
+                     '[libraries]\nguava = { module = "com.google.guava:guava:33.0.0-jre" }\n',
+                     id="catalog-without-spring"),
+        pytest.param("pyproject.toml", '[tool.x]\nnote = "org.springframework.boot"\n',
+                     id="non-catalog-toml"),
+        pytest.param("build.gradle", "implementation 'com.acme:spring-boot-starters-docs:1.0'\n",
+                     id="gradle-lookalike-starter"),
+        pytest.param("build.gradle", "description = 'see com.acme:spring-boot-starter-acme'\n",
+                     id="gradle-starter-prose-in-string"),
+        pytest.param("README.md", "Built with org.springframework.boot, @nestjs/core, @angular/core, webpack\n",
+                     id="readme-prose"),
+        pytest.param("package.json", '{"dependencies": {"nestjs-pino": "^4.0.0"}}', id="nestjs-pino-alone"),
+        pytest.param("package.json", '{"dependencies": {"@nestjs-modules/mailer": "^1.0.0"}}',
+                     id="nestjs-modules-lookalike"),
+        pytest.param("package.json", '{"keywords": ["nestjs", "angular", "webpack", "@nestjs/core"]}',
+                     id="keywords-only"),
+        pytest.param("package.json", '{"devDependencies": {"webpack-merge": "^5.0.0"}}', id="webpack-merge-alone"),
+        pytest.param("package.json", '{"devDependencies": {"webpack-dev-server": "^4.0.0"}}',
+                     id="webpack-dev-server-alone"),
+        pytest.param("package.json", '{"devDependencies": {"webpack-cli": "^5.0.0"}}', id="webpack-cli-alone"),
+        pytest.param("package.json", '{"dependencies": {"angular": "^1.8.0"}}', id="angularjs-1x"),
+        pytest.param("package-lock.json",
+                     '{"packages": {"node_modules/webpack": {"version": "5.0.0"}, '
+                     '"node_modules/@angular/core": {"version": "17.0.0"}, '
+                     '"node_modules/@nestjs/core": {"version": "10.0.0"}}}',
+                     id="lockfile-only-transitive"),
+        pytest.param("pnpm-lock.yaml", "packages:\n  /webpack/5.0.0:\n  /@angular/core/17.0.0:\n",
+                     id="pnpm-lockfile-only"),
+        pytest.param("next.config.js", "module.exports = { webpack: (c) => c };\n", id="next-webpack-hook"),
+        pytest.param("webpack.md", "# notes\n", id="webpack-named-doc"),
+        pytest.param("src/webpack.config.js.bak", "x\n", id="backup-file"),
+    ],
+)
+def test_detect_spring_nest_angular_webpack_fp_bait(tmp_path: Path, name: str, content: str) -> None:
+    _blob_base_repo(tmp_path)
+    _plant(tmp_path, name, content)
+    assert _new_features(tmp_path) == set()
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["node_modules/pkg/", "vendor/lib/", "examples/demo/", "third_party/x/", "samples/s/", "tests/fixtures/app/"],
+)
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("pom.xml", "<project><groupId>org.springframework.boot</groupId></project>\n"),
+        ("build.gradle", "plugins { id 'org.springframework.boot' }\n"),
+        ("build.gradle.kts", 'plugins { id("org.springframework.boot") }\n'),
+        ("gradle/libs.versions.toml", '[plugins]\nboot = { id = "org.springframework.boot" }\n'),
+        ("package.json", '{"dependencies": {"@nestjs/core": "1", "@angular/core": "1", "webpack": "5"}}'),
+        ("angular.json", "{}\n"),
+        ("webpack.config.js", "module.exports = {};\n"),
+    ],
+)
+def test_detect_new_features_ignore_non_owned_trees(
+    tmp_path: Path, prefix: str, name: str, content: str
+) -> None:
+    _blob_base_repo(tmp_path)
+    _plant(tmp_path, prefix + name, content)
+    assert _new_features(tmp_path) == set()
+
+
+def test_detect_new_features_monorepo_subpackages(tmp_path: Path) -> None:
+    _plant(tmp_path, "apps/api/package.json", '{"dependencies": {"@nestjs/core": "^10"}}')
+    _plant(tmp_path, "apps/web/package.json", '{"dependencies": {"@angular/core": "^17"}}')
+    _plant(tmp_path, "apps/legacy/webpack.config.js", "module.exports = {};\n")
+    _plant(tmp_path, "services/billing/build.gradle.kts", 'plugins { id("org.springframework.boot") }\n')
+    assert _new_features(tmp_path) == _NEW_FEATURES
+
+
+def test_detect_new_features_are_not_unguarded_stacks(tmp_path: Path) -> None:
+    _plant(tmp_path, "package.json", '{"dependencies": {"@nestjs/core": "^10", "webpack": "^5"}}')
+    prof = detect(tmp_path)
+    assert {"nestjs", "webpack"} <= prof.features
+    assert not prof.uncovered_stacks & _NEW_FEATURES
+
+
+def _with_features(prof: StackProfile, feats: set[str]) -> StackProfile:
+    prof.features = set(feats)
+    return prof
+
+
+def test_detect_new_features_change_no_guard_applicability(tmp_path: Path) -> None:
+    # The four features are a prerequisite for later guards: no guard may key off them unless it is
+    # listed here on purpose, so the set of applicable guards is otherwise identical with them
+    # stripped from the profile. Add a guard to the allowlist only when its applies() reads them.
+    from agentsec.registry import ALL_GUARDS
+
+    gates_on_new_features = frozenset({"vite-sourcemap-prod"})
+
+    _plant(tmp_path, "package.json",
+           '{"dependencies": {"@nestjs/core": "^10", "@angular/core": "^17", "webpack": "^5", "express": "^4"}}')
+    _plant(tmp_path, "build.gradle", "plugins { id 'org.springframework.boot' }\n")
+    _plant(tmp_path, "app.py", "from fastapi import FastAPI\n")
+    prof = detect(tmp_path)
+    assert prof.features >= _NEW_FEATURES
+    with_new = {g.id for g in ALL_GUARDS if g.applies(prof)}
+    assert with_new  # the comparison is not vacuous
+    full = prof.features
+    prof.features = full - _NEW_FEATURES
+    without_new = {g.id for g in ALL_GUARDS if g.applies(prof)}
+    assert without_new - gates_on_new_features == with_new - gates_on_new_features
+    # The allowlist is exact: each entry really does read one of the new features on its own.
+    for gid in gates_on_new_features:
+        guard = next(g for g in ALL_GUARDS if g.id == gid)
+        prof.features = frozenset()
+        assert not guard.applies(prof), gid
+        assert any(guard.applies(_with_features(prof, {f})) for f in _NEW_FEATURES), gid
+    prof.features = full - _NEW_FEATURES
+    assert {"express", "fastapi"} <= prof.features

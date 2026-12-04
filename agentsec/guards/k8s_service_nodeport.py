@@ -38,6 +38,7 @@ class K8sServiceNodeportGuard(Guard):
     id = "k8s-service-nodeport"
     title = "Kubernetes Service is exposed as a NodePort"
     area = "Kubernetes"
+    attack_stage = "exposure"
 
     canary_plant = CanaryPlant(
         files={

@@ -19,7 +19,14 @@ from typing import Any
 from agentsec.detect import StackProfile
 from agentsec.findings import Finding, Severity, normalize_severity
 
-from .base import Runner, ScannerExecError, as_list, exec_capture_or_raise
+from .base import (
+    NPM_REGISTRY_ARG,
+    Runner,
+    ScannerExecError,
+    as_list,
+    exec_capture_or_raise,
+    npm_config_isolation,
+)
 
 # Joins the CVE-audit and signatures-audit JSON blobs in one invoke() return.
 _SEP = "\n\x1e\n"
@@ -62,7 +69,11 @@ class NodeAuditRunner(Runner):
     def invoke(self, root: Path, profile: StackProfile) -> str:
         fe = root / profile.frontend_dir if profile.frontend_dir else root
         tool = self.binary_name(profile)
-        _, cve, _ = exec_capture_or_raise([tool, "audit", "--json"], cwd=fe)
+        with npm_config_isolation() as iso:
+            return self._audit(tool, fe, iso)
+
+    def _audit(self, tool: str, fe: Path, iso: dict[str, str]) -> str:
+        _, cve, _ = exec_capture_or_raise([tool, "audit", "--json", NPM_REGISTRY_ARG], cwd=fe, env_extra=iso)
         if (why := _json_error(cve)) is not None:
             raise ScannerExecError(f"{tool} audit: {why}")
         parts = [cve or "{}"]
@@ -72,7 +83,9 @@ class NodeAuditRunner(Runner):
             # results already gathered above (#432 review); the primary audit call
             # still raises so a scanner that never ran is recorded, not "clean".
             try:
-                _, sig, _ = exec_capture_or_raise([tool, "audit", "signatures", "--json"], cwd=fe)
+                _, sig, _ = exec_capture_or_raise(
+                    [tool, "audit", "signatures", "--json", NPM_REGISTRY_ARG], cwd=fe, env_extra=iso
+                )
             except ScannerExecError as e:
                 # ...but it must not vanish silently either. This is the registry-compromise /
                 # typosquat check; swallowing its failure left the run indistinguishable from

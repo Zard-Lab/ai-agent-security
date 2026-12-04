@@ -284,6 +284,56 @@ def _js_dep(blob: str, name: str) -> bool:
     return re.search(rf'"{re.escape(name)}"\s*:', blob) is not None
 
 
+# JVM build manifests that can declare Spring. Read separately from `_MANIFESTS`: that blob feeds
+# unanchored substring detectors, and a Maven/Gradle file is XML/Groovy/Kotlin, not a dependency
+# list those detectors were written for. Capped like the other content scans.
+_JVM_MANIFEST_NAMES = frozenset({
+    "pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
+})
+# A Gradle version catalog (`gradle/libs.versions.toml` by default, any `*.versions.toml` name when
+# declared in settings). A build that uses `alias(libs.plugins.spring.boot)` names Spring ONLY here.
+_GRADLE_CATALOG_SUFFIX = ".versions.toml"
+_MAX_JVM_SCAN = 100
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+# A TOML `#` comment, under the same start-or-after-whitespace rule as the Gradle `//` below.
+_TOML_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#.*$")
+# `//` opens a Gradle line comment only at line start or after whitespace, so the `//` of a
+# `https://...` repository URL is not mistaken for one.
+_GRADLE_LINE_COMMENT = re.compile(r"(?m)(?:^|(?<=\s))//.*$")
+# Maven: a `groupId` under `org.springframework[.*]` or a `spring-boot-starter*` artifactId.
+_SPRING_POM = re.compile(
+    r"<groupId>\s*org\.springframework(?:\.[\w.-]+)?\s*</groupId>"
+    r"|<artifactId>\s*spring-boot-starter(?:-[\w-]+)?\s*</artifactId>"
+)
+# Gradle (Groovy and Kotlin DSL): a QUOTED `org.springframework[.*]` token, which covers a
+# `group:artifact:version` coordinate, a `group: 'org.springframework.boot'` map entry and the
+# `id 'org.springframework.boot'` / `id("org.springframework.boot")` plugin. Requiring the quote
+# on both sides keeps a bare word in prose or an identifier from matching.
+_SPRING_GRADLE = re.compile(
+    r"""["']org\.springframework(?:[.:][^"'\s]*)?["']"""
+    # Any group's `spring-boot-starter[-x]` artifact in a quoted `group:artifact[:version]` coordinate,
+    # the same artifact rule `_SPRING_POM` applies (third-party starters count). Map and catalog
+    # `name = "..."` forms are not matched for a non-Spring group.
+    r"""|["'][\w.-]+:spring-boot-starter(?:-[\w-]+)?(?::[^"'\s]*)?["']"""
+)
+
+# Bundler config file names (`webpack.config.js`, `webpack.prod.config.ts`, ...). A file with this
+# name is the project's own config; Next/CRA/Angular bundle webpack internally without one.
+_WEBPACK_CONFIG_NAME = re.compile(r"^webpack(?:\.[\w-]+)?\.config\.(?:js|cjs|mjs|ts|cts|mts)$")
+
+
+def _declares_spring(name: str, text: str) -> bool:
+    """True if a Maven/Gradle build file DECLARES a Spring dependency or plugin (comments stripped,
+    so a commented-out dependency or a prose mention does not count). `text` is the raw file."""
+    if name == "pom.xml":
+        return _SPRING_POM.search(_XML_COMMENT.sub(" ", text)) is not None
+    if name.endswith(_GRADLE_CATALOG_SUFFIX):
+        return _SPRING_GRADLE.search(_TOML_COMMENT.sub("", text)) is not None
+    code = _GRADLE_LINE_COMMENT.sub("", _BLOCK_COMMENT.sub(" ", text))
+    return _SPRING_GRADLE.search(code) is not None
+
+
 # Common Python LLM/agent SDK imports. Anchored to the `import` / `from ... import` keyword so a bare
 # occurrence — a model-name string (`"openai/text-embedding-3-small"`), a comment, a requirements
 # pin (`openai==1.2`), or a pyproject `keywords = ["openai"]` — does NOT false-positive the `llm`
@@ -1211,6 +1261,30 @@ def detect(root: Path) -> StackProfile:
         feats.add("electron")
     if prof.has_ansible:
         feats.add("ansible")
+    # JS/JVM stack features (gate future framework guards so they report as skipped elsewhere).
+    # package.json deps use the anchored `_js_dep` key match over the OWNED manifest blob, so a
+    # monorepo sub-package counts, dev/peer deps count (same as every other JS feature), and a
+    # lockfile (never in the blob), a `keywords` entry or a look-alike (`nestjs-pino`,
+    # `webpack-merge`, `webpack-dev-server`) does not.
+    if _js_dep(_manifest_code, "@nestjs/core") or _js_dep(_manifest_code, "@nestjs/common"):
+        feats.add("nestjs")
+    if _js_dep(_manifest_code, "@angular/core") or any(
+        f.name == "angular.json" and _owned_file(f) for f in files
+    ):
+        feats.add("angular")
+    if _js_dep(_manifest_code, "webpack") or any(
+        _WEBPACK_CONFIG_NAME.match(f.name) and _owned_file(f) for f in files
+    ):
+        feats.add("webpack")
+    _jvm_scanned = 0
+    for f in files:
+        if _jvm_scanned >= _MAX_JVM_SCAN:
+            break
+        if (f.name in _JVM_MANIFEST_NAMES or f.name.endswith(_GRADLE_CATALOG_SUFFIX)) and _owned_file(f):
+            _jvm_scanned += 1
+            if _declares_spring(f.name, _read(f)):
+                feats.add("spring")
+                break
     prof.features = feats
 
     # --- uncovered-stack recogniser ---

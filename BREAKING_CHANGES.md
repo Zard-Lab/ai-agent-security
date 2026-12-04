@@ -11,6 +11,61 @@ entry's version must not fall behind the current checklist MINOR (enforced by `t
 
 ---
 
+## v0.24.0
+
+_Released 2026-12-04._
+
+### node-audit and react-doctor use the public npm registry and ignore your npm config files
+
+**What changed:** agentsec passes `--registry=https://registry.npmjs.org/` to `npm audit`,
+`npm audit signatures`, `pnpm audit` and the `npx` fetch of react-doctor, and runs those commands with
+`HOME`, `USERPROFILE` and `XDG_CONFIG_HOME` pointed at an empty temporary directory agentsec owns, with
+`npm_config_userconfig` and `npm_config_globalconfig` set to empty files there. A `registry=` line in the
+audited repo's `.npmrc` no longer picks the registry, and your own `~/.npmrc`, npm's global npmrc and
+pnpm's own rc are no longer read by these calls. The scanned repo's `.npmrc` still applies its other
+settings, including a scoped `@scope:registry=`, `proxy`/`https-proxy`, `strict-ssl` and `cafile`.
+
+**Why:** npm reads the audited repo's `.npmrc` from its working directory. A one-line `registry=` there
+could send the dependency tree to a registry of the repo's choosing (#1214). With the registry pinned, a
+repo `https-proxy` plus `strict-ssl=false` could still route the request through a proxy of its choosing,
+and npm and pnpm attach the `_authToken` your own config holds for registry.npmjs.org. Measured through a
+TLS-intercepting proxy on npm 11.19.0 and pnpm 9.15.9 and 10: a literal token in `~/.npmrc`, in npm's
+global npmrc or in pnpm's rc reached the repo's proxy as `Authorization: Bearer`; with the config files
+hidden, none did (#1224 review). The repo's remaining `.npmrc` keys can still steer or forge the audit
+of its own dependency tree, so treat node-audit's verdict on a repo you do not trust as that repo's own
+claim. Two gaps remain (#1248). A repo `.npmrc` committed as a symlink to a file outside the repo is
+still read, so a link to your own `~/.npmrc` brings its settings back for these calls (measured with
+`npm config get` on Windows, npm 10.9.2 and pnpm 10.24.0; whether a token then leaves was not measured).
+And npm expands `${...}` in `.npmrc` values from the environment, so a proxy URL passed on in
+`HTTPS_PROXY` with `user:password@` in it can be written into a value that names a host the repo chooses
+(not measured). Both scanners run only at `--network tier1`; at the default Tier 0 they are skipped.
+
+**Who is affected:**
+
+- Setups that reach npm only through a mirror or proxy registry (Artifactory, Verdaccio, a corporate npm
+  proxy). node-audit and the react-doctor fetch now go to registry.npmjs.org; where that host is blocked
+  they are listed under *Scanners that errored* instead of running.
+- Anyone whose proxy, `cafile` or registry token for these scans lives in `~/.npmrc` or a global npmrc.
+  Those settings no longer apply to node-audit or react-doctor. This replaces, for these two scanners,
+  v0.23.0's advice to keep scanner settings in a config file in your own home directory.
+- On Linux and macOS, react-doctor's `npx` fetch no longer reuses your npm cache, so it downloads the
+  pinned package on every run. On Windows npm keeps its cache under `%LocalAppData%`, which is unchanged.
+- Setups where `npm` or `pnpm` is a shim that finds its install under your home directory. On Linux and
+  macOS, a corepack-provided pnpm downloads itself again on every run, and errors where the registry is
+  unreachable (measured on Linux, corepack 0.36.0); on Windows corepack keeps its cache under
+  `%LocalAppData%`, which is unchanged. A `COREPACK_HOME` you set is not passed on, so corepack falls
+  back to those defaults. Volta and asdf shims are expected to fail the same way (not measured). In each
+  case the scanner is listed under *Scanners that errored*; it does not read clean.
+
+**How to migrate:** allow registry.npmjs.org for the audit through the standard `HTTPS_PROXY` /
+`NODE_EXTRA_CA_CERTS` variables, which are still passed on. For corepack, set `XDG_CACHE_HOME` (also
+passed on) to the directory that holds its `node/corepack` cache, usually `~/.cache` (corepack's own
+source resolves `$XDG_CACHE_HOME/node/corepack`; not measured with a `COREPACK_HOME` setup). For a
+version-manager shim, putting the real `npm`/`pnpm` binary first on `PATH` should work (not measured). A setting to name an operator-chosen registry can be added if
+needed.
+
+---
+
 ## v0.23.0
 
 _Released 2026-12-02._

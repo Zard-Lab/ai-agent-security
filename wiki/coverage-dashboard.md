@@ -26,15 +26,15 @@ no code scanner can confirm. We are honest about that rather than pretending to 
 
 ---
 
-_Snapshot: registry v0.23.0, 617 items, 539 guards. Stack-agnostic full-registry view. A live, stack-specific version
+_Snapshot: registry v0.24.0, 622 items, 543 guards. Stack-agnostic full-registry view. A live, stack-specific version
 regenerates itself via `agentsec coverage --format dashboard` (the curated full-registry narrative below is
 kept by hand for its "manual by nature" annotations)._
 
 ```
 Section                                       auto  rev  man  tot   coverage
 §1 CI/CD Pipeline Security                       23    0    1   24   [##########]  96%
-§2a Token Security                                4    5    5   14   [###.......]  29%
-§2b Access Control                                5    9    3   17   [###.......]  29%
+§2a Token Security                                4    6    5   15   [###.......]  27%
+§2b Access Control                                5   11    3   19   [###.......]  26%
 §2c Rate Limiting & Brute Force                   2    1    0    3   [#######...]  67%
 §2d Account Enumeration & Timing Attacks          0    0    2    2   [..........]   0%
 §3a General Input Safety                         31    8    0   39   [########..]  79%
@@ -43,12 +43,12 @@ Section                                       auto  rev  man  tot   coverage
 §3d Data Export Injection                         2    0    0    2   [##########] 100%
 §4 Agentic AI / RAG Security                     72   22    5   99   [#######...]  73%
 §5 Dependency & Supply Chain                     16    5    2   23   [#######...]  70%
-§6a HTTP Security                                22   27    1   50   [####......]  44%
+§6a HTTP Security                                22   28    1   51   [####......]  43%
 §6b TLS Configuration (deploy-time)               0    0    3    3   [..........]   0%
 §6c Container & Network                          70   17    2   89   [########..]  79%
 §6d VPS Hardening (deploy-time only)              4    3    2    9   [####......]  44%
 §7 Database Security                             49   43    3   95   [#####.....]  52%
-§8 Application Code                              43    5    0   48   [#########.]  90%
+§8 Application Code                              43    6    0   49   [#########.]  88%
 §9 Payments (Stripe)                              6    4    0   10   [######....]  60%
 §10 Logging & Monitoring                          5    1    7   13   [####......]  38%
 §11 Testing & Verification                        1    1    7    9   [#.........]  11%
@@ -57,13 +57,13 @@ Section                                       auto  rev  man  tot   coverage
 §14 Governance & Lifecycle (NIST AI RMF / CISA)   0    1    5    6   [..........]   0%  (manual by nature)
 ```
 
-**Total automatic coverage: 376 of 617 checks (61%)** — plus 162 partial (review-assist) and 79 manual.
-The strongest automatic areas remain CI/CD (96%), general input safety (79%), and application code (90%);
+**Total automatic coverage: 376 of 622 checks (60%)** — plus 167 partial (review-assist) and 79 manual.
+The strongest automatic areas remain CI/CD (96%), general input safety (79%), and application code (88%);
 the pre-deploy checklist, recurring-schedule, and governance sections stay manual by nature (operations/
 process, not code a scanner can see).
 
 _History: v0.9.0 baseline (54/197, 27%) → Phase 1 gap-fill sprint (100 guards: 74/67/113 of 248 items) → <!-- stale-ok -->
-this snapshot (539 guards: 376/162/79 of 617 items, 61%). Run `agentsec coverage` for the current
+this snapshot (543 guards: 376/167/79 of 622 items, 60%). Run `agentsec coverage` for the current
 per-section breakdown at any time — this file is a periodic hand-refresh, not a live view._
 
 _Engineering note: `agentsec coverage --format dashboard` renders a live, stack-specific dashboard

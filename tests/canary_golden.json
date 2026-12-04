@@ -6,6 +6,9 @@
       "acp-vulnerabilities/org-scoped-token",
       "acp-vulnerabilities/unclamped-sampling-params"
     ],
+    "actions-allow-unsecure-commands": [
+      "actions-allow-unsecure-commands/unsecure-commands-enabled"
+    ],
     "actions-confused-deputy-merge": [
       "actions-confused-deputy-merge/actor-only-merge-gate"
     ],
@@ -30,9 +33,6 @@
     ],
     "actions-pr-self-hosted-runner": [
       "actions-pr-self-hosted-runner/self-hosted-on-pr-trigger"
-    ],
-    "actions-allow-unsecure-commands": [
-      "actions-allow-unsecure-commands/unsecure-commands-enabled"
     ],
     "actions-script-injection": [
       "actions-script-injection/untrusted-run-interpolation"
@@ -138,6 +138,7 @@
       "ansible-unsafe-lookups-enabled/global-override"
     ],
     "api-docs-exposed": [
+      "api-docs-exposed/swagger-ui-express-mounted",
       "api-docs-exposed/unconditional-docs-route"
     ],
     "apigateway-route-no-authorization": [
@@ -194,6 +195,9 @@
     ],
     "aws-weak-tls-policy": [
       "aws-weak-tls-policy/apigateway-domain"
+    ],
+    "azure-appservice-basic-publishing-auth": [
+      "azure-appservice-basic-publishing-auth/explicit-enabled"
     ],
     "azure-keyvault-key-no-expiration": [
       "azure-keyvault-key-no-expiration/missing-expiration-date"
@@ -1016,6 +1020,9 @@
       "langchain-unsafe-chain/allow-dangerous-code",
       "langchain-unsafe-chain/dangerous-chain-imported"
     ],
+    "langflow-auto-login-enabled": [
+      "langflow-auto-login-enabled/auto-login-enabled"
+    ],
     "ldap-injection": [
       "ldap-injection/unescaped-search"
     ],
@@ -1590,6 +1597,9 @@
     "sagemaker-notebook-not-encrypted": [
       "sagemaker-notebook-not-encrypted/missing-kms-key"
     ],
+    "saml-signature-validation-disabled": [
+      "saml-signature-validation-disabled/strict-mode-off"
+    ],
     "sandbox-denylist-bypass": [
       "sandbox-denylist-bypass/attribute-lookup-primitives-omitted"
     ],
@@ -1605,6 +1615,12 @@
     ],
     "security-headers": [
       "security-headers/no-security-headers-middleware"
+    ],
+    "sensitive-artifact-committed": [
+      "sensitive-artifact-committed/har-capture-committed",
+      "sensitive-artifact-committed/kubeconfig-credentials-committed",
+      "sensitive-artifact-committed/terraform-state-committed",
+      "sensitive-artifact-committed/vpn-client-config-committed"
     ],
     "sensitive-columns": [
       "sensitive-columns/public-schema-sensitive-name"
@@ -1926,6 +1942,7 @@
     "auth_samesite.py": "94b0f4cf376209712c7768a4258b05f7b7db2afb0947442627c38fcc067974c9",
     "auth_verify.py": "8cf545fe387cdc3ca3919ad365ae90e98c49ed19d42cc962ca0e2fc1d563baa1",
     "aws_weak_tls_policy.tf": "a18df18bb7c4ae2458614911305bcd3fd4211db81ba577f9604cb463115e2735",
+    "azure_basic_publishing.tf": "a4bf1f9647a879466fdc77953f6171cd33418d9098a9791fed28ca763d88a11e",
     "azure_container_public.tf": "47374667c5e0e1414f0bf77dc50b3f632f7c17f6aae9d3ffda91abe6e8b2e799",
     "azure_keyvault.tf": "cc6b7645939892a1c3f9b2fd4b374df427fcc08787234951a6a5356f64ffba81",
     "azure_keyvault_key.tf": "553663f5f554a872620b818ac8973e854c8cc1e6c5f87fc84888b99d8eed01ba",
@@ -1947,8 +1964,11 @@
     "cache.py": "1498530095d32526d7f323bc4f9b9ca199fc3f6119b288b4462a9fa20ddf94b0",
     "canary-bedrock-model.json": "a6b1df3478b792d13f4e54cba26edc6d469a3e1ea0449191c4ef2bce96dba9db",
     "canary-bedrock.json": "f4a3b04ee60da86964d8545e2e002b62e48e240e995356795146a75f9bd79f9f",
+    "canary-capture/session.har": "49bf463724c2ede69052318c7335a0067e77a3ed56389a3892d438e6388757db",
     "canary-db-scan.tf": "bada8994a849c25ecc7cc161e312e183a55e801d20feb1e12868d3f6d4631679",
+    "canary-infra/terraform.tfstate": "791746c939361fbcb6ffad30110580496ee59495d0f992626cea2a7289e3bb42",
     "canary-killchain.json": "056d9ec1f3335267694f9e7b49cbb175618c3b326da2a01e11b82669238f7705",
+    "canary-kube/canary.kubeconfig": "d79070fba1f98f69d3792114554c7a9f256f9fb41f7327570ec350850d837bba",
     "canary-model.gguf": "8ef0856d3eee04cf68fd0b98e2ad37ed6a437e86b710ecfc6701e3f50a138f46",
     "canary-model.h5": "89126922a01c890080304c03aec20581ef82de9f7ae34bdfdf42d46e5c63abc5",
     "canary-model.onnx": "21236e9f6d2b681ba0694023930e0e843cb5ac13ac37ab7ec565ad2a4fd4da27",
@@ -1957,6 +1977,7 @@
     "canary-s3-write.tf": "29c3da7b00cf8dc73e9830792cfba5c8b3eaf82131f1faba5dd6aa012dfbf667",
     "canary-sagemaker.tf": "d11e85a77ee8768e64a0edd2411a42ca789187165532674fc89e5246ad3231b0",
     "canary-tool-exec.json": "21adeeec753a91e3cf019b8a6598e8ffc213450f2d94c75e8c81de9d982f9190",
+    "canary-vpn/wg-canary.conf": "a421d5890ee9579c560089b20a07d082271383891fb7f64374e39bc1e051fb0a",
     "canary-weights.pkl": "717c61d54589c17c2c4196dcdd551fe4d9c0f0f3c157cf351009122a0c37d00d",
     "cf_ip_helper.py": "2501b98c6e9b32deb933a0d4ab8c8cc195fb21cc6f6b869053a12b50d6519979",
     "cfn_authentication.yaml": "12998927d3364bbcf01d5896079271b0280c31c1b5eecc0073f93d7bd45bb52c",
@@ -2034,6 +2055,7 @@
     "docker-compose.egress.yml": "a9792426db614bec93a3bce2f4548ce2c0c19e630373e0732a5f14e79d2e36ff",
     "docker-compose.host-device.yml": "cb2840517c6f6b3cd8449170057e1a12fb46055b0f75d33a172ea55268365d8d",
     "docker-compose.host-root-mount.yml": "15f73eac8f1dbc871a3270ec4d5fd098020ebc18610766e079eb633ce7495a0a",
+    "docker-compose.langflow.yml": "9809efd019e983f81571ec903a579972f6cb28bd4b03052957e9a71e87d28189",
     "docker-compose.limits.yml": "0b4c68b08901fb79a0cfd477aedf6ce05fcefce7c733536b8bf27cc60c24bf61",
     "docker-compose.logging.yml": "e96177ab367b3b3333b00643cb36cd564140df894c5ba4e1c61b7424f355f293",
     "docker-compose.mcp.yml": "2dc060696dd931b93f934ff604c53d10fedce480e2207ed65056da2b38d97149",
@@ -2320,6 +2342,7 @@
     "sagemaker_encryption.tf": "41f05cb47a569e915e12d697af9dbd8779a1c3545d970e15cf5154668a7b0826",
     "sagemaker_endpoint_config.tf": "400d0390223e55225307b9b0a928ba1860552716d5ace117c3f5034fee041895",
     "sagemaker_notebook_exposure.tf": "c65fb91f1d875f6cc9905334e044a03a1a7d9319e7c52532dd0da4b4f5eb98f7",
+    "saml_settings.py": "11c381b5de460d969e7db676edfa094d28cbbed308810a5c1132cf1080b20d32",
     "sampling_handler.py": "33f858711654f0ebe2457e278b4b456db677a7909d0e436757f74cf9cf040e2b",
     "sandbox_check.py": "18f380a45e632e6f5ed84c991a3b90fe5a48b911c445e796535208342379b546",
     "secret_str_leak.py": "cf2e5271c4865df31aa4ebf0138f040313d858b276e2e6116c6218f114e4f1bd",
@@ -2394,6 +2417,7 @@
     "stripe_config.py": "096ff27cba2e36dc1a06d9995943c6aab8bf3c506c9f66db9044c46c71594e20",
     "stripe_webhook.py": "f0d8a1a951f32b5dfc54ed7c88a799775f676e9c0839d9c76f7d12ee94948247",
     "supabase/config.toml": "8f18645f6d2beb6862682ec519ccd87d74dc154fbed9cd733c6678745a5345ef",
+    "swagger_ui_express_mount.js": "b49fdd0aba2a8f64ce1de2c10cc161167ec1c13ea27b8b41b760e42674f6f15c",
     "system_prompt_inject.py": "d992f2820f17175a662cd2c2744f220d5f30bcc87cdd1ceef893641d2d65b6d3",
     "tasks_store.py": "58cc20dcad5ba82c449a2e344e5589917543b6387ec91c5f35e01189d41d5e90",
     "tenant_files.py": "4ee13bf20c455ccafddeb3dd3934b79936519a42a29779651d46be6bf6a1e2cd",

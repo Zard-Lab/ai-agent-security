@@ -112,6 +112,7 @@ class JwtAlgGuard(Guard):
     id = "jwt-alg"
     title = "JWT decoded without a pinned algorithm (alg-confusion risk)"
     area = "Login & access"
+    attack_stage = "identity"
     # Baseline tier: universal hygiene, applied before/regardless of stack detection.
     tier = "baseline"
 

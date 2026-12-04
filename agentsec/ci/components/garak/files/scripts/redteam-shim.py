@@ -170,7 +170,7 @@ def extract_reply(body: str, spec: str = RESPONSE_SPEC) -> str:
     return body  # unknown spec -> raw
 
 
-app = FastAPI(title="redteam-shim", docs_url=None, redoc_url=None)
+app = FastAPI(title="redteam-shim", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.get("/health")

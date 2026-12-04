@@ -182,9 +182,20 @@ offline settings such as `TRIVY_CACHE_DIR` and `TRIVY_DB_REPOSITORY` but never i
 eslint's `ESLINT_USE_FLAT_CONFIG`). An index URL with `user:password@` in it does reach pip-audit, which
 sends it to that index: you chose the index, so that is intended. Tokens, cloud credentials, `npm_config_*` and `NPM_TOKEN` are not passed on, so a
 scanned repo's config cannot interpolate them into a request: npm sends an unset `${NPM_TOKEN}` as that
-literal text (measured on npm 11). The same applies to a private registry set up in your own `~/.npmrc`
-with `${NPM_TOKEN}`: authentication fails, and node-audit is listed under *Scanners that errored* rather
-than reporting a clean audit.
+literal text (measured on npm 11). node-audit and react-doctor's `npx` fetch also always name
+`--registry=https://registry.npmjs.org/`, so a repo `.npmrc` `registry=` line no longer picks where they
+send your dependency tree, and they run with your npm config files hidden: `~/.npmrc`, npm's global npmrc
+and pnpm's rc are not read, so a token stored there cannot ride along on a request the scanned repo routes
+through its own proxy. Reach the registry from behind a proxy with `HTTPS_PROXY` and
+`NODE_EXTRA_CA_CERTS`, which are still passed on. These calls run with an empty home directory, so on
+Linux and macOS a corepack-provided pnpm finds its cache only through `XDG_CACHE_HOME` (`COREPACK_HOME` is
+not passed on), and a Volta or asdf shim most likely
+needs the real binary first on `PATH` (not measured). The repo's other `.npmrc` settings (a scoped
+`@scope:registry=`, `https-proxy`, `strict-ssl`, `cafile`) still apply, so on a repo you do not trust,
+read node-audit's result as that repo's own claim about its dependencies. Two gaps remain (#1248): a repo
+`.npmrc` that is a symlink to a file outside the repo is still read, and a proxy URL with `user:password@`
+in `HTTPS_PROXY` can be expanded into a repo `.npmrc` value through `${HTTPS_PROXY}`. Keep proxy
+credentials out of the proxy URL when you scan an untrusted repo at `--network tier1`.
 
 **Network tiers.** bandit runs fully offline (Tier 0). semgrep also runs at Tier 0, but loads only its
 local LLM/agent rule pack: the OSS registry packs (`p/python`, `p/owasp-top-ten`, `p/secrets`) are a
@@ -323,7 +334,7 @@ agentsec trifecta .
 
 ## 8. `coverage` — checklist score card
 
-The machine-readable security checklist (617 items, versioned + sha-stamped into every report) rendered as
+The machine-readable security checklist (622 items, versioned + sha-stamped into every report) rendered as
 a per-section score card for your detected stack, plus your remaining manual to-do list.
 
 ```bash

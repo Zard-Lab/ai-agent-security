@@ -4,12 +4,14 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess  # nosec B404 (subprocess orchestrates external scanners; no shell)
-from collections.abc import Iterable
+import tempfile
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agentsec.checkmeta import UNDECLARED_AREA, Tier
+from agentsec.checkmeta import UNCLASSIFIED_STAGE, UNDECLARED_AREA, Tier
 from agentsec.detect import StackProfile
 from agentsec.findings import Finding
 from agentsec.walk import DEFAULT_EXCLUDE_DIRS
@@ -164,6 +166,58 @@ def scanner_env(grants: Iterable[str] = (), grant_prefixes: Iterable[str] = ()) 
     return env
 
 
+# Every npm/pnpm/npx call a runner makes names the public registry on the command line (#1214 part B).
+# A scanned repo's `.npmrc` (`registry=`, read from the cwd, which is the repo) otherwise picks where the
+# dependency tree goes and which advisory, signature and package data come back. Measured on npm
+# 11.19.0 against a loopback registry: a repo `registry=` line received `npm audit`'s advisory POST and
+# `npx`'s package fetch; with this flag it received nothing (a CLI flag outranks project config). It
+# overrides the `registry` key ONLY: the repo's scoped `@x:registry=`, `https-proxy`, `strict-ssl` and
+# `cafile` still apply (measured with `npm config get`, #1224 review), so node-audit's verdict on a hostile
+# repo stays that repo's claim. Operator secrets are kept out by the env allowlist above and by
+# `npm_config_isolation()` below.
+NPM_REGISTRY_ARG = "--registry=https://registry.npmjs.org/"
+
+
+@contextmanager
+def npm_config_isolation() -> Iterator[dict[str, str]]:
+    """Yield an `env_extra` overlay that hides the operator's own npm/pnpm config files from the child.
+
+    The repo `.npmrc` keys the registry pin leaves in force (`https-proxy`, `strict-ssl=false`) still
+    route the request, and npm/pnpm attach whatever `_authToken` the OPERATOR's config holds for the
+    pinned registry. Measured through a TLS-intercepting proxy (npm 11.19.0, pnpm 9.15.9 and 10, #1224
+    review): a literal token in `~/.npmrc`, in npm's global npmrc, or in pnpm's own rc
+    (`$XDG_CONFIG_HOME/pnpm/rc`) reached the repo's proxy as `Authorization: Bearer`; with this overlay
+    none did. Every user-level path points into an empty agentsec-owned directory: `HOME` /
+    `USERPROFILE` (npm's `~/.npmrc`), `XDG_CONFIG_HOME` (pnpm's rc on every platform, ahead of the
+    macOS and Windows defaults), and explicit `npm_config_userconfig` / `npm_config_globalconfig`. The
+    last two are separate files because npm refuses to load one file as both. The price: the operator's
+    own npm config (a mirror, a cafile, a proxy written in the file) does not apply to these calls,
+    while the proxy and CA variables `scanner_env()` passes still do. And everything else that resolves
+    from `HOME` moves too: on Linux, a corepack-provided pnpm (corepack 0.36.0) downloads itself into
+    the empty home on every run, and exits 1 where the registry is unreachable, unless `XDG_CACHE_HOME`
+    (passed) points at its cache. On Windows corepack uses `LOCALAPPDATA` (passed); `COREPACK_HOME` is
+    not passed. Volta and asdf shims are expected to fail the same way (not measured). Either
+    way the scanner errors rather than reading clean.
+
+    Cleanup errors are ignored: on Windows a lingering grandchild (npx's node after a timeout) can hold
+    a file here open, and a raising `__exit__` would discard the finished scan for two empty files.
+    """
+    with tempfile.TemporaryDirectory(prefix="agentsec-npm-", ignore_cleanup_errors=True) as d:
+        home = Path(d)
+        user, global_ = home / "user.npmrc", home / "global.npmrc"
+        for f in (user, global_):
+            f.write_text("", encoding="utf-8")
+        (home / ".config").mkdir()
+        yield {
+            "HOME": d,
+            "USERPROFILE": d,
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "npm_config_userconfig": str(user),
+            "npm_config_globalconfig": str(global_),
+            "npm_config_update_notifier": "false",
+        }
+
+
 # Cap on captured/ingested scanner output. A hostile scanned repo can make a scanner
 # emit effectively unbounded stdout (memory DoS, same class as #419). Truncation
 # corrupts JSON by design: parse() then degrades to the "could not parse scanner
@@ -297,6 +351,7 @@ class Runner:
     surfacing: bool = False              # flags an architecture for review, does not prove a bug
     surfacing_rule_prefixes: tuple[str, ...] = ()   # per-RULE surfacing, when the whole check is not
     schema_state: bool = False           # reads `.sql` as schema state, so a dump can supersede it
+    attack_stage: str = UNCLASSIFIED_STAGE   # a value from `checkmeta.ATTACK_STAGE_ORDER`; ordering only
     # Network-egress tier this runner needs to run (the G5 policy, RFC #135). 0 = no egress
     # (local scanners: bandit/semgrep/eslint/gitleaks/hadolint) — never tier-gated. ≥1 = phones
     # out, so the audit loop skips it (disclosed) when the active --network tier is lower.

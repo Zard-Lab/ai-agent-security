@@ -68,6 +68,7 @@ class AuthDisabledByDefaultGuard(Guard):
     id = "auth-disabled-by-default"
     title = "Authentication explicitly disabled by a hardcoded default"
     area = "Login & access"
+    attack_stage = "identity"
 
     # auth_disabled_default.py: AUTH_ENABLED = False hardcoded default -> fires
     # auth-disabled-by-default/auth-toggle-literal-false (HIGH, CVE-2026-44338 PraisonAI).

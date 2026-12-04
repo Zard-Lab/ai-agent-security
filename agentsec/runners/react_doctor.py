@@ -66,7 +66,7 @@ from agentsec import pins
 from agentsec.detect import StackProfile
 from agentsec.findings import Finding, normalize_severity
 
-from .base import Runner, as_list, exec_capture_or_raise
+from .base import NPM_REGISTRY_ARG, Runner, as_list, exec_capture_or_raise, npm_config_isolation
 
 # Single source of truth: agentsec/pins.py (shared with the react-doctor CI component).
 REACT_DOCTOR_VERSION = pins.version("react-doctor")
@@ -125,7 +125,7 @@ class ReactDoctorRunner(Runner):
         if _installed_under(local, root):
             args = [str(local), *_FLAGS]  # provenance-clean installed tree (flagship style)
         else:
-            args = ["npx", "-y", f"react-doctor@{REACT_DOCTOR_VERSION}", *_FLAGS]
+            args = ["npx", "-y", NPM_REGISTRY_ARG, f"react-doctor@{REACT_DOCTOR_VERSION}", *_FLAGS]
         # Disable the Socket supply-chain PURL lookup. react-doctor (0.5.6/0.5.8, verified) reads a
         # FIXED-name config (`react-doctor.config.json`, JSON5) relative to the SCANNED dir — NOT the
         # CWD, and there is no `--config` flag. So we must place `supplyChain.enabled:false` there. If
@@ -160,7 +160,8 @@ class ReactDoctorRunner(Runner):
                 if created:
                     cfg_path.unlink(missing_ok=True)
         try:
-            _, out, _ = exec_capture_or_raise(args, cwd=fe, timeout=600)
+            with npm_config_isolation() as iso:
+                _, out, _ = exec_capture_or_raise(args, cwd=fe, timeout=600, env_extra=iso)
         finally:
             if owned:
                 cfg_path.unlink(missing_ok=True)

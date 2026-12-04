@@ -77,6 +77,7 @@ class DockerExposeSshGuard(Guard):
     id = "docker-expose-ssh"
     title = "Dockerfile EXPOSEs the SSH port"
     area = "Containers"
+    attack_stage = "exposure"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted in the canary's shared
     # `Dockerfile.hardening-canary`, which several guards trip at once, so the file stays in `canary.py`'s

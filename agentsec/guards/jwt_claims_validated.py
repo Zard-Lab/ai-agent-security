@@ -93,6 +93,7 @@ class JwtClaimsValidatedGuard(Guard):
     id = "jwt-claims-validated"
     title = "JWT decode disables a required claim check (exp/aud/iss/signature)"
     area = "Login & access"
+    attack_stage = "identity"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted in the canary's shared
     # `jwt_handler.py`, which several guards trip at once, so the file stays in `canary.py`'s base owned

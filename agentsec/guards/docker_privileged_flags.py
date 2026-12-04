@@ -207,6 +207,7 @@ class DockerPrivilegedFlagsGuard(Guard):
     id = "docker-privileged-flags"
     title = "Privileged-container / host-namespace flag enables container escape"
     area = "Containers"
+    attack_stage = "blast_radius"
 
     # docker-compose.yml: privileged: true -> fires privileged-or-host-namespace.
     # cap_add: [SYS_ADMIN] with no cap_drop -> fires the graded cap_add finding (CRITICAL)

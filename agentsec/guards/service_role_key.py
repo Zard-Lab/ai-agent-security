@@ -68,6 +68,7 @@ class ServiceRoleKeyGuard(Guard):
     id = "service-role-key"
     title = "Supabase service_role key exposed client-side"
     area = "Login & access"
+    attack_stage = "credentials"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted in the canary's shared
     # `.env.example`, which several guards trip at once, so the file stays in `canary.py`'s

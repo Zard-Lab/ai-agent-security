@@ -164,7 +164,7 @@ from pathlib import Path
 from typing import Literal, NamedTuple
 
 from agentsec.astutil import parse_cache_run, safe_ast_parse
-from agentsec.checkmeta import UNDECLARED_AREA, Tier
+from agentsec.checkmeta import UNCLASSIFIED_STAGE, UNDECLARED_AREA, Tier
 from agentsec.detect import NONPRODUCT_DIR_ALT, StackProfile, is_compose_file
 from agentsec.findings import Finding
 from agentsec.walk import walk_files
@@ -377,6 +377,7 @@ class Guard:
     surfacing: bool = False              # flags an architecture for review, does not prove a bug
     surfacing_rule_prefixes: tuple[str, ...] = ()   # per-RULE surfacing, when the whole check is not
     schema_state: bool = False           # reads `.sql` as schema state, so a dump can supersede it
+    attack_stage: str = UNCLASSIFIED_STAGE   # a value from `checkmeta.ATTACK_STAGE_ORDER`; ordering only
 
     def applies(self, profile: StackProfile) -> bool:  # noqa: ARG002
         raise NotImplementedError

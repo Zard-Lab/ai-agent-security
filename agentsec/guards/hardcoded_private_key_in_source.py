@@ -196,6 +196,7 @@ class HardcodedPrivateKeyInSourceGuard(Guard):
     id = "hardcoded-private-key-in-source"
     title = "Hardcoded/committed private key material in source"
     area = "Secrets"
+    attack_stage = "credentials"
 
     # leaked_key.pem: a real-shaped RSA PEM private key header -> fires
     # hardcoded-private-key-in-source. Must NOT contain: allow-hardcoded-private-key pragma.

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from agentsec.checkmeta import AREA_ORDER, FALLBACK_AREA
+from agentsec.checkmeta import AREA_ORDER, ATTACK_STAGE_ORDER, FALLBACK_AREA, UNCLASSIFIED_STAGE
 from agentsec.text_sanitize import neutralize_delivery_markers
 
 Severity = Literal["critical", "high", "medium", "low", "info"]
@@ -366,8 +366,30 @@ def governing_dumps(findings: list[Finding]) -> list[str]:
     })
 
 
+def _stage_rank(check_id: str) -> int:
+    """Position of a check's declared attack stage in `ATTACK_STAGE_ORDER` (lower = met earlier).
+
+    Ordering only. An id with no class to declare on (ingested or synthetic) and any check that
+    has not declared a stage rank as "unclassified", which sorts after every named stage."""
+    from agentsec.registry import check_meta  # lazy: avoids an import cycle
+
+    meta = check_meta(check_id)
+    stage = meta.attack_stage if meta is not None else UNCLASSIFIED_STAGE
+    try:
+        return ATTACK_STAGE_ORDER.index(stage)
+    except ValueError:
+        return len(ATTACK_STAGE_ORDER)
+
+
 def sort_findings(findings: list[Finding]) -> list[Finding]:
-    return sorted(findings, key=lambda f: f.sort_key())
+    """Severity first (never reordered across), then the check's attack stage, then the existing
+    (check id, location) order. The stage is a presentation tie-break within one severity, which
+    also makes it decide which findings survive a cap (`--top`, `--annotations`, the summary top 3)."""
+    def key(f: Finding) -> tuple[int, int, str, str]:
+        sev, check_id, location = f.sort_key()
+        return (sev, _stage_rank(f.check_id), check_id, location)
+
+    return sorted(findings, key=key)
 
 
 # ---------------------------------------------------------------------------

@@ -162,6 +162,21 @@ def test_na_computed_from_profile(tmp_path: Path) -> None:
     assert by_id["3a-xxe-safe-parsing"] == "covered"  # python item keeps its status
 
 
+def test_sourcemap_item_applicability_matches_guard_applies(tmp_path: Path) -> None:
+    item_id = "5-vite-sourcemaps-not-in-prod"
+    guard_features = {"frontend", "nextjs", "angular", "webpack"}
+    item = next(it for it in load_checklist().items if it.id == item_id)
+    assert set(item.applies_when) == guard_features
+
+    def state(features: set[str]) -> str:
+        result = coverage(tmp_path, profile=mkprofile(tmp_path, features=features))
+        return next(ci.state for ci in result.items if ci.item.id == item_id)
+
+    for feat in sorted(guard_features):
+        assert state({feat}) != "na", feat
+    assert state({"python"}) == "na"
+
+
 def test_coverage_state_is_the_checklist_status_not_the_live_registry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

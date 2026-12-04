@@ -156,6 +156,7 @@ class HardcodedLlmProviderKeyGuard(Guard):
     id = "hardcoded-llm-provider-key"
     title = "Hardcoded LLM provider API key literal in source"
     area = "Secrets"
+    attack_stage = "credentials"
 
     # llm_key.py: OpenAI-shaped key literal (has a digit, no test/placeholder marker) ->
     # fires hardcoded-llm-provider-key/known-provider-prefix (HIGH).

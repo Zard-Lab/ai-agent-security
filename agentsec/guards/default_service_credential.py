@@ -273,6 +273,7 @@ class DefaultServiceCredentialGuard(Guard):
     id = "default-service-credential"
     title = "Deployed service left on a well-known factory-default credential"
     area = "Secrets"
+    attack_stage = "credentials"
 
     canary_plant = CanaryPlant(
         files={

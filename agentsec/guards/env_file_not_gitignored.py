@@ -90,6 +90,7 @@ class EnvFileNotGitignoredGuard(Guard):
     id = "env-file-not-gitignored"
     title = "A .env file exists with no .gitignore exclusion"
     area = "Secrets"
+    attack_stage = "credentials"
 
     # .env: a real env file at repo root, no .gitignore anywhere -> fires
     # env-file-not-gitignored. Must NOT contain: a .gitignore covering .env*, or the pragma.

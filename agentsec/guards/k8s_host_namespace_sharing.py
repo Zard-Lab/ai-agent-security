@@ -38,6 +38,7 @@ class K8sHostNamespaceSharingGuard(Guard):
     id = "k8s-host-namespace-sharing"
     title = "Kubernetes workload shares a host namespace"
     area = "Kubernetes"
+    attack_stage = "blast_radius"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted in the canary's shared
     # `k8s-deployment.yaml`, which several guards trip at once, so the file stays in `canary.py`'s

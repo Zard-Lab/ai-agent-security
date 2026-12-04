@@ -32,6 +32,7 @@ class K8sPrivilegedContainerGuard(Guard):
     id = "k8s-privileged-container"
     title = "Kubernetes container runs in privileged mode"
     area = "Kubernetes"
+    attack_stage = "blast_radius"
 
     # Canary plant: EXPECTS-ONLY — no `files`. The violation is planted in the canary's shared
     # `k8s-deployment.yaml`, which several guards trip at once, so the file stays in `canary.py`'s

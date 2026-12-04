@@ -20,6 +20,77 @@ automatically by `scripts/cut-release.py <version> --summary "..."` when the rel
 
 ## Major Releases
 
+## v0.24.0 - Frontend and agent-framework exposure, and npm calls the repo cannot redirect
+
+**Date**: 2026-12-04
+**Focus**: Detect the exposure classes agentic attack frameworks look for first, and stop a scanned repo's npm config from steering the npm scanners
+**Stability**: Stable
+
+### Overview
+Recent reporting on agentic attack frameworks (Microsoft, GTIG/Mandiant, the FBI FLASH of 13 November) describes
+reconnaissance built from what an application leaves exposed: source maps and API documentation shipped to the
+browser, admin interfaces left on default credentials, publishing endpoints with basic authentication, and
+credential files committed to the repo. This release adds four guards and widens four more so agentsec finds
+those classes across the stacks people actually ship (Next.js, webpack, Angular, CRA, Express, NestJS, Spring),
+not only FastAPI and Vite. A new wiki research page sets out the exposure classes and which guard covers each.
+
+It also finishes the npm half of the scanner-isolation work started in v0.23.0: node-audit and react-doctor
+always name the public npm registry and no longer read the operator's npm config files. That is a change in
+default behaviour, which makes this a MINOR release; the migration is in `BREAKING_CHANGES.md`.
+
+### Key Changes
+#### 🔒 Security
+- **npm calls name the public registry and ignore your npm config**: `npm audit`, `npm audit signatures`,
+  `pnpm audit` and the react-doctor `npx` fetch get `--registry=https://registry.npmjs.org/` and run with an
+  empty agentsec-owned HOME, so a repo `.npmrc` cannot redirect them and your `~/.npmrc` token is not read.
+  Two residuals are documented and tracked (#1248). Both scanners run only at `--network tier1` (#1214 part B,
+  #1224).
+#### ✨ Features
+- **`sensitive-artifact-committed`** (new guard): Terraform state, OpenVPN and WireGuard configs, kubeconfig
+  credentials and HAR captures present in the tree. It reads the working tree honouring `.gitignore`; the
+  design doc says how to check what git actually tracks (#1244).
+- **`saml-signature-validation-disabled`** (new guard): a SAML service provider that does not require a signed
+  response or assertion (python3-saml, pysaml2, java-saml, passport-saml and others) (#1243).
+- **`auth-rate-limit-absent`** covers Express, NestJS, Flask and Django/DRF login, reset and OTP routes under
+  new rule ids, ignores comments, and reads more sensitive route names. The FastAPI findings are unchanged
+  (#1239, #1243).
+- **`azure-appservice-basic-publishing-auth`** and **`langflow-auto-login-enabled`** (new guards): an Azure App
+  Service or Function App that allows basic-authentication publishing (Kudu/SCM, WebDeploy, FTP), and Langflow
+  deployed with `LANGFLOW_AUTO_LOGIN=true`, which signs every visitor in as the superuser (#1242).
+- **`api-docs-exposed`** covers Express, NestJS and Spring docs and the FastAPI redoc/openapi gap, and a new low
+  rule flags a FastAPI app that hides the docs UI but still serves the schema, recommending `openapi_url=None`
+  (#1236, #1238, #1246).
+- **`vite-sourcemap-prod`** covers Next.js, webpack, Angular and CRA source maps; its title and checklist
+  applicability now say so. The guard id is unchanged (#1237, #1245).
+- **Attack-stage ordering**: each check declares the attack stage it guards, and findings of equal severity
+  are ordered exposure first. This also decides which findings `--top`, `--annotations` and the summary's
+  top 3 keep. Severity, the gate, fingerprints and finding text do not change (#1240).
+- **Stack detection**: Spring (Maven, Gradle and version catalogs), NestJS, Angular and webpack are detected
+  stack features, so the guards above select on them (#1236).
+#### 📚 Documentation
+- New wiki research page on agentic attack framework exposure classes, with every attribution checked
+  against its source (#1241).
+
+### Schema / On-disk Changes
+- None. Baseline entries in `agentsec-exceptions.json` keep matching: guard ids are unchanged, and only
+  agentsec's own self-reference entries moved.
+
+### Impact
+**User-Facing**:
+- Runs that relied on a repo `.npmrc` registry, or on your own npm config reaching node-audit or react-doctor,
+  change; see `BREAKING_CHANGES.md`.
+- New findings on stacks beyond FastAPI/Vite, and four new guards (543 total). A capped view (`--top N`,
+  `--annotations N`) may show a different finding of the same severity than v0.23.0 did.
+**Developer-Facing**:
+- `Guard.attack_stage` joins `area`, `tier`, `surfacing` and `schema_state` as a per-guard declaration
+  (vocabulary `checkmeta.ATTACK_STAGE_ORDER`).
+
+### GitHub Issues Addressed
+- #1214 (part B). PRs #1224, #1236, #1237, #1238, #1239, #1240, #1241, #1242, #1243, #1244, #1245, #1246.
+  Follow-ups: #1248 (npm residuals).
+
+---
+
 ## v0.23.0 - The scanned repo cannot steer the scanners
 
 **Date**: 2026-12-02

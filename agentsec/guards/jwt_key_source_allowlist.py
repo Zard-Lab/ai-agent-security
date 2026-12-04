@@ -146,6 +146,7 @@ class JwtKeySourceAllowlistGuard(Guard):
     id = "jwt-key-source-allowlist"
     title = _TITLE
     area = "Login & access"
+    attack_stage = "identity"
 
     # auth_verify.py: get_unverified_header(...) + header["jku"] with no allowlist check
     # -> fires jwt-key-source-allowlist/untrusted-key-source (HIGH for jku).

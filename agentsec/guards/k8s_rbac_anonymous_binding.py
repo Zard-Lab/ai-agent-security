@@ -80,6 +80,7 @@ class K8sRbacAnonymousBindingGuard(Guard):
     id = "k8s-rbac-anonymous-binding"
     title = "Kubernetes RBAC binding grants a role to the anonymous user"
     area = "Kubernetes"
+    attack_stage = "identity"
 
     # k8s-rbac-binding.yaml: a ClusterRoleBinding granting a role to system:anonymous ->
     # k8s-rbac-anonymous-binding/subject-is-system-anonymous. A distinct manifest family (RBAC
