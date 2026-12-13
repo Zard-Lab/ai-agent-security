@@ -1458,6 +1458,54 @@ def test_strip_go_comments_js_line_boundary_chars_do_not_survive_inside_a_real_c
         assert "real := 1" in out
 
 
+def test_strip_go_comments_strings_all_blanks_every_literal_content_keeping_delimiters() -> None:
+    # `strings="all"` (#1264 review): a call named only inside a literal must not read as code.
+    src = 'log.Print("x NewSSEServer(s)", \'"\', `raw\nNewSSEServer(s)`) // c\nreal(s)\n'
+    out = strip_go_comments(src, strings="all")
+    assert "NewSSEServer" not in out
+    assert out.startswith('log.Print("') and "real(s)" in out
+    # Delimiters stay (two `"`, two `'`, two backticks); the rune's own `"` is content, so it goes.
+    assert out.count('"') == 2 and out.count("`") == 2 and out.count("'") == 2
+    assert len(out) == len(src) and out.splitlines()[2:] == src.splitlines()[2:]
+
+
+def test_strip_go_comments_strings_all_blanks_escapes_without_desync() -> None:
+    src = 'a := "q\\"NewSSEServer(s)\\\\" ; b := NewSSEServer(s)\n'
+    out = strip_go_comments(src, strings="all")
+    assert out.count("NewSSEServer(s)") == 1 and out.endswith("b := NewSSEServer(s)\n")
+
+
+def test_strip_go_comments_strings_raw_keeps_interpreted_strings() -> None:
+    src = 'h := r.Header.Get("Authorization")\nvar doc = `r.Header.Get("Authorization")`\n'
+    out = strip_go_comments(src, strings="raw")
+    assert out.splitlines()[0] == 'h := r.Header.Get("Authorization")'
+    assert "Authorization" not in out.splitlines()[1]
+
+
+def test_strip_go_comments_strings_modes_keep_the_unterminated_raw_cap() -> None:
+    # The blast-radius cap still holds: a stray backtick is code, not a raw string to EOF.
+    src = "q := `SELECT 1\nNewSSEServer(s)\n"
+    assert "NewSSEServer(s)" in strip_go_comments(src, strings="raw")
+    assert "NewSSEServer(s)" in strip_go_comments(src, strings="all")
+
+
+def test_strip_go_comments_default_keeps_strings() -> None:
+    src = 'log.Print("NewSSEServer(s)") ; x := `y`\n'
+    assert strip_go_comments(src) == src
+
+
+def test_strip_go_comments_strings_modes_invariants_hold_under_fuzz() -> None:
+    import random
+
+    rng = random.Random(1264)
+    alphabet = list("abc/*'\"`\\ \n\r\t;:=(){}[].req123gonotacomment \x0b\x0c")
+    for _ in range(3000):
+        s = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 60)))
+        for out in (strip_go_comments(s, strings="raw"), strip_go_comments(s, strings="all")):
+            assert len(out) == len(s)
+            assert len(out.splitlines()) == len(s.splitlines())
+
+
 def test_go_scan_dirs_resolves_detected_dirs(tmp_path: Path) -> None:
     (tmp_path / "cmd").mkdir()
     prof = mkprofile(tmp_path, go_dirs=["cmd"])

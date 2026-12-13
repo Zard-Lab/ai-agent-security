@@ -180,9 +180,11 @@ _STANDARDS = ["OWASP:API4", "OWASP:A07"]
 
 _LOOKAHEAD_LINES = 3
 # Lines a Nest handler lookahead may spend on decorators stacked under the route decorator
-# (`@HttpCode(200)`, a multi-line `@UseGuards(...)`). Bounded so an unclosed `(` cannot make
-# every route rescan the rest of the file.
-_NEST_DECORATOR_LINES = 20
+# (`@HttpCode(200)`, a multi-line `@UseGuards(...)`) and on blank or comment-only lines between
+# them. Bounded so an unclosed `(` cannot make every route rescan the rest of the file. A heavy
+# Swagger stack (several multi-line `@ApiResponse` plus an `@ApiBody` with an inline schema) runs
+# past 20 lines, so the cap is 60; measured on 8000 routes with unclosed parens it stays linear.
+_NEST_DECORATOR_LINES = 60
 _NEST_VERBS = frozenset({"Post", "Get", "Put", "Patch", "Delete", "All"})
 
 
@@ -193,7 +195,14 @@ def _nest_handler_is_sensitive(code_lines: list[str], mask_lines: list[str], sta
     arguments span lines, are skipped without spending the `_LOOKAHEAD_LINES` budget: before
     this, `@HttpCode(200)` was read as the handler name and hid `signIn` (#1243 review M1).
     The decorator shape and its paren depth are read on the string-blanked `mask_lines`, so a
-    `(` inside a string argument cannot unbalance it."""
+    `(` inside a string argument cannot unbalance it. Blank and comment-only lines (comments are
+    already blanked) draw on the same decorator allowance, not the handler budget, so a JSDoc block
+    or a few blank lines between decorators no longer hide the handler.
+
+    Known limit: a regex literal with an unbalanced paren inside a decorator argument, such as
+    a slash, an open paren and a slash, is not blanked, so the depth stays above zero and the handler is read as part
+    of the decorator. The result is a miss, bounded by the allowance above. A regex-aware mask
+    would be needed to close it, and regexes in route decorators are rare."""
     budget = _LOOKAHEAD_LINES
     skips = _NEST_DECORATOR_LINES
     depth = 0
@@ -204,6 +213,11 @@ def _nest_handler_is_sensitive(code_lines: list[str], mask_lines: list[str], sta
                 return False
             skips -= 1
             depth = max(0, depth + shape.count("(") - shape.count(")"))
+            continue
+        if not code_lines[j].strip():
+            if skips == 0:
+                return False
+            skips -= 1
             continue
         if budget == 0:
             return False

@@ -95,6 +95,26 @@ script, an `.env`, `.env.local`, `.env.production` or `.env.production.local` fi
 count), or any Dockerfile or YAML file in the repo sets
 `GENERATE_SOURCEMAP` to `false`.
 
+**Build output (`dist/` and `build/`).** The shared walker never enters these folders, so this rule
+looks for itself, and only for source maps. It lists `dist/` and `build/` folders at the repo root
+or up to two folders down (at most 200 folders listed, hidden and vendored folders and symlinks never
+entered), then looks at up to 2000 files in each. A file named `*.js.map`, `*.mjs.map`, `*.cjs.map` or
+`*.css.map` counts when its first 64 KiB holds the `"version"` key and a `"sources"` or `"mappings"`
+key. A map counts as committed when no `.gitignore` covers it or any folder above it, so an ignored
+`dist/` (the usual case) stays silent. A build folder is skipped without being read only when the
+folder itself is ignored as a directory (`dist/`, `dist`, `/dist/`), because git cannot re-include a
+file inside an excluded directory. A narrower rule such as `dist/*.map` (which does not reach
+`dist/assets/`) or `*.map` with a `!` re-include is judged map by map, so it never silences a map it
+does not cover. Maps under test or fixture paths are skipped. There is one
+low finding per build folder, with the count, the first path and whether the maps embed
+`sourcesContent`. The `security: allow-vite-sourcemap` pragma in a `vite.config.*`,
+`webpack.config.*` or `package.json` next to the build folder, at the repo root, or in any Vite config
+silences it. **A cut-short scan says so:** a build folder that hit the file cap and yielded a map
+states on its own finding that more may exist. Every other capped scope, a build folder that hit the
+file cap with no map in the part read or the folder listing cap, gets an info finding
+(`build-output-scan-truncated`) naming it, even when another build folder did yield a map. So a
+truncated scan never reads as a clean one.
+
 ## Severity rationale
 
 **MEDIUM** for a shipped, referenced map. Sourcemaps in production do not enable remote code
@@ -110,7 +130,7 @@ App rule reports a default rather than an explicit setting.
 
 | Scenario | Why missed | Mitigation |
 |---|---|---|
-| A `.map` file already committed or built under `dist/` or `build/` | The shared file walker skips build output, so no rule sees it. This is why the checklist item stays partial | Check the deployed artifact, or add a post-build step that fails on `*.map` |
+| A map in a build folder deeper than two levels, past the file cap, or named other than `*.js.map` / `*.mjs.map` / `*.cjs.map` / `*.css.map` | The build-output look is bounded on purpose. A cap hit is disclosed, never silent | Check the deployed artifact, or add a post-build step that fails on `*.map` |
 | A build config under a `build/` or `dist/` directory, such as a webpack config at `build/webpack.prod.conf.js` (the classic Vue and webpack layout) | The shared walker skips directories named `build` and `dist` at any depth, so the config is never read and no rule fires | Move the config out of `build/`, or review it by hand |
 | `sourcemap`, `devtool` or `productionBrowserSourceMaps` set from an environment variable or a computed value | Rules read literal values only | Human review of CI/CD env vars |
 | `devtool: isProd ? 'source-map' : 'eval'` (a ternary that picks a map for production) | The `devtool` value is not a plain literal, so the rule stays silent rather than guess the branch | Review mode-conditional devtool by hand |
@@ -145,7 +165,7 @@ The original Vite rule has never skipped non-product paths, and keeps that behav
 
 | ID | Before | After | Reason |
 |---|---|---|---|
-| `5-vite-sourcemaps-not-in-prod` | `manual` | `partial` | The guard detects the literal config settings; a `.map` file already under `dist/` or `build/` is invisible to the walker. Status unchanged by the multi-stack rules |
+| `5-vite-sourcemaps-not-in-prod` | `manual` | `partial` | The guard detects the literal config settings; a `.map` file under `dist/` or `build/` is found by a bounded look when no `.gitignore` covers it (capped, and disclosed when cut short); maps in deeper or larger build folders and build configs under `build/` are still not seen. Status unchanged: still partial |
 
 ## Tests
 
@@ -164,6 +184,7 @@ by a planted-violation test.
 | webpack | Every source-map form with its severity; production file names fire; `false`, `eval*`, dev names, development mode, env ternaries, comments, strings, vendor copies stay silent; pragma |
 | Angular | `true`, `{scripts: true}`, hidden is low, inheritance from `options` and production override, development-only, missing production, non-build targets, invalid JSON, commented JSON, distinct locations, pragma |
 | Create React App | Default build fires; craco and explicit `true` fire; build script, `.env*`, Dockerfile and CI mitigations silence it; commented or `true` env does not; no build command, no dependency and non-product copies stay silent; pragma |
+| Build output | `dist/` and `build/` maps fire, nested packages too; a narrow `.gitignore` (`dist/*.map`, a `!` re-include, a pattern naming another file) still fires; an ignored folder, `*.map`, `dist/**` and a nested `dist/.gitignore` stay silent; non-map files, fixture paths and symlinked folders stay silent; pragma; each cap is disclosed, including a capped map-less folder next to a folder with a map, and an uncapped scan adds no truncation finding |
 
 # Citations
 

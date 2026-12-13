@@ -1,6 +1,6 @@
 {
-  "version": "0.24.0",
-  "released": "2026-12-04",
+  "version": "0.24.1",
+  "released": "2026-12-12",
   "owasp_edition": "2021",
   "items": [
     {
@@ -8466,6 +8466,27 @@
       "cwe": "CWE-494"
     },
     {
+      "id": "8-updater-integrity-disabled",
+      "section": "8",
+      "section_title": "Application Code",
+      "title": "A desktop app's auto-updater verifies the update's signature and fetches the feed over HTTPS",
+      "severity": "high",
+      "standards": [
+        "OWASP:A08"
+      ],
+      "applies_when": [
+        "electron",
+        "tauri",
+        "sparkle"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "updater-integrity-disabled"
+      ],
+      "verified_by": "tests/guards/test_updater_integrity_disabled.py::test_electron_builder_signature_check_off_fires_high_in_package_json",
+      "cwe": "CWE-494"
+    },
+    {
       "id": "8-autostart-persistence-mechanism",
       "section": "8",
       "section_title": "Application Code",
@@ -10597,13 +10618,16 @@
       "id": "8-claude-hook-rce",
       "section": "8",
       "section_title": "CI/CD & Supply Chain",
-      "title": "Claude Code hook commands are not exploitable via unquoted variable expansion or a pre-trust local hook",
+      "title": "Claude Code hook commands are not exploitable via unquoted variable expansion, a pre-trust local hook, or a download-and-execute command",
       "severity": "high",
       "standards": [
         "CWE-78",
         "CWE-88",
         "CWE-284",
-        "OWASP:A01"
+        "OWASP:A01",
+        "CWE-494",
+        "CWE-829",
+        "OWASP:A08"
       ],
       "applies_when": [],
       "status": "covered",

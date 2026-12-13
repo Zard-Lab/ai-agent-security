@@ -134,7 +134,8 @@ Gateway usage plan).
 | `default_limits=` / `dependencies=` pointing at a name that is empty at runtime | A non-literal limits expression cannot be resolved statically and is credited as configured |
 | Non-standard path/function naming (e.g. `/auth/v2/enter`, `def do_signin_flow`) | Keyword list is a fixed set; an unusual name that doesn't contain any of them is not recognized |
 | Compound names such as `/verification-code` or `/recovery-codes` | The new names match whole segments only, so a longer word that merely starts with one does not match |
-| Sensitive keyword more than 3 lines below the decorator (e.g. decorators stacked with other middleware) | Lookahead is capped at 3 lines to bound false-positive risk from scanning too far |
+| Sensitive keyword more than 3 lines below the decorator (Python and Express) | Lookahead is capped at 3 lines to bound false-positive risk from scanning too far |
+| A NestJS handler under a very long decorator stack, or a decorator argument holding a regex literal with an unbalanced paren | Nest skips stacked decorators, blank lines and comments up to 60 lines, then stops without judging the handler. A regex literal such as a slash, an open paren and a slash is not blanked, so the paren depth stays open and the handler is read as part of the decorator |
 
 ## False positive scenarios
 

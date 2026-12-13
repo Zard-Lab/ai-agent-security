@@ -115,6 +115,7 @@ _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "dockerfile-workdir-sensitive-path",
     "dom-xss-sinks", "download-execute-chain",
     "electron-security-misconfig",
+    "updater-integrity-disabled",
     "env-secret-console-log", "env-secret-in-prompt", "env-secret-logged",
     "environ-dump-to-network", "error-info-leak",
     "fail-safe-exception", "forwarded-header-blind-trust", "git-in-docker", "guardrail-architecture",

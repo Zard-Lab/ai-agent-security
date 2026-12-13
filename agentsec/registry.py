@@ -575,6 +575,7 @@ from agentsec.guards.unrestricted_file_upload import UnrestrictedFileUploadGuard
 from agentsec.guards.unsafe_deserialization import UnsafeDeserializationGuard
 from agentsec.guards.untrusted_manifest_name_path_join import UntrustedManifestNamePathJoinGuard
 from agentsec.guards.untrusted_package_install_source import UntrustedPackageInstallSourceGuard
+from agentsec.guards.updater_integrity_disabled import UpdaterIntegrityDisabledGuard
 from agentsec.guards.upload_no_size_limit import UploadNoSizeLimitGuard
 from agentsec.guards.upstream_response_unvalidated import UpstreamResponseUnvalidatedGuard
 from agentsec.guards.vite_client_secret import ViteClientSecretGuard
@@ -990,6 +991,7 @@ ALL_GUARDS: list[Guard] = [
     InsecureTempfileMktempGuard(),
     CleartextSecretStorageGuard(),
     ElectronSecurityMisconfigGuard(),
+    UpdaterIntegrityDisabledGuard(),
     JsCorsWildcardGuard(),
     JsRegexInjectionDosGuard(),
     JsHelmetHeaderDisabledGuard(),

@@ -418,6 +418,7 @@ def _dispatch_roots(
             return []
 
     class _RunnerProbe(Runner):
+        executes_repo_code = False  # a local stand-in, not the scanned repo's code (#1231)
         id = "root-probe-runner"
         area = "Secrets"
         binary = "root-probe"

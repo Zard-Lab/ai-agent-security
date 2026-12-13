@@ -91,6 +91,9 @@ class TrivyRunner(Runner):
         "name+tag already named in the report — no source code, no local files"
     )
     deterministic = False  # live: downloads + queries the trivy CVE DB
+    # Declared, not inherited (#1231): trivy scans the tree as data; its config is pinned to an agentsec-owned
+    # file (#1218).
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:  # noqa: ARG002
         return True

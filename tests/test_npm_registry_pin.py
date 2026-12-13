@@ -59,7 +59,10 @@ def test_npm_audit_and_signatures_both_pin_the_registry(tmp_path: Path, monkeypa
 def test_pnpm_audit_pins_the_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _calls(monkeypatch, "node_audit")
     NodeAuditRunner().invoke(tmp_path, StackProfile(root=tmp_path, package_managers=["pnpm"]))
-    assert seen == [["pnpm", "audit", "--json", NPM_REGISTRY_ARG]]
+    assert seen == [[
+        "pnpm", "audit", "--json", NPM_REGISTRY_ARG, "--config.ignore-pnpmfile=true",  # #1221
+        "--config.manage-package-manager-versions=false", "--config.pm-on-fail=ignore",  # #1255 review
+    ]]
 
 
 def test_npx_pins_the_registry_before_the_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

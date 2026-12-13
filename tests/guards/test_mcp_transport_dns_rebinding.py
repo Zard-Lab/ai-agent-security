@@ -298,3 +298,144 @@ def test_applies_requires_mcp_and_python_features(tmp_path: Path) -> None:
     assert guard.applies(mkprofile(tmp_path, features={"mcp", "python"})) is True
     assert guard.applies(mkprofile(tmp_path, features={"python"})) is False
     assert guard.applies(mkprofile(tmp_path, features={"mcp", "typescript"})) is False
+
+
+# --- Go (`mcp-go`): the SDKs check the Host header by default, so the finding is an opt-out ---
+
+_GO_RULE = "mcp-transport-dns-rebinding/go-localhost-protection-disabled"
+
+
+def _run_go(root: Path, files: dict[str, str]) -> list:  # type: ignore[type-arg]
+    for name, body in files.items():
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+    return McpTransportDnsRebindingGuard().run(root, mkprofile(root, features={"go", "mcp-go"}))
+
+
+@pytest.mark.parametrize("line", [
+    "h := server.NewStreamableHTTPServer(s, server.WithDisableLocalhostProtection(true))",
+    "h := server.NewSSEServer(s, server.WithSSEDisableLocalhostProtection( true ))",
+    "opts := &mcp.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true}",
+    "opts.DisableLocalhostProtection = true",
+])
+def test_go_opt_out_fires(tmp_path: Path, line: str) -> None:
+    findings = _run_go(tmp_path, {"main.go": f"package main\n\nfunc main() {{\n\t{line}\n}}\n"})
+    assert [(f.rule, f.severity, f.location) for f in findings] == [(_GO_RULE, "high", "main.go:4")]
+
+
+@pytest.mark.parametrize("line", [
+    "h := server.NewStreamableHTTPServer(s, server.WithDisableLocalhostProtection(false))",
+    "opts := &mcp.StreamableHTTPOptions{DisableLocalhostProtection: false}",
+    "opts.DisableLocalhostProtection = cfg.Bench",  # not a literal true: unknown, stays silent
+    "// opts.DisableLocalhostProtection = true",
+    'log.Print("set DisableLocalhostProtection: true to bench")',
+    "h := server.NewStreamableHTTPServer(s)",  # the default keeps the check on
+])
+def test_go_no_opt_out_is_silent(tmp_path: Path, line: str) -> None:
+    assert _run_go(tmp_path, {"main.go": f"package main\n\nfunc main() {{\n\t{line}\n}}\n"}) == []
+
+
+def test_go_app_host_allowlist_elsewhere_credits(tmp_path: Path) -> None:
+    # radar's shape: the SDK check is off, the app checks Host itself in front of /mcp.
+    server = "package mcp\n\nfunc h() {\n\topts.DisableLocalhostProtection = true\n}\n"
+    flags = 'package cmd\n\nfunc init() {\n\tflag.StringVar(&allowedHosts, "allowed-hosts", "", "hosts")\n}\n'
+    assert _run_go(tmp_path, {"internal/mcp/server.go": server, "cmd/radar/flags.go": flags}) == []
+
+
+def test_go_mcp_go_allowed_hosts_option_does_not_credit(tmp_path: Path) -> None:
+    # mcp-go's disable flag turns its own allow-list off too, so listing hosts there is no defence.
+    line = 'server.NewStreamableHTTPServer(s, server.WithAllowedHosts("mcp.example.com"), server.WithDisableLocalhostProtection(true))'
+    findings = _run_go(tmp_path, {"main.go": f"package main\n\nfunc main() {{\n\t{line}\n}}\n"})
+    assert [f.rule for f in findings] == [_GO_RULE]
+
+
+def test_go_allowlist_only_in_a_test_file_does_not_credit(tmp_path: Path) -> None:
+    body = "package main\n\nfunc main() {\n\topts.DisableLocalhostProtection = true\n}\n"
+    test = "package main\n\nvar allowedHosts = []string{\"x\"}\n"
+    assert len(_run_go(tmp_path, {"main.go": body, "main_test.go": test})) == 1
+
+
+def test_go_opt_out_under_examples_does_not_anchor(tmp_path: Path) -> None:
+    body = "package main\n\nfunc main() {\n\topts.DisableLocalhostProtection = true\n}\n"
+    assert _run_go(tmp_path, {"examples/bench/main.go": body}) == []
+
+
+def test_go_pragma_suppresses(tmp_path: Path) -> None:
+    body = (
+        "package main\n\nfunc main() {\n"
+        "\topts.DisableLocalhostProtection = true // security: allow-mcp-dns-rebinding\n}\n"
+    )
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+def test_applies_on_mcp_go_alone_and_python_branch_unchanged(tmp_path: Path) -> None:
+    g = McpTransportDnsRebindingGuard()
+    assert g.applies(mkprofile(tmp_path, features={"go", "mcp-go"}))
+    assert not g.applies(mkprofile(tmp_path, features={"go"}))
+    # A Go-only profile never runs the Python scan, even with a Python transport on disk.
+    (tmp_path / "server.py").write_text(
+        "from mcp.server.streamable_http import StreamableHTTPServerTransport\n"
+        "t = StreamableHTTPServerTransport()\n",
+        encoding="utf-8",
+    )
+    assert _run_go(tmp_path, {}) == []
+
+
+def test_go_inbound_auth_credits(tmp_path: Path) -> None:
+    # A rebinding page cannot supply the user's token, so a server that checks one is not
+    # reachable this way (logchef's shape: bearer token on the mount, SDK check off for a proxy).
+    body = "package main\n\nfunc main() {\n\topts.DisableLocalhostProtection = true\n}\n"
+    mw = (
+        "package auth\n\nfunc check(w http.ResponseWriter, r *http.Request) {\n"
+        '\tif r.Header.Get("Authorization") == "" { http.Error(w, "no", http.StatusUnauthorized) }\n}\n'
+    )
+    assert _run_go(tmp_path, {"main.go": body, "internal/auth/auth.go": mw}) == []
+
+
+def test_go_outbound_bearer_header_does_not_credit(tmp_path: Path) -> None:
+    body = "package main\n\nfunc main() {\n\topts.DisableLocalhostProtection = true\n}\n"
+    client = 'package llm\n\nfunc call() {\n\treq.Header.Set("Authorization", "Bearer "+key)\n}\n'
+    assert len(_run_go(tmp_path, {"main.go": body, "pkg/llm/client.go": client})) == 1
+
+
+@pytest.mark.parametrize("marker", [
+    "cfg.TrustedHosts", "trusted_hosts", "hostValidationMiddleware(next)", "AllowedHosts []string",
+])
+def test_go_app_host_check_vocabulary_credits(tmp_path: Path, marker: str) -> None:
+    # mcpproxy-go's shape: the SDK check is replaced by the app's own Host validation.
+    body = "package main\n\nfunc main() {\n\topts.DisableLocalhostProtection = true\n}\n"
+    app = f"package server\n\nfunc wire() {{\n\t_ = {marker}\n}}\n"
+    assert _run_go(tmp_path, {"main.go": body, "internal/server/hosts.go": app}) == []
+
+
+# --- #1264 review: gofmt's trailing-comma call form, and raw-string auth text ---
+
+@pytest.mark.parametrize("call", [
+    "server.WithDisableLocalhostProtection( true, )",
+    "server.WithDisableLocalhostProtection(true,)",
+    "server.WithSSEDisableLocalhostProtection(\n\t\ttrue,\n\t)",
+])
+def test_go_opt_out_with_a_trailing_comma_fires(tmp_path: Path, call: str) -> None:
+    # Low 3: gofmt writes a wrapped call's last argument with a trailing comma.
+    body = f"package main\n\nfunc main() {{\n\th := server.NewStreamableHTTPServer(s, {call})\n}}\n"
+    findings = _run_go(tmp_path, {"main.go": body})
+    assert [(f.rule, f.location) for f in findings] == [(_GO_RULE, "main.go:4")]
+
+
+@pytest.mark.parametrize("call", [
+    "server.WithDisableLocalhostProtection(false,)",
+    "server.WithDisableLocalhostProtection(\n\t\tfalse,\n\t)",
+    "server.WithDisableLocalhostProtection(true, other)",  # not the one-argument option shape
+    'log.Print("server.WithDisableLocalhostProtection(true,)")',
+])
+def test_go_trailing_comma_neighbours_stay_silent(tmp_path: Path, call: str) -> None:
+    body = f"package main\n\nfunc main() {{\n\th := server.NewStreamableHTTPServer(s, {call})\n}}\n"
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+def test_go_auth_text_in_a_raw_string_does_not_credit(tmp_path: Path) -> None:
+    # The shared inbound-auth credit ignores raw-string content here too (an embedded doc).
+    body = "package main\n\nfunc main() {\n\topts.DisableLocalhostProtection = true\n}\n"
+    doc = 'package docs\n\nvar Usage = `if r.Header.Get("Authorization") == "" { w.WriteHeader(401) }`\n'
+    assert len(_run_go(tmp_path, {"main.go": body, "internal/docs/usage.go": doc})) == 1

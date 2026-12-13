@@ -79,7 +79,7 @@ Text & call-site scanning
   enclosing_function               The full, bidirectional text (decorator stack through body, string...
 
 Comment & string blanking
-  strip_go_comments                Blank Go `//` and `/* */` comments, preserving layout...
+  strip_go_comments                Blank Go `//` and `/* */` comments, and optionally string content...
   strip_php_heredocs               Blank PHP heredoc/nowdoc BODIES (`<<<EOT ... EOT` / `<<<'EOT' ... EOT`)...
   strip_php_comments               Blank PHP `//`, `#`, and `/* */` comments, preserving layout...
   strip_java_comments              Blank Java `//` and `/* */` comments, preserving layout...
@@ -3069,9 +3069,18 @@ _GO_LINE_TERMINATOR = "\n"
 
 
 # === helpers: Comment & string blanking =====================================================================
-def strip_go_comments(text: str) -> str:
-    """Blank Go `//` and `/* */` comments, preserving layout. String/rune/raw-string-aware, so a
-    `//` or `/*` inside a literal is not mistaken for a comment.
+def strip_go_comments(text: str, *, strings: Literal["keep", "raw", "all"] = "keep") -> str:
+    """Blank Go `//` and `/* */` comments, and optionally string content, preserving layout.
+    String/rune/raw-string-aware, so a `//` or `/*` inside a literal is not mistaken for a comment.
+
+    `strings` also blanks literal CONTENT (the delimiters stay, so a call still reads as
+    `f("    ")`): `"all"` blanks every interpreted string, rune and raw string, for a match that
+    must be live code (a constructor or option named only in a log or help string is not a call);
+    `"raw"` blanks only raw (backtick) strings, for a match that needs an interpreted string's text
+    (a header name such as `"Authorization"`) but must not be earned by an embedded document or
+    template. The default `"keep"` leaves every literal intact. The two caps below apply the same
+    way: an unterminated raw string is left as code, and an unterminated interpreted string is
+    blanked only up to the end of its line.
 
     Go has three quoting forms, each with different rules — unlike a single plain-quote path,
     this needs all three tracked distinctly (Go spec, "String and character literals"):
@@ -3114,6 +3123,8 @@ def strip_go_comments(text: str) -> str:
     in_raw = False  # inside a `...` raw string literal — nothing inside it is ever a comment
     block_close_absent = False  # once */ is absent from the tail it is absent for every later /*
     raw_close_absent = False  # once ` is absent from the tail it is absent for every later `
+    blank_raw = strings != "keep"
+    blank_quoted = strings == "all"
 
     def blank(j: int) -> None:  # replace with a space, but never a line-boundary char (keeps alignment)
         if text[j] not in _JS_LINE_BOUNDARIES:
@@ -3124,10 +3135,16 @@ def strip_go_comments(text: str) -> str:
         if in_raw:
             if c == "`":
                 in_raw = False
+            elif blank_raw:
+                blank(i)
             i += 1
             continue
         if quote:
             if c == "\\":  # escape — this char + the next are literal, can't close the string
+                if blank_quoted:
+                    blank(i)
+                    if i + 1 < n:
+                        blank(i + 1)
                 i += 2
                 continue
             if c == quote:
@@ -3139,6 +3156,8 @@ def strip_go_comments(text: str) -> str:
                 # pass re-reads it as ordinary code (real Go: this is a syntax error either way).
                 quote = ""
                 continue
+            if blank_quoted:
+                blank(i)
             i += 1
             continue
         if c == "/" and i + 1 < n and text[i + 1] == "/":  # // line comment

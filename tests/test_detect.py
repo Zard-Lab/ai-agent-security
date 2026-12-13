@@ -46,9 +46,10 @@ def _build_saas_repo(root: Path) -> None:
         "CREATE POLICY profile_owner ON public.profiles TO authenticated "
         "USING (id = (select auth.uid()));\n", encoding="utf-8"
     )
-    # a clean SaaS frontend: pinned deps + pinned packageManager (pnpm)
+    # a clean SaaS frontend: pinned deps + pinned packageManager (pnpm). vite 8.3.7 is past every vite
+    # floor (CVE-2026-39363's 8.0.5 and CVE-2026-140097's 8.3.7 on the 8.3 line).
     (root / "frontend" / "package.json").write_text(
-        '{"packageManager": "pnpm@11.9.0", "dependencies": {"react": "19.0.0", "vite": "8.0.5"}}', encoding="utf-8"
+        '{"packageManager": "pnpm@11.9.0", "dependencies": {"react": "19.0.0", "vite": "8.3.7"}}', encoding="utf-8"
     )
     # ...a committed lockfile + a 48h cooldown + trust policy (so js-supply-chain stays quiet).
     # pnpm blocks build scripts by default → no lifecycle-scripts finding.
@@ -1017,6 +1018,48 @@ def test_detect_mcp_from_a_dependency_or_import(tmp_path: Path, files: dict[str,
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text, encoding="utf-8")
     assert ("mcp" in detect(tmp_path).features) is fires
+
+
+_GO_MAIN = "package main\n\nfunc main() {}\n"
+
+
+@pytest.mark.parametrize(("go_mod", "fires"), [
+    ("module x\n\ngo 1.23\n\nrequire (\n\tgithub.com/mark3labs/mcp-go v0.32.0\n)\n", True),
+    ("module x\n\nrequire github.com/modelcontextprotocol/go-sdk v1.9.0\n", True),
+    ("module x\n\nrequire (\n\tgithub.com/mark3labs/mcp-go v0.32.0 // pinned for the SSE fix\n)\n", True),
+    # FP-bait: a dependency's dependency, a comment, a replace directive, a longer module path.
+    ("module x\n\nrequire (\n\tgithub.com/mark3labs/mcp-go v0.32.0 // indirect\n)\n", False),
+    ("module x\n\n// github.com/mark3labs/mcp-go v0.32.0\n", False),
+    ("module x\n\nreplace github.com/mark3labs/mcp-go v0.1.0 => ../mcp-go\n", False),
+    ("module x\n\nrequire github.com/mark3labs/mcp-go-extras v1.0.0\n", False),
+    # The SDK's own repo declares the module, it does not require it.
+    ("module github.com/modelcontextprotocol/go-sdk\n\ngo 1.23\n", False),
+    # Only a `require` block's bare lines are requirements: an exclude/replace/retract block lists
+    # modules the same way (#1264 review), and an `//indirect` line inside a block stays out.
+    ("module x\n\nexclude (\n\tgithub.com/mark3labs/mcp-go v0.1.0\n)\n", False),
+    ("module x\n\nreplace (\n\tgithub.com/mark3labs/mcp-go v0.1.0 => github.com/fork/mcp-go v0.1.1\n)\n", False),
+    ("module x\n\nretract (\n\tv0.1.0\n)\n\nexclude (\n\tgithub.com/modelcontextprotocol/go-sdk v1.0.0\n)\n", False),
+    ("module x\n\nrequire (\n\tgithub.com/modelcontextprotocol/go-sdk v1.9.0 //indirect\n)\n", False),
+    # A require after another directive's block has closed is read as a requirement again.
+    ("module x\n\nexclude (\n\tgithub.com/x/y v1.0.0\n)\n\nrequire (\n\tgithub.com/mark3labs/mcp-go v0.32.0\n)\n", True),
+    ("module x\r\n\r\nexclude (\r\n\tgithub.com/x/y v1.0.0\r\n) // done\r\n\r\nrequire github.com/mark3labs/mcp-go v0.32.0\r\n", True),
+])
+def test_detect_mcp_go_from_go_mod(tmp_path: Path, go_mod: str, fires: bool) -> None:
+    (tmp_path / "go.mod").write_text(go_mod, encoding="utf-8")
+    (tmp_path / "main.go").write_text(_GO_MAIN, encoding="utf-8")
+    feats = detect(tmp_path).features
+    assert ("mcp-go" in feats) is fires
+    # Never `mcp`: that feature selects guards that read only Python or JS/TS.
+    assert "mcp" not in feats
+
+
+def test_detect_mcp_go_ignores_a_vendored_go_mod(tmp_path: Path) -> None:
+    (tmp_path / "go.mod").write_text("module x\n", encoding="utf-8")
+    (tmp_path / "main.go").write_text(_GO_MAIN, encoding="utf-8")
+    dep = tmp_path / "third_party" / "lib"
+    dep.mkdir(parents=True)
+    (dep / "go.mod").write_text("module lib\n\nrequire github.com/mark3labs/mcp-go v0.32.0\n", encoding="utf-8")
+    assert "mcp-go" not in detect(tmp_path).features
 
 
 def test_detect_host_config_absent_by_default(tmp_path: Path) -> None:
@@ -2696,3 +2739,22 @@ def test_detect_new_features_change_no_guard_applicability(tmp_path: Path) -> No
         assert any(guard.applies(_with_features(prof, {f})) for f in _NEW_FEATURES), gid
     prof.features = full - _NEW_FEATURES
     assert {"express", "fastapi"} <= prof.features
+
+
+def test_tauri_and_sparkle_features_are_detected_from_their_own_files(tmp_path: Path) -> None:
+    (tmp_path / "src-tauri").mkdir()
+    (tmp_path / "src-tauri" / "tauri.conf.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "mac").mkdir()
+    (tmp_path / "mac" / "Info.plist").write_text(
+        "<plist><dict><key>SUFeedURL</key><string>https://x.test/a.xml</string></dict></plist>\n",
+        encoding="utf-8",
+    )
+    feats = detect(tmp_path).features
+    assert {"tauri", "sparkle"} <= feats
+
+
+def test_a_plain_plist_and_no_tauri_file_do_not_add_the_desktop_features(tmp_path: Path) -> None:
+    (tmp_path / "Info.plist").write_text("<plist><dict><key>CFBundleName</key></dict></plist>\n", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("tauri.conf.json is where the updater lives\n", encoding="utf-8")
+    feats = detect(tmp_path).features
+    assert "tauri" not in feats and "sparkle" not in feats

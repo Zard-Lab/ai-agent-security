@@ -5,12 +5,9 @@ import pytest
 from agentsec.guards.policy_exists_rls_disabled import PolicyExistsRlsDisabledGuard
 from tests._timing import (
     NormalizedCostBudget,
-    TimingBudget,
     assert_growth,
     assert_normalized_cost,
-    assert_within,
     calibration_seconds,
-    register,
     register_normalized,
 )
 from tests.guards._common import *  # noqa: F401,F403
@@ -170,30 +167,22 @@ def _unpaired_heads_tree(root: Path, lines: int) -> Path:
 
 
 # Issue #419's property: many `create policy` heads with no `;`/`on` before EOF must not re-scan the
-# tail from each head. This was an `assert elapsed < 3.0` until the fix-commit review of #691
-# measured it: 0.30s healthy against a 3.0s budget is 10.08x median headroom and 9.07x at worst,
-# i.e. AT the MIN_HEADROOM line rather than over it, with 10 of 25 repeated runs falling under it.
-# The 10.3x once recorded for it was a single favourable sample — above even the best of those 25.
-# It is converted rather than re-numbered because that is what the allowlist's own rule says to do,
-# and because this PR shipped the tooling for it.
+# tail from each head. Measured at 250/1000/4000 lines: healthy 3.99x/4.17x per 4x step (linear);
+# with the unbounded re-scan reintroduced, 11.94x/14.97x (quadratic) and 28.3s at the top size.
 #
-# Measured at 250/1000/4000 lines: healthy 3.99x/4.17x per 4x step (linear); with the unbounded
-# re-scan reintroduced, 11.94x/14.97x (quadratic) and 28.3s at the top size.
-_UNPAIRED_HEADS_BUDGET = register(
-    TimingBudget(
-        name="policy-exists-rls-disabled/unpaired-heads",
-        seconds=10.0,
-        measured=0.85,
-        regression=27.9,
-        why="unbounded policy-gap re-scan reintroduced (#419)",
-    )
-)
+# This test used to end on an absolute 10.0s wall-clock backstop as well. It was removed (#1209):
+# on the Windows CI host the healthy code read about 11s (13x the 0.85s measured on Linux), so it
+# failed healthy runs, and it caught nothing the two checks below miss. With the #419 re-scan put
+# back (`iter_bounded_matches`: `elif semi == -1: pos = m.end()`), the growth check fails first,
+# as quadratic, so the backstop was never the assertion that caught it. A linear slowdown is the
+# normalized check's job: measured on an idle Linux box (2026-12-06), running the whole scan 5x
+# fails it at 11.0 units, while 10s would only have tripped near 10x healthy (1.05s top reading).
 
 # Converting an absolute budget to a growth ratio TRADES AWAY constant-factor sensitivity — every
 # ratio is unchanged when every reading doubles — so the direction traded against gets its own
-# assertion rather than a hope (CLAUDE.md Rule 1). The 10.0s backstop above only trips at ~11.8x
-# healthy; normalizing by a reference workload measured in the same process divides machine speed
-# out and lets this one sit at 3.5x. Measured: healthy 1.73 units per head at worst over 9 runs,
+# assertion rather than a hope (CLAUDE.md Rule 1). Normalizing by a reference workload measured in
+# the same process divides machine speed out, so this check can sit at 3.5x healthy on any host,
+# where a raw wall-clock limit cannot. Measured: healthy 1.73 units per head at worst over 9 runs,
 # 59.5 with the re-scan reintroduced.
 _UNPAIRED_HEADS_COST = register_normalized(
     NormalizedCostBudget(
@@ -229,7 +218,6 @@ def test_policy_rls_disabled_pathological_sql_is_linear_in_file_size(tmp_path: P
     # behavioural half — the heads must be scanned and none of them may pair.
     assert findings[4000] == 0, "unpaired heads must yield no findings"
     assert_normalized_cost(elapsed[-1], 4000, _UNPAIRED_HEADS_COST, calibration=calibration)
-    assert_within(elapsed[-1], _UNPAIRED_HEADS_BUDGET)
 
 
 def test_policy_pragma_is_honored_across_the_whole_statement(tmp_path: Path) -> None:
@@ -371,20 +359,15 @@ def _many_policies_tree(root: Path, count: int) -> Path:
 # `main` red at 9.12s. Machine speed cancels out of a ratio, so a slow or contended runner cannot
 # manufacture this failure. Measured: healthy 4.04x/4.11x per 4x step (linear); with the rescan
 # reintroduced, 11.4x/13.98x (quadratic) and 39.3s at the top size.
-_MANY_FINDINGS_BUDGET = register(
-    TimingBudget(
-        name="policy-exists-rls-disabled/many-findings",
-        seconds=20.0,
-        measured=1.82,
-        regression=23.9,
-        why="per-finding file rescan reintroduced (#587)",
-    )
-)
+#
+# This test used to end on an absolute 20.0s wall-clock backstop as well (1.82s measured on Linux).
+# It was removed (#1209, the same shape as the unpaired-heads test above, raised in Marconi's review
+# of #1254): an absolute limit fails healthy runs on a slow Windows host and catches nothing the
+# two checks here miss. A hang is pytest-timeout's job, not a wall-clock assertion's.
 
 # The ratio above catches a change of COMPLEXITY CLASS. It cannot catch a constant-factor slowdown
-# — 5x the work per finding, still O(n), leaves every ratio identical — and neither can the 20.0s
-# backstop, which needs ~11x before it trips. Measured: a 4.2x constant regression lands at 7.60s,
-# invisible to both. Normalizing by a reference workload measured in the same process divides out
+# — 5x the work per finding, still O(n), leaves every ratio identical — and neither could the 20.0s
+# backstop this test used to carry, which needed ~11x before it tripped. Normalizing by a reference workload measured in the same process divides out
 # machine speed, so this ceiling can sit at 3x healthy instead of 11x.
 #
 # STALE SINCE 2026-10-23, deliberately: `measured` and `regression` below were recorded with `rel()`
@@ -423,12 +406,10 @@ def test_policy_rls_disabled_many_findings_is_linear_in_finding_count(tmp_path: 
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
     assert counts[32000] == 32000, "the perf path must actually report, or this proves nothing"
-    # Three assertions, three distinct regression shapes, none of which subsumes another:
+    # Two assertions, two distinct regression shapes, neither of which subsumes the other:
     #   growth ratio   -> the complexity class changed (the #587 rescan)
     #   normalized cost-> the per-item constant grew, algorithm unchanged
-    #   absolute       -> it hung outright; fail loudly rather than run to the job timeout
     assert_normalized_cost(elapsed[-1], counts[32000], _MANY_FINDINGS_COST, calibration=calibration)
-    assert_within(elapsed[-1], _MANY_FINDINGS_BUDGET)
 
 
 def test_policy_rls_disabled_line_numbers_survive_a_block_comment(tmp_path: Path) -> None:

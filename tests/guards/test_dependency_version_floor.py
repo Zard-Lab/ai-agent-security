@@ -693,8 +693,9 @@ def test_version_floor_flags_old_vite_on_every_backport_line(tmp_path: Path) -> 
             f'{{"dependencies": {{"vite": "{pin}"}}}}', encoding="utf-8"
         )
     findings = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
+    findings = [f for f in findings if "CVE-2026-39363" in f.title]  # each pin also predates CVE-2026-140097
     assert len(findings) == 3, [f.location for f in findings]
-    assert all("CVE-2026-39363" in f.title and f.severity == "high" for f in findings)
+    assert all(f.severity == "high" for f in findings)
 
 def test_version_floor_passes_patched_vite_on_every_backport_line(tmp_path: Path) -> None:
     # The FP-bait direction of the pair above: the first patched release on each line is silent.
@@ -705,7 +706,36 @@ def test_version_floor_passes_patched_vite_on_every_backport_line(tmp_path: Path
         (d / "package.json").write_text(
             f'{{"dependencies": {{"vite": "{pin}"}}}}', encoding="utf-8"
         )
-    assert DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path)) == []
+    findings = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
+    assert [f for f in findings if "CVE-2026-39363" in f.title] == []
+
+
+def test_version_floor_flags_vite_dev_server_rce_on_every_backport_line(tmp_path: Path) -> None:
+    # GHSA-p4f5-76q4-ffq7 / CVE-2026-140097: dev-server RCE through the unescaped
+    # `__vite-browser-external:` virtual-module id. Fixed on five lines; 8.0.x has no patch of its
+    # own (the advisory's 8.1.7 covers >=8.0.0), and 5.x none either (6.4.6 covers >=4.0.0).
+    pins = {"six": "6.4.5", "seven": "7.3.7", "eight0": "8.0.9", "eight1": "8.1.6", "eight2": "8.2.4",
+            "eight3": "8.3.6", "five": "5.4.19", "four": "4.0.0"}
+    for sub, pin in pins.items():
+        d = tmp_path / sub
+        d.mkdir()
+        (d / "package.json").write_text(f'{{"dependencies": {{"vite": "{pin}"}}}}', encoding="utf-8")
+    findings = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
+    hits = sorted(f.location.replace("\\", "/").split("/")[0] for f in findings if "CVE-2026-140097" in f.title)
+    assert hits == sorted(pins), hits
+    assert all(f.severity == "critical" for f in findings if "CVE-2026-140097" in f.title)
+
+
+def test_version_floor_passes_vite_dev_server_rce_fixes_and_pre_4(tmp_path: Path) -> None:
+    # The FP-bait direction: the first patched release on each line, and a vite older than the
+    # advisory's `>= 4.0.0` range, are silent for CVE-2026-140097.
+    for sub, pin in (("six", "6.4.6"), ("seven", "7.3.8"), ("eight1", "8.1.7"), ("eight2", "8.2.5"),
+                     ("eight3", "8.3.7"), ("three", "3.2.11")):
+        d = tmp_path / sub
+        d.mkdir()
+        (d / "package.json").write_text(f'{{"dependencies": {{"vite": "{pin}"}}}}', encoding="utf-8")
+    findings = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
+    assert [f.location for f in findings if "CVE-2026-140097" in f.title] == []
 
 
 # --- 2026 supply-chain compromises (TeamPCP LiteLLM, Mini Shai-Hulud, Mastra) -------

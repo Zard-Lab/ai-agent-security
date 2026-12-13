@@ -4,6 +4,9 @@ eslint runs the project's own ESLint (binary, JS config, plugins); react-doctor 
 `doctor.config.*` and config plugins, and used to exec a `node_modules/.bin/react-doctor` from the
 scanned tree. Both directions are pinned: without the opt-in nothing is launched and the skip is
 disclosed; with it (flag or env, never the repo) both run as before.
+
+#1231: every registered runner declares `executes_repo_code` in its own class body, and a runner
+that does not is gated like repo code (the base default), so forgetting fails closed.
 """
 from __future__ import annotations
 
@@ -16,9 +19,12 @@ import pytest
 
 from agentsec import cli
 from agentsec.audit import REPO_CODE_SKIP_LABEL, AuditResult, audit
+from agentsec.detect import StackProfile
+from agentsec.findings import Finding
 from agentsec.registry import ALL_RUNNERS
 from agentsec.runners import eslint as eslint_mod
 from agentsec.runners import react_doctor as rd_mod
+from agentsec.runners.base import Runner
 from agentsec.runners.eslint import EslintRunner
 from agentsec.runners.react_doctor import ReactDoctorRunner, _installed_under
 from tests.conftest import mkprofile
@@ -104,6 +110,103 @@ def test_only_the_runners_that_run_repo_code_declare_it() -> None:
     assert sorted(r.id for r in ALL_RUNNERS if r.executes_repo_code) == ["eslint", "react-doctor"]
     python_only = mkprofile(Path("."), features={"python"})
     assert not [r.id for r in ALL_RUNNERS if r.executes_repo_code and r.applies(python_only)]
+
+
+# --- #1231: the choice is declared per runner, and forgetting it fails closed -------------------
+
+
+def _declares_repo_code(cls: type) -> bool:
+    """True when the class sets `executes_repo_code` in its own body: a value from a base or a mixin
+    is a decision made for another class, so it does not count."""
+    return "executes_repo_code" in vars(cls)
+
+
+def test_every_runner_declares_executes_repo_code() -> None:
+    # Inheriting the base value is not a decision. Each registered runner states, in its own class,
+    # whether it runs the scanned repo's code, so a new runner cannot slip in ungated by omission.
+    undeclared = sorted(r.id for r in ALL_RUNNERS if not _declares_repo_code(type(r)))
+    assert not undeclared, (
+        f"runners that inherit `executes_repo_code` instead of declaring it: {undeclared}. Set "
+        "`executes_repo_code = True` if it runs any binary, config or plugin the scanned repo supplies, "
+        "else `= False` with a one-line reason (#1231)"
+    )
+
+
+def test_the_declaration_check_rejects_an_inherited_value() -> None:
+    # Round-1 review M2: a subclass of a declared runner, or a runner taking the value from a mixin,
+    # inherits a decision made for a different class. Only the class's own body counts.
+    class _SubOfDeclared(EslintRunner):
+        id = "sub-of-eslint"
+
+    class _Mixin:
+        executes_repo_code = False
+
+    class _FromMixin(_Mixin, Runner):
+        id = "from-mixin"
+
+    assert _declares_repo_code(EslintRunner)
+    assert not _declares_repo_code(_SubOfDeclared)
+    assert not _declares_repo_code(_FromMixin)
+    assert not _declares_repo_code(_Undeclared)
+
+
+class _Undeclared(Runner):
+    """A runner whose author forgot the declaration: it must not run without the operator's opt-in."""
+
+    id = "undeclared-probe"
+    area = "Code security"
+    binary = "probe"
+
+    def applies(self, profile: StackProfile) -> bool:
+        return True
+
+    def invoke(self, root: Path, profile: StackProfile) -> str:
+        return "[]"
+
+    def parse(self, raw: str, root: Path) -> list[Finding]:
+        return []
+
+
+class _DeclaredSafe(_Undeclared):
+    id = "declared-safe-probe"
+    executes_repo_code = False
+
+
+def _probe_audit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: Runner, **kw: Any
+) -> tuple[AuditResult, list[str]]:
+    invoked: list[str] = []
+    real = type(runner).invoke
+
+    def spy(self: Runner, root: Path, profile: StackProfile) -> str:
+        invoked.append(self.id)
+        return real(self, root, profile)
+
+    monkeypatch.setattr(type(runner), "invoke", spy)
+    monkeypatch.setattr("agentsec.runners.base.which", lambda binary: f"/usr/bin/{binary}")
+    monkeypatch.setattr("agentsec.audit.select_runners", lambda profile: [runner])
+    monkeypatch.setattr("agentsec.audit.select_guards", lambda profile: [])
+    monkeypatch.setattr("agentsec.audit.detect", lambda root: mkprofile(tmp_path, features={"python"}))
+    return audit(tmp_path, exceptions_path=Path(os.devnull), **kw), invoked
+
+
+def test_an_undeclared_runner_is_gated_like_repo_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    res, invoked = _probe_audit(tmp_path, monkeypatch, _Undeclared())
+    assert invoked == []
+    assert res.tools_repo_code_skipped == ["undeclared-probe"]
+    notice = [n for n in res.coverage_notices() if n.startswith(REPO_CODE_SKIP_LABEL)]
+    assert notice and "undeclared-probe" in notice[0]
+    # The operator's opt-in still runs it.
+    res, invoked = _probe_audit(tmp_path, monkeypatch, _Undeclared(), allow_repo_code=True)
+    assert invoked == ["undeclared-probe"] and res.tools_repo_code_skipped == []
+
+
+def test_a_runner_declared_safe_runs_without_the_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The other direction: the closed default must not swallow a runner that declares it is safe.
+    res, invoked = _probe_audit(tmp_path, monkeypatch, _DeclaredSafe())
+    assert invoked == ["declared-safe-probe"]
+    assert res.tools_repo_code_skipped == []
+    assert "declared-safe-probe" in res.ran
 
 
 # --- the opt-in is the operator's: flag or env, never the scanned repo ------------------------

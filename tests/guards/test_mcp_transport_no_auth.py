@@ -652,3 +652,299 @@ def test_js_single_token_log_literal_credits_accepted_trade(tmp_path: Path) -> N
     # The cost of the M2 rule, pinned so the choice is explicit: a log literal written as ONE
     # hyphenated token is indistinguishable from a header or package name, so it credits.
     assert _run_js_server(tmp_path, "console.log('TODO:add-Bearer-auth');") == []
+
+
+# --- Go (`mcp-go` feature: a go.mod requirement on mark3labs/mcp-go or the official go-sdk) ---
+
+_GO_MCPGO_SERVER = (
+    "package main\n\n"
+    'import "github.com/mark3labs/mcp-go/server"\n\n'
+    "func main() {\n"
+    '\ts := server.NewMCPServer("demo", "1.0.0")\n'
+    "\thttpServer := server.NewStreamableHTTPServer(s)\n"
+    '\thttpServer.Start(":8080")\n'
+    "}\n"
+)
+
+_GO_SDK_SERVER = (
+    "package main\n\n"
+    "import (\n"
+    '\t"net/http"\n\n'
+    '\t"github.com/modelcontextprotocol/go-sdk/mcp"\n'
+    ")\n\n"
+    "func main() {\n"
+    '\tserver := mcp.NewServer(&mcp.Implementation{Name: "demo"}, nil)\n'
+    "\thandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)\n"
+    '\thttp.ListenAndServe(":8080", handler)\n'
+    "}\n"
+)
+
+
+def _mcp_go_prof(root: Path) -> StackProfile:
+    return mkprofile(root, features={"go", "mcp-go"})
+
+
+def _run_go(root: Path, files: dict[str, str]) -> list[Finding]:
+    for name, body in files.items():
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+    return McpTransportNoAuthGuard().run(root, _mcp_go_prof(root))
+
+
+def test_applies_on_mcp_go_alone() -> None:
+    # A Go-only repo has neither `mcp` nor a Python/JS feature; `mcp-go` alone selects the guard.
+    assert McpTransportNoAuthGuard().applies(mkprofile(Path("."), features={"go", "mcp-go"}))
+    assert not McpTransportNoAuthGuard().applies(mkprofile(Path("."), features={"go"}))
+
+
+@pytest.mark.parametrize("body", [_GO_MCPGO_SERVER, _GO_SDK_SERVER], ids=["mcp-go", "go-sdk"])
+def test_go_flags_http_transport_with_no_auth(tmp_path: Path, body: str) -> None:
+    findings = _run_go(tmp_path, {"main.go": body})
+    assert [(f.rule, f.severity) for f in findings] == [
+        ("mcp-transport-no-auth/go-http-transport-unauthenticated", "critical")
+    ]
+    line = next(i for i, ln in enumerate(body.splitlines(), 1) if "HTTPServer(" in ln or "HTTPHandler(" in ln)
+    assert findings[0].location == f"main.go:{line}"
+
+
+def test_go_flags_sse_server(tmp_path: Path) -> None:
+    body = _GO_MCPGO_SERVER.replace("NewStreamableHTTPServer(s)", 'NewSSEServer(s, server.WithBaseURL("http://x"))')
+    assert len(_run_go(tmp_path, {"main.go": body})) == 1
+
+
+def test_go_auth_in_another_package_credits(tmp_path: Path) -> None:
+    # The usual Go layout: middleware in its own package, wired up from main. Repo-wide credit,
+    # so the server that does authenticate stays silent.
+    mw = (
+        "package middleware\n\n"
+        'import "net/http"\n\n'
+        "func Auth(next http.Handler) http.Handler {\n"
+        "\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n"
+        '\t\tif r.Header.Get("Authorization") == "" { w.WriteHeader(401); return }\n'
+        "\t\tnext.ServeHTTP(w, r)\n"
+        "\t})\n"
+        "}\n"
+    )
+    assert _run_go(tmp_path, {"main.go": _GO_SDK_SERVER, "internal/middleware/auth.go": mw}) == []
+
+
+def test_go_sdk_require_bearer_token_credits(tmp_path: Path) -> None:
+    body = _GO_SDK_SERVER.replace(
+        'http.ListenAndServe(":8080", handler)',
+        'http.ListenAndServe(":8080", auth.RequireBearerToken(verify, nil)(handler))',
+    )
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+@pytest.mark.parametrize("addr", ["127.0.0.1:8080", "localhost:8080", "[::1]:8080"])
+def test_go_loopback_listen_address_exempts(tmp_path: Path, addr: str) -> None:
+    body = _GO_MCPGO_SERVER.replace('Start(":8080")', f'Start("{addr}")')
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+def test_go_auth_word_only_in_a_comment_does_not_credit(tmp_path: Path) -> None:
+    # Narrowing's other direction: a comment that names the missing auth is not auth.
+    body = _GO_SDK_SERVER.replace("func main() {", "// TODO: check the Authorization Bearer header\nfunc main() {")
+    assert len(_run_go(tmp_path, {"main.go": body})) == 1
+
+
+def test_go_auth_only_in_a_test_file_does_not_credit(tmp_path: Path) -> None:
+    client = 'package main\n\nfunc testReq() { req.Header.Set("Authorization", "Bearer x") }\n'
+    assert len(_run_go(tmp_path, {"main.go": _GO_SDK_SERVER, "main_test.go": client})) == 1
+
+
+def test_go_transport_only_in_a_comment_is_silent(tmp_path: Path) -> None:
+    body = "package main\n\n// see server.NewStreamableHTTPServer(s) in the docs\nfunc main() {}\n"
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+def test_go_stdio_server_is_silent(tmp_path: Path) -> None:
+    body = _GO_MCPGO_SERVER.replace("httpServer := server.NewStreamableHTTPServer(s)\n", "").replace(
+        'httpServer.Start(":8080")', "server.ServeStdio(s)"
+    )
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+def test_go_examples_dir_does_not_anchor(tmp_path: Path) -> None:
+    assert _run_go(tmp_path, {"examples/http/main.go": _GO_MCPGO_SERVER}) == []
+
+
+def test_go_pragma_suppresses(tmp_path: Path) -> None:
+    body = _GO_MCPGO_SERVER.replace(
+        "\thttpServer := server.NewStreamableHTTPServer(s)\n",
+        "\thttpServer := server.NewStreamableHTTPServer(s) // security: allow-mcp-transport-no-auth\n",
+    )
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+def test_go_pragma_in_a_string_does_not_suppress(tmp_path: Path) -> None:
+    body = _GO_MCPGO_SERVER.replace(
+        "func main() {", 'const note = "security: allow-mcp-transport-no-auth"\n\nfunc main() {'
+    )
+    assert len(_run_go(tmp_path, {"main.go": body})) == 1
+
+
+def test_go_rule_needs_the_mcp_go_feature(tmp_path: Path) -> None:
+    # A Python MCP repo that also has Go code is not read as a Go MCP server.
+    (tmp_path / "main.go").write_text(_GO_MCPGO_SERVER, encoding="utf-8")
+    prof = mkprofile(tmp_path, features={"mcp", "python", "go"}, python_dirs=["."])
+    assert McpTransportNoAuthGuard().run(tmp_path, prof) == []
+
+
+def test_go_outbound_api_credentials_do_not_credit(tmp_path: Path) -> None:
+    # The calibration finding: every Go MCP server sampled also CALLS an API with a key or a
+    # Bearer token. That is the server authenticating to someone else, not checking its callers.
+    client = (
+        "package llm\n\n"
+        'import "net/http"\n\n'
+        "func call(apiKey string) (*http.Response, error) {\n"
+        '\treq, _ := http.NewRequest("POST", "https://api.example.com/v1/chat", nil)\n'
+        '\treq.Header.Set("Authorization", "Bearer "+apiKey)\n'
+        "\tresp, err := http.DefaultClient.Do(req)\n"
+        "\tif err == nil && resp.StatusCode == http.StatusUnauthorized {\n"
+        "\t\treturn nil, err\n"
+        "\t}\n"
+        "\treturn resp, err\n"
+        "}\n"
+    )
+    findings = _run_go(tmp_path, {"main.go": _GO_SDK_SERVER, "pkg/llm/client.go": client})
+    assert [f.location for f in findings] == ["main.go:11"]
+
+
+@pytest.mark.parametrize("check", [
+    'if c.GetHeader("Authorization") == "" { c.AbortWithStatusJSON(http.StatusUnauthorized, nil) }',
+    'if r.Header.Get("X-API-Key") != key { http.Error(w, "unauthorized", http.StatusUnauthorized) }',
+    'w.Header().Set("WWW-Authenticate", `Bearer realm="mcp"`)',
+    "w.WriteHeader(401)",
+])
+def test_go_inbound_auth_check_credits(tmp_path: Path, check: str) -> None:
+    mw = f"package middleware\n\nfunc Auth() {{\n\t{check}\n}}\n"
+    assert _run_go(tmp_path, {"main.go": _GO_SDK_SERVER, "internal/middleware/auth.go": mw}) == []
+
+
+def test_go_loopback_flag_default_on_an_mcp_path_exempts(tmp_path: Path) -> None:
+    # The CLI keeps the listen flag in its own package (slackdump's shape).
+    server = _GO_MCPGO_SERVER.replace('httpServer.Start(":8080")', "httpServer.Start(addr)")
+    flag = 'package mcp\n\nfunc init() {\n\tflag.StringVar(&addr, "listen", "127.0.0.1:8483", "address")\n}\n'
+    assert _run_go(tmp_path, {"internal/server/server.go": server, "cmd/app/mcp/mcp.go": flag}) == []
+
+
+def test_go_loopback_address_of_another_service_does_not_exempt(tmp_path: Path) -> None:
+    # A database default elsewhere says nothing about where the MCP server listens.
+    db = 'package store\n\nconst defaultDSN = "localhost:5432"\n'
+    findings = _run_go(tmp_path, {"main.go": _GO_MCPGO_SERVER, "internal/store/db.go": db})
+    assert len(findings) == 1
+
+
+def test_go_sdk_constructor_definition_is_not_a_transport(tmp_path: Path) -> None:
+    # The SDK's own source defines the constructors; a definition serves nothing.
+    sdk = "package server\n\nfunc NewSSEServer(s *MCPServer, opts ...SSEOption) *SSEServer {\n\treturn nil\n}\n"
+    assert _run_go(tmp_path, {"server/sse.go": sdk}) == []
+
+
+@pytest.mark.parametrize("check", [
+    'writeError(w, http.StatusUnauthorized, "unauthenticated", "Sign in is required.")',
+    "mcpHandler = srv.deps.Auth.RequireBearer(srv.deps.MCP)",
+    "h = RequireAuth(h)",
+])
+def test_go_app_own_auth_helpers_credit(tmp_path: Path, check: str) -> None:
+    # family-tab's shape: an app-level RequireBearer wrapper and an error helper that answers 401.
+    mw = f"package server\n\nfunc wire() {{\n\t{check}\n}}\n"
+    assert _run_go(tmp_path, {"main.go": _GO_SDK_SERVER, "internal/server/server.go": mw}) == []
+
+
+def test_go_401_compared_by_a_client_still_does_not_credit(tmp_path: Path) -> None:
+    # The widened helper form needs the response writer as the first argument.
+    client = "package llm\n\nfunc f() {\n\tif check(resp.StatusCode, http.StatusUnauthorized) { return }\n}\n"
+    assert len(_run_go(tmp_path, {"main.go": _GO_SDK_SERVER, "pkg/llm/c.go": client})) == 1
+
+
+@pytest.mark.parametrize("flag", [
+    'flag.String("host", "127.0.0.1", "The host address where the server serves.")',
+    'cmd.Flags().StringVar(&addr, "listen-addr", "localhost:8080", "listen address")',
+    'flag.StringVar(&a, "bind_address", "[::1]:9000", "bind")',
+])
+def test_go_loopback_bind_default_anywhere_exempts(tmp_path: Path, flag: str) -> None:
+    # khi's shape: the `-host` flag defaults to loopback in a parameters package, not an mcp path.
+    server = _GO_MCPGO_SERVER.replace('httpServer.Start(":8080")', "httpServer.Start(addr)")
+    params = f"package parameters\n\nfunc init() {{\n\t{flag}\n}}\n"
+    assert _run_go(tmp_path, {"main.go": server, "pkg/parameters/server.go": params}) == []
+
+
+@pytest.mark.parametrize("other", [
+    'flag.String("db", "localhost:5432", "database")',
+    'flag.String("redis-url", "127.0.0.1:6379", "redis")',
+    'flag.String("host", "0.0.0.0", "host")',
+])
+def test_go_non_bind_or_public_default_does_not_exempt(tmp_path: Path, other: str) -> None:
+    params = f"package parameters\n\nfunc init() {{\n\t{other}\n}}\n"
+    assert len(_run_go(tmp_path, {"main.go": _GO_MCPGO_SERVER, "pkg/parameters/p.go": params})) == 1
+
+
+# --- #1264 review: string content is not a transport, and raw-string text earns no auth credit ---
+
+_GO_RULE = "mcp-transport-no-auth/go-http-transport-unauthenticated"
+
+
+@pytest.mark.parametrize("line", [
+    'log.Print("call server.NewSSEServer(s)")',
+    'fmt.Println("usage: wraps mcp.NewStreamableHTTPHandler(getServer, nil)")',
+    "const help = `serve with server.NewStreamableHTTPServer(s)`",
+    "var tmpl = `\nh := server.NewSSEServer(s)\n`",
+])
+def test_go_transport_named_only_in_a_string_is_silent(tmp_path: Path, line: str) -> None:
+    # M1: help text or an error message that quotes the API is not a transport (was a Critical).
+    body = f'package main\n\nimport "log"\n\nfunc main() {{\n\t{line}\n}}\n'
+    assert _run_go(tmp_path, {"main.go": body}) == []
+
+
+def test_go_real_transport_on_a_line_with_a_string_still_fires(tmp_path: Path) -> None:
+    # M1's narrowing, other direction: blanking string content must not hide a live call that
+    # shares its line with a string, and the finding still anchors on that line.
+    body = _GO_MCPGO_SERVER.replace(
+        "\thttpServer := server.NewStreamableHTTPServer(s)\n",
+        '\tlog.Print("starting"); httpServer := server.NewStreamableHTTPServer(s, server.WithEndpointPath("/mcp"))\n',
+    )
+    findings = _run_go(tmp_path, {"main.go": body})
+    assert [(f.rule, f.location) for f in findings] == [(_GO_RULE, "main.go:7")]
+
+
+def test_go_real_transport_after_a_string_mention_still_fires(tmp_path: Path) -> None:
+    body = _GO_MCPGO_SERVER.replace("func main() {", 'const usage = "see server.NewSSEServer(s)"\n\nfunc main() {')
+    findings = _run_go(tmp_path, {"main.go": body})
+    assert [(f.rule, f.location) for f in findings] == [(_GO_RULE, "main.go:9")]
+
+
+@pytest.mark.parametrize("doc", [
+    'var doc = `r.Header.Get("Authorization") w.WriteHeader(401)`',
+    'const readme = `\nCheck the header:\n\tif r.Header.Get("Authorization") == "" {\n\t\tw.WriteHeader(http.StatusUnauthorized)\n\t}\n`',
+])
+def test_go_auth_text_in_a_raw_string_does_not_credit(tmp_path: Path, doc: str) -> None:
+    # M2: an embedded README or template that spells an auth check is not one (silenced a Critical).
+    assert len(_run_go(tmp_path, {"main.go": _GO_MCPGO_SERVER + "\n" + doc + "\n"})) == 1
+
+
+def test_go_real_header_read_beside_a_raw_string_still_credits(tmp_path: Path) -> None:
+    # M2's narrowing, other direction: a real check reads the header through an interpreted
+    # string, which raw-string blanking keeps, even with a raw string elsewhere in the file.
+    mw = (
+        "package middleware\n\n"
+        "const banner = `auth required`\n\n"
+        "func Auth(next http.Handler) http.Handler {\n"
+        "\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n"
+        '\t\tif r.Header.Get("Authorization") == "" {\n'
+        "\t\t\thttp.Error(w, `unauthorized`, http.StatusUnauthorized)\n"
+        "\t\t\treturn\n"
+        "\t\t}\n"
+        "\t\tnext.ServeHTTP(w, r)\n"
+        "\t})\n"
+        "}\n"
+    )
+    assert _run_go(tmp_path, {"main.go": _GO_MCPGO_SERVER, "internal/middleware/auth.go": mw}) == []
+
+
+def test_go_401_with_a_raw_string_message_still_credits(tmp_path: Path) -> None:
+    # The 401 form whose message is a raw string: only the message is blanked, the status stays.
+    mw = "package mw\n\nfunc deny(w http.ResponseWriter) {\n\thttp.Error(w, `no token (missing)`, http.StatusUnauthorized)\n}\n"
+    assert _run_go(tmp_path, {"main.go": _GO_MCPGO_SERVER, "mw/deny.go": mw}) == []

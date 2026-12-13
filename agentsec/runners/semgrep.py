@@ -32,6 +32,8 @@ class SemgrepRunner(Runner):
     area = "Code safety"
     binary = "semgrep"
     install_hint = "pipx install semgrep"
+    # Declared, not inherited (#1231): semgrep parses the repo as data against agentsec's own rule configs.
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:
         return "python" in profile.features

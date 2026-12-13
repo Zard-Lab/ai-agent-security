@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
+import agentsec.guards.client_side_secret_literal as csl
 from agentsec.findings import Finding
 from agentsec.guards.client_side_secret_literal import ClientSideSecretLiteralGuard
 from tests.guards._common import *  # noqa: F401,F403
@@ -1071,3 +1076,565 @@ def test_issue_1082_real_pipeline_ts_backend_gates_regardless_of_a_stray_js_file
     assert results[0] == {"src/server.ts:1:17": "high", "src/server.ts:2:15": "high"}
     assert results[1] == results[0]
     assert wordings == [{False}, {True}]
+
+
+# --- runtime config served to the browser, and whole-environment dumps --------------------------
+
+_RUNTIME = "client-side-secret-literal/runtime-config-secret-key"
+_DUMP = "client-side-secret-literal/runtime-config-env-dump"
+
+
+def _rc(tmp_path: Path, files: dict[str, str], rule: str | None = _RUNTIME) -> list[Finding]:
+    for name, body in files.items():
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+    found = ClientSideSecretLiteralGuard().run(tmp_path, mkprofile(tmp_path, features={"frontend"}))
+    for f in found:
+        f.location = f.location.replace("\\", "/")  # native separators on Windows
+    return [f for f in found if rule is None or f.rule == rule]
+
+
+def test_runtime_config_window_global_secret_literal_fires_high(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/env.js": (
+        "window.__ENV__ = {\n"
+        '  API_URL: "https://api.example.com",\n'
+        '  "JWT_SECRET": "s3cr3tValue1234567",\n'
+        "};\n"
+    )})
+    assert [(f.severity, f.location) for f in found] == [("high", "public/env.js:3:4")]
+    assert "JWT_SECRET" in found[0].message
+
+
+def test_runtime_config_bracket_global_and_any_js_path_fire(tmp_path: Path) -> None:
+    # A window global makes the file browser code wherever it lives, so the path is not narrowed.
+    found = _rc(tmp_path, {"src/boot.js": "window['_env_'] = { dbPassword: 'hunter2hunter2' };\n"})
+    assert [f.severity for f in found] == ["high"]
+
+
+def test_runtime_config_served_named_script_top_level_object_fires(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/config.js": 'const config = { ADMIN_PASSWORD: "letmein-please-123" };\n'})
+    assert [f.severity for f in found] == ["high"]
+
+
+def test_runtime_config_plain_object_outside_served_config_is_silent(tmp_path: Path) -> None:
+    # FP bait: a top-level object in ordinary source is not served config; only a window global or a
+    # named config script under a served folder is.
+    found = _rc(tmp_path, {
+        "src/form.js": 'const defaults = { password: "notshippedvalue123" };\n',
+        "src/config.js": 'const config = { ADMIN_PASSWORD: "letmein-please-123" };\n',
+    })
+    assert found == []
+
+
+def test_runtime_config_placeholder_and_bundler_env_fire_medium(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {
+        "public/env.js.template": 'window.__ENV__ = { STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY}" };\n',
+        "src/app.js": "window.appConfig = { clientSecret: process.env.REACT_APP_CLIENT_SECRET };\n",
+    })
+    assert sorted((f.location, f.severity) for f in found) == [
+        ("public/env.js.template:1:20", "medium"),
+        ("src/app.js:1:22", "medium"),
+    ]
+
+
+def test_runtime_config_public_and_about_secret_names_are_silent(tmp_path: Path) -> None:
+    # FP bait: publishable/anon keys, a password-reset URL, a length setting, prose and a URL with no
+    # credentials are not secrets, even though their names carry a secret-shaped word.
+    found = _rc(tmp_path, {"public/env.js": (
+        "window.__ENV__ = {\n"
+        '  SUPABASE_ANON_KEY: "eyJabc.def.ghi1234",\n'
+        '  STRIPE_PUBLISHABLE_SECRET: "pk_live_abcdefgh",\n'
+        '  passwordResetUrl: "/account/reset-password",\n'
+        '  passwordMinLength: "12345678",\n'
+        '  note: "the password: abcdefghijk is not here",\n'
+        '  secretLabel: "Your secret phrase",\n'
+        '  REDIS_URL: "redis://cache:6379",\n'
+        '  DATABASE_URL: "postgres://db:5432/app",\n'
+        '  API_SECRET: "",\n'
+        "};\n"
+    )})
+    assert found == []
+
+
+def test_runtime_config_db_url_with_credentials_fires(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/env.js": (
+        'window.__ENV__ = { DATABASE_URL: "postgres://app:pw123456@db:5432/app" };\n'
+    )})
+    assert [f.severity for f in found] == ["high"]
+
+
+def test_runtime_config_inline_script_in_html_fires_with_real_line(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/index.html": (
+        "<html>\n<head>\n"
+        '<script>window._env_ = { "SERVICE_ROLE_KEY": "eyJhbGciOiJIUzI1NiJ9.x.y" };</script>\n'
+        "</head></html>\n"
+    )})
+    assert [f.location for f in found] == ["public/index.html:3:27"]
+
+
+def test_runtime_config_key_inside_a_string_value_is_silent(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/env.js": (
+        "window.__ENV__ = { HELP: \"set secret: 'abcdefghijk' on the server\" };\n"
+    )})
+    assert found == []
+
+
+def test_runtime_config_commented_out_pair_is_silent(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/env.js": (
+        "window.__ENV__ = {\n"
+        '  // JWT_SECRET: "s3cr3tValue1234567",\n'
+        '  API_URL: "/api",\n'
+        "};\n"
+    )})
+    assert found == []
+
+
+def test_runtime_config_pragma_and_test_path_silence(tmp_path: Path) -> None:
+    body = 'window.__ENV__ = { JWT_SECRET: "s3cr3tValue1234567" };\n'
+    found = _rc(tmp_path, {
+        "public/env.js": "// security: allow-client-side-secret\n" + body,
+        "tests/fixtures/env.js": body,
+    })
+    assert found == []
+
+
+def test_runtime_config_pragma_inside_a_string_does_not_silence(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/env.js": (
+        'const s = "security: allow-client-side-secret";\n'
+        'window.__ENV__ = { JWT_SECRET: "s3cr3tValue1234567" };\n'
+    )})
+    assert [f.severity for f in found] == ["high"]
+
+
+def test_env_dump_printenv_into_served_js_fires(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"docker/entrypoint.sh": (
+        "#!/bin/sh\n"
+        "printenv | sed 's/^\\(.*\\)=\\(.*\\)$/  \"\\1\": \"\\2\",/' > /usr/share/nginx/html/env.js\n"
+        "exec nginx\n"
+    )}, rule=_DUMP)
+    assert [(f.severity, f.location) for f in found] == [("medium", "docker/entrypoint.sh:2")]
+
+
+def test_env_dump_jq_inside_quotes_and_dockerfile_exec_form_fire(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {
+        "entrypoint.sh": 'echo "window._env_ = $(jq -n env);" > /app/public/env.js\n',
+        "Dockerfile": (
+            "FROM nginx\n"
+            'CMD ["sh", "-c", "printenv > /usr/share/nginx/html/config.json && nginx -g \'daemon off;\'"]\n'
+        ),
+    }, rule=_DUMP)
+    assert sorted(f.location for f in found) == ["Dockerfile:2", "entrypoint.sh:1"]
+
+
+def test_env_dump_denylist_filter_still_fires(tmp_path: Path) -> None:
+    # `grep -v` drops the names it lists and keeps every other variable, so it is still a dump.
+    found = _rc(tmp_path, {"run.sh": "env | grep -v PASSWORD > /usr/share/nginx/html/env.js\n"}, rule=_DUMP)
+    assert len(found) == 1
+
+
+def test_env_dump_safe_shapes_are_silent(tmp_path: Path) -> None:
+    # FP bait: an allowlist filter, envsubst (fills only what the template names), a dump to a
+    # non-served debug file, a commented-out dump, and `env VAR=x cmd`.
+    found = _rc(tmp_path, {"docker-entrypoint.sh": (
+        "#!/bin/sh\n"
+        "# printenv > /usr/share/nginx/html/env.js\n"
+        "printenv | grep '^VITE_' > /usr/share/nginx/html/env.js\n"
+        "envsubst < /env.js.template > /usr/share/nginx/html/env.js\n"
+        "env > /tmp/debug.txt\n"
+        "env NODE_ENV=production node build.js > build.log\n"
+        "exec nginx\n"
+    )}, rule=_DUMP)
+    assert found == []
+
+
+def test_env_dump_pragma_silences(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"entrypoint.sh": (
+        "# security: allow-client-side-secret\nprintenv > /usr/share/nginx/html/env.js\n"
+    )}, rule=_DUMP)
+    assert found == []
+
+
+def test_env_dump_continuation_line_is_joined(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"Dockerfile": (
+        "FROM nginx\nRUN printenv \\\n    > /usr/share/nginx/html/env.js\n"
+    )}, rule=_DUMP)
+    assert [f.location for f in found] == ["Dockerfile:2"]
+
+
+def test_runtime_config_freeze_and_member_assignment_fire(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"public/env.js": (
+        'window.__ENV__ = Object.freeze({ JWT_SECRET: "s3cr3tValue1234567" });\n'
+        "window.env = window.env || {};\n"
+        'window.env.DB_PASSWORD = "pw-123456789";\n'
+        'if (window.env.API_SECRET == "abcdefgh123") {}\n'
+    )})
+    assert [f.location for f in found] == ["public/env.js:1:34", "public/env.js:3:12"]
+
+
+def test_runtime_config_translation_words_are_silent(tmp_path: Path) -> None:
+    # FP bait: an i18n dictionary on a window global uses secret-shaped KEYS with word VALUES.
+    found = _rc(tmp_path, {"src/i18n.js": (
+        'window.i18n = { password: "Passwort", secret: "Geheimnis", newPassword: "Contraseña" };\n'
+        'window.labels = { password: "password" };\n'
+    )})
+    assert found == []
+
+
+def test_runtime_config_access_key_fires_but_access_key_id_is_silent(tmp_path: Path) -> None:
+    # An access KEY is a secret; an access key ID names the key and is not.
+    found = _rc(tmp_path, {"public/env-config.js": (
+        "window._env_ = {\n"
+        '  AKStream_AccessKey: "047I4WS1-U51UBO6W-1J4BT21P",\n'
+        '  AWS_ACCESS_KEY_ID: "AKIAEXAMPLEID0000",\n'
+        "};\n"
+    )})
+    assert [f.location for f in found] == ["public/env-config.js:2:3"]
+
+
+# --- #1261 review: storage-key FPs (M1), linear object scan (M2), env-dump shapes (M3), L3 --------
+
+
+def test_runtime_config_storage_key_names_and_public_tokens_are_silent(tmp_path: Path) -> None:
+    # FP bait (M1): a localStorage key NAME, an input type, a feature flag and a public-by-design token
+    # under a secret-shaped name. Each fired HIGH ("rotate immediately") before the fix.
+    found = _rc(tmp_path, {"public/env.js": (
+        "window.__ENV__ = {\n"
+        '  ACCESS_TOKEN_KEY: "access_token",\n'
+        '  REFRESH_TOKEN_STORAGE_KEY: "refresh_token",\n'
+        '  accessTokenKey: "app.access_token.v1",\n'
+        '  passwordInputType: "password-field",\n'
+        '  SECRET_SANTA: "enabled-true-1",\n'
+        '  MAPBOX_ACCESS_TOKEN: "pk.eyJ1IjoiZXhhbXBsZSJ9.abcdefghijk",\n'
+        '  STRIPE_KEY_SECRET: "pk_live_abcdefgh12345678",\n'
+        "};\n"
+    )})
+    assert found == []
+
+
+def test_runtime_config_real_secrets_in_the_storage_key_shape_still_fire(tmp_path: Path) -> None:
+    # The traded direction (M1 narrowing): a real value under the same names still fires HIGH. A
+    # secret-NAMED head (`DB_PASSWORD`) keeps even an identifier-shaped value, a random value under a
+    # storage-key-shaped name still fires, and Mapbox's SECRET token (`sk.`) is not the public `pk.`.
+    found = _rc(tmp_path, {"public/env.js": (
+        "window.__ENV__ = {\n"
+        '  JWT_SECRET_KEY: "s3cr3tValue1234567",\n'
+        '  API_SECRET: "q8Zt2xWv9LkP4mRsT7yU",\n'
+        '  MAPBOX_ACCESS_TOKEN: "sk.eyJ1IjoiZXhhbXBsZSJ9.abcdefghijk",\n'
+        '  DB_PASSWORD: "my-db-pass-01",\n'
+        '  ACCESS_TOKEN_KEY: "9f86d081884c7d65f2a0",\n'
+        '  JWT_SECRET: "canary-signing-secret-0123",\n'
+        "};\n"
+    )})
+    assert [(f.location, f.severity) for f in found] == [
+        ("public/env.js:2:3", "high"),
+        ("public/env.js:3:3", "high"),
+        ("public/env.js:4:3", "high"),
+        ("public/env.js:5:3", "high"),
+        ("public/env.js:6:3", "high"),
+        ("public/env.js:7:3", "high"),
+    ]
+
+
+def test_runtime_config_unterminated_input_is_linear() -> None:
+    # M2: every `window.x = {` after an unbalanced one re-read the rest of the text (500/1000/2000
+    # opens took 0.5s/2.1s/7.9s), and the inline-<script> regex retried from every unclosed `<script>`
+    # to the end of the page (4000/8000 opens: 4.1s/12.2s). Both are one pass now.
+    from agentsec.guards.client_side_secret_literal import _inline_scripts, _runtime_config_hits
+    from tests._timing import assert_growth
+
+    def scan(n: int) -> None:
+        assert _runtime_config_hits("window.x = {\n" * n, served_config=True) == []
+        assert _inline_scripts("<script>\n" * n) == []
+
+    assert_growth(scan, [3000, 6000, 12000, 24000], expected="linear")
+
+
+def test_runtime_config_nested_and_unbalanced_objects_still_report_every_secret(tmp_path: Path) -> None:
+    # The traded direction of M2's skip: an object nested in one already read, and every object after
+    # an unbalanced open, are still read (as part of the enclosing span), not dropped.
+    found = _rc(tmp_path, {"public/env.js": (
+        "window.a = {\n"
+        '  inner: window.b = { JWT_SECRET: "s3cr3tValue1234567" },\n'
+        "};\n"
+        "window.c = {\n"
+        '  dbPassword: "hunter2hunter2",\n'
+        "window.d = {\n"
+        '  API_SECRET: "q8Zt2xWv9LkP4mRsT7yU",\n'
+    )})
+    assert [f.location for f in found] == ["public/env.js:2:23", "public/env.js:5:3", "public/env.js:7:3"]
+
+
+def test_runtime_config_many_hits_report_correct_lines(tmp_path: Path) -> None:
+    # The line/column bisect that replaced a per-hit `text.count` reports the same positions, in a JS
+    # file and in an inline <script> after other lines.
+    found = _rc(tmp_path, {
+        "public/env.js": "window.e = {\n" + '  JWT_SECRET: "s3cr3tValue1234567",\n' * 3 + "};\n",
+        "public/index.html": (
+            "<html>\n<script>var x = 1;</script>\n<script>\n"
+            'window.f = { API_SECRET: "q8Zt2xWv9LkP4mRsT7yU" };\n</script>\n'
+        ),
+    })
+    assert sorted(f.location for f in found) == [
+        "public/env.js:2:3", "public/env.js:3:3", "public/env.js:4:3", "public/index.html:4:14",
+    ]
+
+
+def test_env_dump_review_shapes_now_fire(tmp_path: Path) -> None:
+    # M3 false negatives: `export -p`, a writeFileSync whose target PRECEDES the dump, a subshell
+    # whose output is redirected, and a `tee` that wrote everything before the later grep.
+    found = _rc(tmp_path, {"entrypoint.sh": (
+        "#!/bin/sh\n"
+        "export -p > /usr/share/nginx/html/env.js\n"
+        "node -e 'fs.writeFileSync(\"/app/public/env.js\", JSON.stringify(process.env))'\n"
+        "(printenv; echo) > /usr/share/nginx/html/env.js\n"
+        "env | tee /usr/share/nginx/html/env.js | grep VITE\n"
+        "printenv | awk '{print \"window.\" $1}' > /usr/share/nginx/html/env.js\n"
+        "printenv | cut -d= -f2 > /usr/share/nginx/html/env.js\n"
+        "exec nginx\n"
+    )}, rule=_DUMP)
+    assert [f.location for f in found] == [f"entrypoint.sh:{n}" for n in range(2, 8)]
+
+
+def test_env_dump_review_safe_shapes_stay_silent(tmp_path: Path) -> None:
+    # FP bait for M3: an awk allowlist with a field separator (both pattern forms), a names-only `cut`,
+    # a writeFileSync that writes something else while an unrelated line logs the env, a subshell
+    # whose dump goes to a debug file, and `export` of one variable.
+    found = _rc(tmp_path, {"entrypoint.sh": (
+        "#!/bin/sh\n"
+        "printenv | awk -F= '/^VITE_/' > /usr/share/nginx/html/env.js\n"
+        "printenv | awk -F '=' '$1 ~ /^VITE_/' > /usr/share/nginx/html/env.js\n"
+        "printenv | cut -d= -f1 > /usr/share/nginx/html/env.js\n"
+        "node -e 'fs.writeFileSync(\"/app/public/env.js\", x); console.log(JSON.stringify(process.env))'\n"
+        "node -e 'fs.writeFileSync(\"/app/public/env.js\", JSON.stringify({a: process.env.A}))'\n"
+        "(printenv > /tmp/debug.txt; echo ok) > /usr/share/nginx/html/env.js\n"
+        "export -p | grep '^declare -x VITE_' > /usr/share/nginx/html/env.js\n"
+        "export PATH=/opt/bin:$PATH\n"
+        "exec nginx\n"
+    )}, rule=_DUMP)
+    assert found == []
+
+
+def test_provider_literal_and_secret_named_key_report_each_rule_once(tmp_path: Path) -> None:
+    # L3: a provider-prefix literal and a secret-named key in one window config line each report under
+    # their own rule id, at their own column; neither swallows the other. When the provider literal IS
+    # the secret-named key's value, both rules still report (the key's column and the literal's).
+    key = "sk-proj-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    found = _rc(tmp_path, {
+        "public/env.js": f'window.__ENV__ = {{ JWT_SECRET: "s3cr3tValue1234567", OPENAI_KEY: "{key}" }};\n',
+        "public/config.js": f'window.cfg = {{ OPENAI_API_SECRET: "{key}" }};\n',
+    }, rule=None)
+    got = sorted((f.location, f.rule.rsplit("/", 1)[-1], f.severity) for f in found)
+    assert got == [
+        ("public/config.js:1:16", "runtime-config-secret-key", "high"),
+        ("public/config.js:1:36", "hardcoded-api-key-literal", "high"),
+        ("public/env.js:1:20", "runtime-config-secret-key", "high"),
+        ("public/env.js:1:67", "hardcoded-api-key-literal", "high"),
+    ]
+    assert len({f.fingerprint() for f in found}) == 4
+
+
+# ── committed build bundles ────────────────────────────────────────────────────────────────────
+
+_BUNDLE = "client-side-secret-literal/provider-key-in-committed-bundle"
+_BUNDLE_CUT = "client-side-secret-literal/committed-bundle-scan-truncated"
+_ANT = "sk-ant-" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+
+
+def test_bundle_key_in_committed_dist_fires_high_with_line_and_column(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"dist/assets/index-a1b2.js": f'var a=1;\n!function(){{var k="{_ANT}"}}();\n'},
+                rule=_BUNDLE)
+    (f,) = found
+    assert f.severity == "high"
+    assert f.location == "dist/assets/index-a1b2.js:2:20"
+    assert "Anthropic" in f.message and "git rm -r --cached" in f.remediation
+
+
+def test_bundle_in_build_folder_one_level_down_and_mjs_cjs_fire(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {
+        "web/build/static/main.mjs": f'x="{_ANT}";\n',
+        "dist/server.cjs": 'y="AKIA' + 'QWERTYUIOPASDFGH";\n',
+    }, rule=_BUNDLE)
+    assert sorted(f.location.split(":")[0] for f in found) == ["dist/server.cjs", "web/build/static/main.mjs"]
+
+
+def test_bundle_gitignored_folder_or_file_is_silent(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("dist/\nbuild/static/skip.js\n", encoding="utf-8")
+    found = _rc(tmp_path, {
+        "dist/index.js": f'x="{_ANT}";\n',
+        "build/static/skip.js": f'x="{_ANT}";\n',
+    }, rule=_BUNDLE)
+    assert found == []
+
+
+def test_bundle_gitignored_file_next_to_a_committed_one_only_reports_the_committed(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("build/static/skip.js\n", encoding="utf-8")
+    found = _rc(tmp_path, {
+        "build/static/skip.js": f'x="{_ANT}";\n',
+        "build/static/main.js": f'x="{_ANT}";\n',
+    }, rule=_BUNDLE)
+    assert [f.location.split(":")[0] for f in found] == ["build/static/main.js"]
+
+
+def test_bundle_google_key_and_documented_aws_example_stay_silent(tmp_path: Path) -> None:
+    """FP-bait: a Firebase web key is public by design, and SDK bundles carry the AWS doc sample key."""
+    found = _rc(tmp_path, {"dist/app.js": (
+        'var f={apiKey:"AIzaSyD-abc123DEF456ghi789JKL012mno345PQ"};\n'
+        'var s="AKIAIOSFODNN7EXAMPLE";\n'
+    )}, rule=_BUNDLE)
+    assert found == []
+
+
+def test_bundle_pragma_in_the_bundle_silences_it(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"dist/app.js": f'// security: allow-client-side-secret\nx="{_ANT}";\n'}, rule=_BUNDLE)
+    assert found == []
+
+
+def test_bundle_only_the_bundle_look_reads_dist(tmp_path: Path) -> None:
+    """The source rule still never walks `dist/`; the key is found once, by the bundle rule."""
+    found = _rc(tmp_path, {"dist/app.js": f'x="{_ANT}";\n'}, rule=None)
+    assert [f.rule for f in found] == [_BUNDLE]
+
+
+def test_bundle_one_finding_per_provider_per_file_and_distinct_fingerprints(tmp_path: Path) -> None:
+    other = "AKIA" + "QWERTYUIOPASDFGH"
+    found = _rc(tmp_path, {"dist/a.js": f'x="{_ANT}";y="{_ANT}x";z="{other}";\n',
+                           "dist/b.js": f'x="{_ANT}";\n'}, rule=_BUNDLE)
+    assert len(found) == 3
+    assert len({f.fingerprint() for f in found}) == 3
+
+
+def test_bundle_fixture_path_is_downgraded_not_dropped(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"examples/demo/dist/app.js": f'x="{_ANT}";\n'}, rule=_BUNDLE)
+    (f,) = found
+    assert f.severity == "medium" and "reduced severity" in f.message
+
+
+def test_bundle_per_folder_cap_is_disclosed_not_silent(tmp_path: Path) -> None:
+    files = {f"dist/f{i:02d}.js": f'x="{_ANT}";\n' for i in range(12)}
+    found = _rc(tmp_path, files, rule=None)
+    assert len([f for f in found if f.rule == _BUNDLE]) == 10
+    (cut,) = [f for f in found if f.rule == _BUNDLE_CUT]
+    assert cut.severity == "info" and "dist" in cut.location
+
+
+def test_bundle_clean_build_folder_reports_nothing(tmp_path: Path) -> None:
+    assert _rc(tmp_path, {"dist/app.js": 'console.log("hello");\n', "dist/app.css": "a{color:red}\n"},
+               rule=None) == []
+
+
+def test_bundle_deeper_than_two_levels_is_not_read(tmp_path: Path) -> None:
+    """Known gap, pinned: build folders are looked for at the root and up to two levels down."""
+    found = _rc(tmp_path, {"a/b/c/dist/app.js": f'x="{_ANT}";\n'}, rule=_BUNDLE)
+    assert found == []
+
+
+def test_bundle_finding_cap_stops_the_per_file_comment_strip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1267 H1: the pragma check strips a bundle's comments, so it must not run once the cap is full."""
+    real = csl.pragma_present
+    asked: list[str] = []
+
+    def counting(pragma: Any, text: str, *, dialect: Any) -> bool:
+        if _ANT in text:
+            asked.append(text)
+        return real(pragma, text, dialect=dialect)
+
+    files = {f"dist/f{i:02d}.js": f'x="{_ANT}";\n' for i in range(40)}
+    monkeypatch.setattr(csl, "pragma_present", counting)
+    found = _rc(tmp_path, files, rule=None)
+    assert len([f for f in found if f.rule == _BUNDLE]) == 10
+    (cut,) = [f for f in found if f.rule == _BUNDLE_CUT]
+    assert "finding cap" in cut.message
+    assert len(asked) == 10
+
+
+def test_bundle_unreadable_file_keeps_every_other_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1267 H2: one unreadable build file used to raise out of the guard and drop its source findings."""
+    real = csl.read_bytes_prefix
+
+    def flaky(path: Path, limit: int) -> tuple[bytes, bool]:
+        if path.name == "a.js":
+            raise PermissionError(path)
+        return real(path, limit)
+
+    monkeypatch.setattr(csl, "read_bytes_prefix", flaky)
+    found = _rc(tmp_path, {
+        "src/app.js": f'const k = "{_ANT}";\n',
+        "dist/a.js": f'x="{_ANT}";\n',
+        "dist/b.js": f'x="{_ANT}";\n',
+    }, rule=None)
+    assert any(f.location.startswith("src/app.js:") for f in found)
+    assert [f.location for f in found if f.rule == _BUNDLE] == ["dist/b.js:1:4"]
+    (cut,) = [f for f in found if f.rule == _BUNDLE_CUT]
+    assert "could not be read" in cut.message
+
+
+def _unlistable(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Make every folder called `name` refuse a listing (as `chmod 000` does on POSIX; done by patching so
+    the test means the same thing on Windows, where the mode bits do not stop a listing)."""
+    real = Path.iterdir
+
+    def refusing(self: Path) -> Any:
+        if self.name == name:
+            raise PermissionError(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", refusing)
+
+
+def test_bundle_unlistable_subfolder_is_disclosed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1267 round-2 M1: a build sub-folder that could not be listed was skipped with no note, so a key in
+    it read as a clean scan. The readable neighbour and the source finding must still report."""
+    _unlistable(monkeypatch, "locked")
+    found = _rc(tmp_path, {
+        "src/app.js": f'const k = "{_ANT}";\n',
+        "dist/b.js": f'x="{_ANT}";\n',
+        "dist/locked/c.js": f'x="{_ANT}";\n',
+    }, rule=None)
+    assert any(f.location.startswith("src/app.js:") for f in found)
+    assert [f.location for f in found if f.rule == _BUNDLE] == ["dist/b.js:1:4"]
+    (cut,) = [f for f in found if f.rule == _BUNDLE_CUT]
+    assert "`dist` (a folder that could not be listed)" in cut.message
+
+
+def test_bundle_unlistable_build_folder_is_disclosed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same with the build folder itself unlistable: nothing can be read, and that must not look clean."""
+    _unlistable(monkeypatch, "dist")
+    found = _rc(tmp_path, {"dist/a.js": f'x="{_ANT}";\n'}, rule=None)
+    assert [f.rule for f in found] == [_BUNDLE_CUT]
+    assert "could not be listed" in found[0].message
+
+
+def test_bundle_oversized_file_is_disclosed(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {"dist/a.js": "a" * (2 * 1024 * 1024 + 10) + f' x="{_ANT}";'}, rule=None)
+    assert [f.rule for f in found] == [_BUNDLE_CUT]
+    assert "2 MiB" in found[0].message
+
+
+def test_bundle_file_count_cap_is_disclosed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(csl, "_BUILD_MAX_FILES", 3)
+    files = {f"dist/f{i}.js": "a=1;\n" for i in range(5)} | {"dist/z.js": f'x="{_ANT}";\n'}
+    found = _rc(tmp_path, files, rule=None)
+    assert [f.rule for f in found] == [_BUNDLE_CUT]
+    assert "per-folder cap" in found[0].message
+
+
+def test_bundle_pragma_in_a_string_or_a_sibling_file_does_not_silence(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {
+        "dist/a.js": f'p="security: allow-client-side-secret";x="{_ANT}";\n',
+        "dist/b.js": "// security: allow-client-side-secret\n",
+    }, rule=_BUNDLE)
+    assert [f.location.split(":")[0] for f in found] == ["dist/a.js"]
+
+
+def test_bundle_gitignore_negation_still_fires(tmp_path: Path) -> None:
+    found = _rc(tmp_path, {
+        ".gitignore": "dist/*\n!dist/a.js\n",
+        "dist/a.js": f'x="{_ANT}";\n',
+        "dist/b.js": f'x="{_ANT}";\n',
+    }, rule=_BUNDLE)
+    assert [f.location for f in found] == ["dist/a.js:1:4"]

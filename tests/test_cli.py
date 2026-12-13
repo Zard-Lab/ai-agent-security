@@ -172,7 +172,9 @@ def test_live_garak_cost_flags_passthrough(
         "--garak-generations", "1",
     ])
     assert captured["url"] == "http://localhost:9000/x"
-    assert captured["kwargs"] == {"probes": "promptinject", "generations": 1}
+    # `allow_remote` is the live-target gate's consent (True: the target is local); see
+    # tests/test_live_target_gate.py.
+    assert captured["kwargs"] == {"probes": "promptinject", "generations": 1, "allow_remote": True}
 
 
 def test_live_no_flags_prints_notice(
@@ -1704,6 +1706,10 @@ def test_scan_live_url_explicit_supabase_flags_skip_discovery(
     def boom(*_a: object, **_k: object) -> tuple[str, str]:
         raise AssertionError("discover_supabase_config must not be called when both flags are given")
     monkeypatch.setattr(livescan, "discover_supabase_config", boom)
+    # The override is still checked against the owned page, which has to name that project.
+    monkeypatch.setattr(
+        livescan, "_page_text", lambda _u, _t, **_k: 'createClient("https://proj.supabase.co")'
+    )
     monkeypatch.setattr(
         livescan, "probe_exposed_tables",
         lambda *_a, **_k: LiveResult("scan-live-url/exposed-tables", True, findings=[]),

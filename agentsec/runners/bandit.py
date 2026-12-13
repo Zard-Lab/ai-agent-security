@@ -36,6 +36,9 @@ class BanditRunner(Runner):
     area = "Code safety"
     binary = "bandit"
     install_hint = "pipx install bandit"
+    # Declared, not inherited (#1231): bandit parses the repo's Python as data; a repo config only tunes which
+    # tests run.
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:
         return "python" in profile.features

@@ -489,26 +489,30 @@ def test_rls_update_privileged_column_fires_on_authenticated_after_an_earlier_fa
     assert len(findings) == 1
 
 
-# Growth, not wall clock (tests/_timing.py). The backstop is for a true hang at the top size. Both
-# figures were measured 2026-09-27 on the linux dev box at n=16000 through `Guard().run()`:
-# `measured` is the slower of the two shapes on the fix (0.0033s, min of 3); `regression` is the
-# faster of the two with the retired `_TO_CLAUSE` patched back in (19.3s whitespace split; many-`to`
-# took 20.9s). 1.0s clears the healthy run by 300x and stays far under the bug.
+# Growth, not wall clock (tests/_timing.py). The backstop is for a true hang, timed at n=16000. Both
+# figures were re-measured 2026-12-12 on the linux dev box at n=16000 through `Guard().run()`, with
+# the tail in the statement text (#1265, see below): `measured` is the slower of the two shapes on
+# the fix (0.034s, min of 3); `regression` is the faster of the two with the retired `_TO_CLAUSE`
+# patched back in (26.5s whitespace split; many-`to` took 26.7s). 1.0s clears the healthy run by
+# about 29x and stays far under the bug. The 2026-09-27 figures (0.0033s, 19.3s) predate #442.
 _TO_CLAUSE_GROWTH_BUDGET = register(
     TimingBudget(
         name="rls-update-privileged-column: n=16000 hostile TO-clause workload",
         seconds=1.0,
-        measured=0.0033,
-        regression=19.3,
+        measured=0.034,
+        regression=26.5,
         why="the retired `_TO_CLAUSE` regex, quadratic from many `to` starts and from `\\s+` "
         "backtracking into a lazy class that also matches whitespace (#429)",
     )
 )
 
-# The hostile tail rides in a block comment (Pass C strips only `--` comments), on a policy that
-# clears every earlier gate: privileged columns, no trigger/REVOKE, FOR UPDATE, self-scoped, not
-# admin-gated. So `_to_clause_roles` really is reached. The existing headless hostile test above
-# stops at gate 1 and never got here, which is how #429 shipped.
+# The hostile tail rides in the statement text after WITH CHECK, on a policy that clears every
+# earlier gate: privileged columns, no trigger/REVOKE, FOR UPDATE, self-scoped, not admin-gated. So
+# `_to_clause_roles` really is reached, and the test asserts that it was. The existing headless
+# hostile test above stops at gate 1 and never got here, which is how #429 shipped. The tail used
+# to ride in a block comment, but #442 made Pass C blank block comments too, so the scan saw spaces
+# and this test passed with the retired quadratic `_TO_CLAUSE` patched back in (#1265, found on
+# 2026-12-12 while resizing it).
 _HOSTILE_TO_TAILS: dict[str, Callable[[int], str]] = {
     "many-to-starts": lambda n: "to " * n + "(",  # mechanism 1: a retry per `to`
     "one-to-whitespace-split": lambda n: "to" + " " * n + "a" * n + "(",  # mechanism 2: `\s+` splits
@@ -517,10 +521,17 @@ _HOSTILE_TO_TAILS: dict[str, Callable[[int], str]] = {
 
 @pytest.mark.slow
 @pytest.mark.parametrize("shape", sorted(_HOSTILE_TO_TAILS))
-def test_rls_update_privileged_hostile_to_clause_cost_is_linear(tmp_path: Path, shape: str) -> None:
+def test_rls_update_privileged_hostile_to_clause_cost_is_linear(
+    tmp_path: Path, shape: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import time
 
-    sizes = [2000, 4000, 8000, 16000]
+    import agentsec.guards.rls_update_privileged_column as rupc
+
+    # 4x the 2026-09-27 sizes (#1265): at 2000 the first reading was 2-5 ms on idle Linux and 8 ms on
+    # winci, where a stall read a linear scan as quadratic. Now about 11-133 ms on idle Linux. The
+    # retired regex takes 6 s at 8000 here, so the probe's forecast stops it after two sizes.
+    sizes = [8000, 16000, 32000, 64000]
     roots: dict[int, Path] = {}
     for n in sizes:
         root = tmp_path / f"n{n}"
@@ -528,23 +539,34 @@ def test_rls_update_privileged_hostile_to_clause_cost_is_linear(tmp_path: Path, 
         (root / "sql" / "0.sql").write_text(
             _VULN_TABLE
             + 'CREATE POLICY "p" ON public.user_profiles FOR UPDATE USING (auth.uid() = id) '
-            + f"WITH CHECK (auth.uid() = id) /* {_HOSTILE_TO_TAILS[shape](n)} */;\n",
+            + f"WITH CHECK (auth.uid() = id) {_HOSTILE_TO_TAILS[shape](n)};\n",
             encoding="utf-8",
         )
         roots[n] = root
     guard = RlsUpdatePrivilegedColumnGuard()
     fired: dict[int, int] = {}
+    scanned: list[str] = []
+    real_to_clause_roles = rupc._to_clause_roles
+
+    def spy(stmt: str) -> str | None:
+        scanned.append(stmt)
+        return real_to_clause_roles(stmt)
+
+    monkeypatch.setattr(rupc, "_to_clause_roles", spy)
 
     def scan(n: int) -> None:
         fired[n] = len(guard.run(roots[n], _sqlprof(roots[n])))
 
     assert_growth(scan, sizes, expected="linear")
-    # Behavioural half: no real `TO` clause means PUBLIC, so every size must still fire. A finding
-    # is emitted only after the `TO` scan, so this also proves the workload reached it.
+    # Behavioural half: no real `TO` clause means PUBLIC, so every size must still fire.
     assert all(fired[n] == 1 for n in sizes), fired
     start = time.monotonic()
-    scan(sizes[-1])
+    scan(16000)
     assert_within(time.monotonic() - start, _TO_CLAUSE_GROWTH_BUDGET, shape)
+    # The workload reached the scan: the statement `_to_clause_roles` got carries the hostile tail.
+    # A finding alone does not prove it, since no `TO` reads as PUBLIC either way (the blanked-comment
+    # tail fired too).
+    assert _HOSTILE_TO_TAILS[shape](16000) in scanned[-1]
 
 
 # --- #442: comment-blanked Pass C, raw-numbered lines, line-above pragma -------------------------

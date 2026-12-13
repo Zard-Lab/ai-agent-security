@@ -416,3 +416,385 @@ def test_an_unparseable_file_is_skipped_not_raised(tmp_path: Path) -> None:
     root = _repo(tmp_path, _route())
     (root / "app" / "broken.py").write_text("def broken(:\n    jwt.encode(\n", encoding="utf-8")
     assert len(_run(root)) == 1
+
+
+# --- #1233: the library under any name, `dict(...)` payloads, and mints in a helper ------------
+
+
+def _imported(imp: str, **kw: str) -> str:
+    """`_route(**kw)` with its `import jwt` line replaced by `imp`."""
+    return _route(**kw).replace("import jwt\n", imp + "\n", 1)
+
+
+def test_a_bare_encode_imported_from_the_library_fires(tmp_path: Path) -> None:
+    for i, (imp, name) in enumerate((
+        ("from jwt import encode", "encode"),
+        ("from jose.jwt import encode as enc", "enc"),
+        ("from jwt.api_jwt import encode", "encode"),
+    )):
+        route = _imported(imp, encode=f'{name}(payload, secret, algorithm="HS256")')
+        assert len(_run(_repo(tmp_path / str(i), route))) == 1, imp
+
+
+def test_a_bare_encode_that_is_not_the_librarys_is_not_a_mint(tmp_path: Path) -> None:
+    # FP-bait for the widening above: the name is read by what the file binds it to.
+    local = "def encode(payload: dict, key: str, algorithm: str = '') -> str:\n    return ''\n"
+    for i, (imp, extra) in enumerate((("from codecs import encode", ""), ("import jwt", local))):
+        route = _imported(imp, encode='encode(payload, secret, algorithm="HS256")', extra=extra)
+        assert _run(_repo(tmp_path / str(i), route)) == [], imp
+
+
+def test_a_module_alias_of_the_library_fires(tmp_path: Path) -> None:
+    for i, imp in enumerate(("import jwt as _j", "import jose.jwt as _j", "from jose import jwt as _j")):
+        route = _imported(imp, encode='_j.encode(payload, secret, algorithm="HS256")')
+        assert len(_run(_repo(tmp_path / str(i), route))) == 1, imp
+
+
+def test_an_alias_of_another_module_is_not_a_jwt_call(tmp_path: Path) -> None:
+    route = _imported("import base64 as _j", encode="_j.encode(payload, secret)")
+    assert _run(_repo(tmp_path, route)) == []
+
+
+def test_a_verifier_calling_a_bare_decode_from_the_library_counts(tmp_path: Path) -> None:
+    verifier = _VERIFIER.replace("import jwt\n", "from jwt import decode\n", 1).replace("jwt.decode(", "decode(", 1)
+    assert len(_run(_repo(tmp_path, _route(), verifier=verifier))) == 1
+
+
+def test_a_bare_decode_from_another_module_is_not_a_verifier(tmp_path: Path) -> None:
+    verifier = _VERIFIER.replace("import jwt\n", "from app.codec import decode\n", 1).replace("jwt.decode(", "decode(", 1)
+    assert _run(_repo(tmp_path, _route(), verifier=verifier)) == []
+
+
+def test_a_dict_call_payload_is_read_like_a_literal(tmp_path: Path) -> None:
+    for i, payload in enumerate((
+        'dict(sub="u", aud="app-widget", iss="app-host")',
+        'dict({"sub": "u", "aud": "app-widget"}, iss="app-host")',
+        '{"sub": "u"}\n    payload.update(dict(aud="app-widget", iss="app-host"))',
+        '{"sub": "u"}\n    payload |= dict(aud="app-widget", iss="app-host")',
+    )):
+        assert len(_run(_repo(tmp_path / str(i), _route(payload=payload)))) == 1, payload
+    inline = _route(encode='jwt.encode(dict(sub="u", aud="app-widget", iss="app-host"), secret)')
+    assert len(_run(_repo(tmp_path / "inline", inline))) == 1
+
+
+def test_a_dict_call_whose_keys_cannot_be_known_claims_nothing(tmp_path: Path) -> None:
+    # FP-bait: each of these may carry a kind claim the guard cannot see.
+    for i, payload in enumerate((
+        'dict(**BASE_CLAIMS, aud="app-widget", iss="app-host")',
+        'dict(base_claims, aud="app-widget", iss="app-host")',
+        'OrderedDict(sub="u", aud="app-widget", iss="app-host")',
+        f"{_BASE}\n    payload.update(dict(**extra_claims, sub=\"u\"))",
+    )):
+        assert _run(_repo(tmp_path / str(i), _route(payload=payload))) == [], payload
+
+
+def test_a_kind_claim_in_a_dict_call_silences_the_minter(tmp_path: Path) -> None:
+    for i, payload in enumerate((
+        'dict(sub="u", aud="app-widget", iss="app-host", purpose="widget")',
+        'dict({"sub": "u", "aud": "app-widget", "iss": "app-host", "typ": "widget"})',
+        f'{_BASE}\n    payload.update(dict(purpose="widget"))',
+        f'{_BASE}\n    payload |= dict(token_use="widget")',
+    )):
+        assert _run(_repo(tmp_path / str(i), _route(payload=payload))) == [], payload
+
+
+def test_a_dict_call_header_typ_is_read_like_a_literal(tmp_path: Path) -> None:
+    # Both directions: a typed header silences, and a plain `JWT` typ (the keyword overriding the
+    # positional, as `dict` does) or no typ at all still fires.
+    for i, headers in enumerate((
+        'dict(typ="widget+jwt")',
+        'dict({"typ": "widget+jwt"})',
+        'dict({"typ": "JWT"}, typ="widget+jwt")',
+    )):
+        route = _route(encode=f"jwt.encode(payload, secret, headers={headers})")
+        assert _run(_repo(tmp_path / f"typed{i}", route)) == [], headers
+    for i, headers in enumerate(('dict(typ="JWT")', 'dict({"typ": "widget+jwt"}, typ="JWT")', 'dict(kid="k1")')):
+        route = _route(encode=f"jwt.encode(payload, secret, headers={headers})")
+        assert len(_run(_repo(tmp_path / f"plain{i}", route))) == 1, headers
+
+
+_HELPER = (
+    "import jwt\n"
+    "\n"
+    "def mint_widget_token(user: dict, secret: str) -> str:\n"
+    '    payload = {"sub": user["id"], "aud": "app-widget", "iss": "app-host"}\n'
+    '    return jwt.encode(payload, secret, algorithm="HS256")\n'
+)
+_HELPER_CALL = "mint_widget_token(user, secret)"
+
+
+def _helper_route(**kw: str) -> str:
+    return _route(**{"payload": "None", "encode": _HELPER_CALL, **kw})
+
+
+def _helper_repo(tmp_path: Path, route: str | None = None, helper: str = _HELPER) -> Path:
+    """The audited shape with the mint moved into `app/services/tokens.py`, a file the route imports
+    nothing from by path: the helper is resolved by its name."""
+    root = _repo(tmp_path, _helper_route() if route is None else route)
+    (root / "app" / "services").mkdir()
+    (root / "app" / "services" / "tokens.py").write_text(helper, encoding="utf-8")
+    return root
+
+
+def test_a_mint_in_a_helper_in_another_file_fires_at_the_helpers_encode(tmp_path: Path) -> None:
+    (f,) = _run(_helper_repo(tmp_path))
+    assert f.rule == _RULE
+    assert f.location.replace("\\", "/").endswith("app/services/tokens.py:5")
+    assert "Route handler `generate_widget_token` requires a signed-in user and calls `mint_widget_token`" in f.message
+    assert _is_review_finding(f) is True
+
+
+def test_a_mint_in_a_helper_in_the_same_file_fires(tmp_path: Path) -> None:
+    route = _helper_route(extra=_HELPER.replace("import jwt\n\n", "", 1))
+    (f,) = _run(_repo(tmp_path, route))
+    assert f.location.replace("\\", "/").endswith("app/routes/auth_routes.py:8")
+
+
+def test_a_helper_two_calls_down_or_a_service_method_fires(tmp_path: Path) -> None:
+    two_hop = _HELPER + "\ndef issue_widget(user: dict, secret: str) -> str:\n    return mint_widget_token(user, secret)\n"
+    root = _helper_repo(tmp_path / "two", route=_helper_route(encode="issue_widget(user, secret)"), helper=two_hop)
+    assert len(_run(root)) == 1
+    method = (
+        "import jwt\n"
+        "\n"
+        "class TokenService:\n"
+        "    def mint_widget_token(self, user: dict, secret: str) -> str:\n"
+        '        return jwt.encode({"sub": "u", "aud": "app-widget", "iss": "app-host"}, secret)\n'
+    )
+    root = _helper_repo(tmp_path / "method", route=_helper_route(encode="tokens.mint_widget_token(user, secret)"), helper=method)
+    assert len(_run(root)) == 1
+
+
+def _helper_chain(levels: int) -> str:
+    """`mint_1` holds the encode and the route calls `mint_<levels>`: the encode is `levels` calls down."""
+    lines = [
+        "import jwt",
+        "",
+        "def mint_1(user: dict, secret: str) -> str:",
+        '    return jwt.encode({"sub": "u", "aud": "app-widget", "iss": "app-host"}, secret)',
+        "",
+    ]
+    for i in range(2, levels + 1):
+        lines += [f"def mint_{i}(user: dict, secret: str) -> str:", f"    return mint_{i - 1}(user, secret)", ""]
+    return "\n".join(lines)
+
+
+def test_the_helper_walk_stops_at_four_calls(tmp_path: Path) -> None:
+    for levels, expected in ((4, 1), (5, 0)):
+        route = _helper_route(encode=f"mint_{levels}(user, secret)")
+        root = _helper_repo(tmp_path / str(levels), route=route, helper=_helper_chain(levels))
+        assert len(_run(root)) == expected, levels
+
+
+def test_a_recursive_helper_is_reported_once(tmp_path: Path) -> None:
+    helper = _HELPER.replace(
+        "    payload = {",
+        "    if not user:\n        return mint_widget_token({\"id\": \"x\"}, secret)\n    payload = {",
+        1,
+    )
+    assert len(_run(_helper_repo(tmp_path, helper=helper))) == 1
+
+
+def test_a_helper_reached_from_two_routes_is_reported_once_naming_both(tmp_path: Path) -> None:
+    second = (
+        '\n@router.post("/api/widget-token/v2")\n'
+        "async def widget_token_v2(user: dict = Depends(verify_token)) -> dict:\n"
+        '    return {"token": mint_widget_token(user, "s")}\n'
+    )
+    (f,) = _run(_helper_repo(tmp_path, route=_helper_route() + second))
+    assert "`generate_widget_token` (and 1 other route handler) requires" in f.message
+
+
+def test_a_helper_name_defined_twice_is_not_followed(tmp_path: Path) -> None:
+    # Two definitions could be either; following one could only invent a finding. The decoy mints
+    # the same token, so following EITHER definition would fire. The single definition fires
+    # (`test_a_mint_in_a_helper_in_another_file_fires_at_the_helpers_encode`).
+    root = _helper_repo(tmp_path)
+    (root / "app" / "admin.py").write_text(_HELPER, encoding="utf-8")
+    assert _run(root) == []
+
+
+def test_a_helper_whose_audience_is_a_parameter_claims_nothing(tmp_path: Path) -> None:
+    # A documented false negative: arguments are not bound to parameters.
+    helper = _HELPER.replace('"aud": "app-widget"', '"aud": audience').replace(
+        "secret: str) -> str:", "secret: str, audience: str) -> str:"
+    )
+    route = _helper_route(encode='mint_widget_token(user, secret, "app-widget")')
+    assert _run(_helper_repo(tmp_path, route=route, helper=helper)) == []
+
+
+def test_a_helper_reached_only_by_a_route_without_a_session_is_silent(tmp_path: Path) -> None:
+    for name, route in (
+        ("login", _helper_route(decorator='@router.post("/token")', name="login",
+                                params="form: OAuth2PasswordRequestForm = Depends()")),
+        ("refresh", _helper_route(decorator='@router.post("/auth/refresh")', name="renew")),
+        ("public", _helper_route(params="db: Session = Depends(get_db)")),
+    ):
+        assert _run(_helper_repo(tmp_path / name, route=route)) == [], name
+
+
+def test_a_helper_a_login_route_also_calls_is_a_reissue_not_a_second_kind(tmp_path: Path) -> None:
+    # The corpus shape behind this rule: a password change rotates the session through the same
+    # helper login and sign-up use, so the signed-in user gets back the token they already hold.
+    session_route = _helper_route(name="change_password")
+    login = (
+        '\n@router.post("/login")\n'
+        "async def login(body: dict) -> dict:\n"
+        '    return {"token": mint_widget_token(body, "s")}\n'
+    )
+    assert _run(_helper_repo(tmp_path / "reissue", route=session_route + login)) == []
+    # Both directions: with no such route, or with the login reaching a DIFFERENT helper, it fires.
+    assert len(_run(_helper_repo(tmp_path / "only", route=session_route))) == 1
+    other = _HELPER + '\ndef mint_session(user: dict) -> str:\n    return jwt.encode({"sub": "u"}, "k")\n'
+    login_other = login.replace("mint_widget_token(body, \"s\")", "mint_session(body)")
+    assert len(_run(_helper_repo(tmp_path / "other", route=session_route + login_other, helper=other))) == 1
+
+
+def test_a_reissue_needs_a_route_that_hands_the_token_out(tmp_path: Path) -> None:
+    # Only a login or sign-up route marks the helper's token as the one being re-issued (PR #1258
+    # round 1, M1; Marconi's review). A second route whose auth the guard cannot see (router-level
+    # `dependencies=`), a plain public route, the token's own refresh route and an HTTPBasic admin
+    # route reaching the same helper say nothing about the token's kind, so none of them may
+    # silence the signed-in route's finding.
+    for name, decorator, params in (
+        ("router_auth", '@router.post("/api/widget-token/v2")', "user: dict"),
+        ("decorator_auth", '@router.post("/api/widget-token/v3", dependencies=[Depends(verify_token)])',
+         "user: dict"),
+        ("public", '@router.get("/api/widget-preview")', "db: Session = Depends(get_db)"),
+        ("own_refresh", '@router.post("/api/widget-token/refresh")', "user: dict = Depends(verify_token)"),
+        ("refresh_word", '@router.post("/auth/rotate")', "body: dict"),
+        ("http_basic", '@router.post("/admin/act-as")', "creds: HTTPBasicCredentials = Depends(HTTPBasic())"),
+    ):
+        second = (
+            f"\n{decorator}\nasync def second_{name}({params}) -> dict:\n"
+            '    return {"t": mint_widget_token({}, "s")}\n'
+        )
+        (f,) = _run(_helper_repo(tmp_path / name, route=_helper_route() + second))
+        assert f.location.endswith("tokens.py:5"), name
+    # The other direction: each route that hands the token out still makes it a re-issue.
+    for name, decorator, func, params in (
+        ("signin", '@router.post("/auth/sign-in")', "authenticate", "body: dict"),
+        ("signup", '@router.post("/users")', "sign_up", "body: dict"),
+        ("register", '@router.post("/auth/register")', "create_account", "body: dict"),
+        ("form", '@router.post("/token")', "issue", "form: OAuth2PasswordRequestForm = Depends()"),
+    ):
+        issuer = (
+            f"\n{decorator}\nasync def {func}({params}) -> dict:\n"
+            '    return {"t": mint_widget_token({}, "s")}\n'
+        )
+        assert _run(_helper_repo(tmp_path / f"issuer_{name}", route=_helper_route() + issuer)) == [], name
+
+
+_LOGIN = '\n@router.post("/login")\nasync def login(body: dict) -> dict:\n    return {"t": mint_widget_token(body, "s")}\n'
+
+
+def test_a_signed_in_route_naming_the_tokens_user_from_the_request_is_not_a_reissue(tmp_path: Path) -> None:
+    # Marconi's review of #1258: a login route also reaching the helper must not hide a signed-in
+    # route that mints the token for a user the caller names (`/admin/act-as`).
+    for name, params, call in (
+        ("body", "body: dict, user: dict = Depends(verify_token)", 'mint_widget_token(body["user_id"], secret)'),
+        ("path", "user_id: str, user: dict = Depends(verify_token)", "mint_widget_token({'id': user_id}, secret)"),
+        ("keyword", "body: ActAsRequest, user: dict = Depends(verify_token)",
+         "mint_widget_token(user=body.target, secret=secret)"),
+        ("query", "uid: str = Query(...), user: dict = Depends(verify_token)", "mint_widget_token(uid, secret)"),
+        ("field", "uid: Annotated[str, Field(min_length=1)], user: dict = Depends(verify_token)",
+         "mint_widget_token(uid, secret)"),
+        ("splat", "body: dict, user: dict = Depends(verify_token)", "mint_widget_token(**body)"),
+        ("star", "body: list, user: dict = Depends(verify_token)", "mint_widget_token(*body)"),
+        # A `*` argument binds every parameter: here the one passed on is not the first.
+        ("star_wrapper", "body: list, user: dict = Depends(verify_token)", "session_from(*body)"),
+        ("via_wrapper", "body: dict, user: dict = Depends(verify_token)", 'session_for(body["user_id"])'),
+        ("via_method", "body: dict, user: dict = Depends(verify_token)", 'svc.session_for_user(body["user_id"])'),
+    ):
+        wrapper = (
+            "\ndef session_for(uid):\n    return mint_widget_token({'id': uid}, 's')\n"
+            "\nclass Svc:\n    def session_for_user(self, uid):\n        return mint_widget_token({'id': uid}, 's')\n"
+            "\ndef session_from(tenant, uid):\n    return mint_widget_token({'id': uid}, 's')\n"
+        )
+        route = _helper_route(params=params, encode=call, extra=wrapper)
+        (f,) = _run(_helper_repo(tmp_path / name, route=route + _LOGIN))
+        assert f.location.endswith("tokens.py:5"), name
+    # The other direction: the session's own user, a framework object, a dependency and a local
+    # (the two corpus password-change routes) are still a re-issue.
+    for name, params, call in (
+        ("session", "user: dict = Depends(verify_token)", "mint_widget_token(user, secret)"),
+        ("framework", "request: Request, response: Response, user: dict = Depends(verify_token)",
+         "mint_widget_token(user, response)"),
+        ("annotated_dep", "user: Annotated[dict, Depends(verify_token)]", "mint_widget_token(user, secret)"),
+        ("local", "body: dict, user: dict = Depends(verify_token)", "mint_widget_token(payload, secret)"),
+        ("unrelated_body_call", "body: dict, user: dict = Depends(verify_token)",
+         'audit_log(body["note"]) or mint_widget_token(user, secret)'),
+        # Round-3 review M1: a password-change service gets the request body and rotates the
+        # session through the helper login uses, without passing the request value on to it.
+        ("service_field", "body: dict, user: dict = Depends(verify_token)", "change_password(user, body.new_password)"),
+        ("service_body", "body: dict, user: dict = Depends(verify_token)", "change_password(user, body)"),
+        ("dep_alias", "db: SessionDep, user: dict = Depends(verify_token)", "mint_widget_token(user, db)"),
+        ("plain_dep", "db: Session = Depends(get_db), user: dict = Depends(verify_token)", "mint_widget_token(user, db)"),
+        ("quoted_framework", 'request: "Request", user: dict = Depends(verify_token)',
+         "mint_widget_token(user, request)"),
+        # Round-4 review M1: a request value reaching a parameter the token's `sub` does not read
+        # (a lifetime, a remember-me flag, a key) still re-issues the caller's own token.
+        ("non_subject_positional", "body: dict, user: dict = Depends(verify_token)",
+         'mint_widget_token(user, body["secret"])'),
+        ("non_subject_keyword", "body: dict, user: dict = Depends(verify_token)",
+         'mint_widget_token(user, secret=body["s"])'),
+        ("non_subject_via_wrapper", "body: dict, user: dict = Depends(verify_token)",
+         'session_with(user, body["ttl"])'),
+    ):
+        # `local` is the corpus shape: the row a password update returns, built from the request.
+        payload = 'update_password(user, body["new_password"])' if name == "local" else "None"
+        service = (
+            "\ndef audit_log(x):\n    return x\n"
+            "\ndef change_password(user, new_password):\n    store_hash(user, new_password)\n"
+            "    return mint_widget_token(user, 's')\n"
+            "\ndef session_with(user, ttl):\n    return mint_widget_token(user, ttl)\n"
+        )
+        route = _helper_route(params=params, encode=call, payload=payload, extra=service)
+        assert _run(_helper_repo(tmp_path / f"own_{name}", route=route + _LOGIN)) == [], name
+
+
+def test_the_caller_chosen_check_reads_the_tokens_subject_claim(tmp_path: Path) -> None:
+    # Option 1 of the round-4 decision: a request value voids the re-issue skip only when it reaches
+    # the parameter the token's subject reads. `sub` first, else the first of the fallback keys.
+    by_user_id = (
+        "import jwt\n"
+        "\n"
+        "def mint_widget_token(user_id: str, ttl: int = 60) -> str:\n"
+        '    payload = {"user_id": user_id, "aud": "app-widget", "iss": "app-host", "ttl": ttl}\n'
+        '    return jwt.encode(payload, "s", algorithm="HS256")\n'
+    )
+    params = "body: dict, user: dict = Depends(verify_token)"
+    route = _helper_route(params=params, encode='mint_widget_token(body["uid"])')
+    (f,) = _run(_helper_repo(tmp_path / "act_as", route=route + _LOGIN, helper=by_user_id))
+    assert f.location.endswith("tokens.py:5")
+    for name, call in (("ttl", 'mint_widget_token(user["id"], body["ttl"])'),
+                       ("ttl_kw", 'mint_widget_token(user["id"], ttl=body["ttl"])')):
+        route = _helper_route(params=params, encode=call)
+        assert _run(_helper_repo(tmp_path / name, route=route + _LOGIN, helper=by_user_id)) == [], name
+    # `sub` wins over another identity-looking claim: a new email in the caller's own token.
+    by_sub = (
+        "import jwt\n"
+        "\n"
+        "def mint_widget_token(user: dict, email: str) -> str:\n"
+        '    payload = {"sub": user["id"], "id": email, "aud": "app-widget", "iss": "app-host"}\n'
+        '    return jwt.encode(payload, "s", algorithm="HS256")\n'
+    )
+    route = _helper_route(params=params, encode='mint_widget_token(user, body["email"])')
+    assert _run(_helper_repo(tmp_path / "email", route=route + _LOGIN, helper=by_sub)) == []
+
+
+def test_a_route_called_by_name_is_not_followed_as_a_helper(tmp_path: Path) -> None:
+    public = (
+        '\n@router.get("/public-token")\n'
+        "def public_token(user: dict, secret: str) -> str:\n"
+        '    return jwt.encode({"sub": "u", "aud": "app-widget", "iss": "app-host"}, secret)\n'
+    )
+    route = _helper_route(encode="public_token(user, secret)", extra=public)
+    assert _run(_repo(tmp_path, route)) == []
+
+
+def test_pragma_on_the_helpers_encode_suppresses_but_not_on_the_routes_call(tmp_path: Path) -> None:
+    helper = _HELPER.replace('algorithm="HS256")\n', 'algorithm="HS256")  # security: allow-jwt-token-kind-confusion\n')
+    assert _run(_helper_repo(tmp_path / "helper", helper=helper)) == []
+    route = _helper_route(encode=_HELPER_CALL + "  # security: allow-jwt-token-kind-confusion")
+    assert len(_run(_helper_repo(tmp_path / "route", route=route))) == 1

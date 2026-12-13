@@ -21,6 +21,8 @@ from tests.conftest import mkprofile
 class _StubRunner(Runner):
     """A runner whose `run()` always 'succeeds' with one finding — no binary needed."""
 
+    executes_repo_code = False  # a local stand-in, not the scanned repo's code (#1231)
+
     def __init__(self, rid: str, tier: int) -> None:
         self.id = rid
         self.tier_required = tier
@@ -272,6 +274,8 @@ def test_react_doctor_cleans_up_orphan_when_write_fails(
 
 class _TierProbeRunner(Runner):
     """Records the `profile.network_tier` it observes — proves what audit() stamps."""
+
+    executes_repo_code = False  # a local stand-in, not the scanned repo's code (#1231)
 
     def __init__(self) -> None:
         self.id = "tier-probe"

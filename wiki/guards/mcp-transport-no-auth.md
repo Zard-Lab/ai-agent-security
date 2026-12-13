@@ -65,7 +65,8 @@ the question — `.run(transport="sse", ...)` works identically whether or not a
 
 ## Detection design
 
-1. **`applies()` gate:** `"mcp" in profile.features`, plus any of python/javascript/typescript.
+1. **`applies()` gate:** `"mcp" in profile.features`, plus any of python/javascript/typescript;
+   or `"mcp-go" in profile.features` on its own (the Go branch, section below).
    Originally Python-only (the official Python SDK / FastMCP idiom); (sentrymcp's
    `MCPA-AUTH-NOAUTH-JS-001`, fetched and read in full) widened this to also cover JS/TS source
    (see Known bypasses for the still-uncovered config/Dockerfile-launched variant of this class).
@@ -119,7 +120,70 @@ the question — `.run(transport="sse", ...)` works identically whether or not a
    string that quotes it does not suppress (H2 of the #1058 review).
 6. **Severity/standards:** `critical`, `["OWASP:A01", "OWASP:A07", "OWASP-ASI:ASI04"]`. Rule ids:
    `mcp-transport-no-auth/http-transport-unauthenticated` (Python),
-   `mcp-transport-no-auth/js-http-transport-unauthenticated` (JS/TS).
+   `mcp-transport-no-auth/js-http-transport-unauthenticated` (JS/TS),
+   `mcp-transport-no-auth/go-http-transport-unauthenticated` (Go).
+
+## Go
+
+`detect.py` turns on a separate `mcp-go` feature when an owned `go.mod` directly requires
+`github.com/mark3labs/mcp-go` or `github.com/modelcontextprotocol/go-sdk` (a `// indirect`
+requirement, a `replace` directive, a comment, or a module listed in an `exclude`, `replace` or
+`retract` block does not count: only a `require` block's bare lines are requirements). It is not `mcp`: that feature
+selects about thirty guards that read only Python or JS/TS, and turning it on for a Go-only repo
+would list them as run with nothing read. On the 22-repo calibration sample (12 Go, 10 Rust MCP
+servers), `mcp-go` was the only feature that changed, on 11 of the 12 Go repos (the go-sdk's own
+repo declares the module and stays off), and no feature was removed anywhere.
+
+The Go rule fires CRITICAL when all three hold:
+
+1. A product `.go` file (not `_test.go`, not an examples/test path) calls an SDK network
+   transport: mcp-go's `NewStreamableHTTPServer(`/`NewSSEServer(`, or the go-sdk's
+   `NewStreamableHTTPHandler(`/`NewSSEHandler(`. Read from `strip_go_comments(text,
+   strings="all")`, so a constructor named in a comment or only inside a string (help text, or an
+   error message that quotes `server.NewSSEServer(s)`) is not a call, and a `func NewSSEServer(`
+   definition (the SDK's own source) is not one either.
+2. No loopback listen address (`"127.0.0.1:N"`, `"localhost:N"`, `"[::1]:N"`) in that file, or
+   in any Go file on an `mcp` path (`cmd/app/mcp/mcp.go`), where a CLI keeps the listen flag
+   apart from the server, and no loopback default handed to a bind setting anywhere in the Go code
+   (`flag.String("host", "127.0.0.1", ...)`, a `listen-addr`/`bind_address` default). A loopback
+   address of another service (`"localhost:5432"` for a database, a `redis-url` default) does not
+   count.
+3. No non-test Go file in the repo checks an inbound credential: the go-sdk's
+   `RequireBearerToken` or an app's own `RequireBearer(`/`RequireAuth(` wrapper, an app error
+   helper handed the response writer and a 401 (`writeError(w, http.StatusUnauthorized, ...)`),
+   a credential header read off the request (`r.Header.Get("Authorization")`,
+   gin's `c.GetHeader(...)`, `X-API-Key`), a 401 answered through a response writer or a framework
+   abort, or a `WWW-Authenticate` header set. Matched with comments and raw (backtick) string
+   content blanked (`strip_go_comments(text, strings="raw")`), so an embedded README, usage text
+   or template that spells a check earns no credit. Interpreted strings are kept, because the
+   header read needs its `"Authorization"` argument.
+
+The auth credit is repo-wide because Go servers keep auth middleware in its own package and
+wire it up in `main.go`. It is inbound-only because the shared `_AUTH_MARKER` words credited every
+repo in the sample: each Go MCP server also calls an API (Slack, an LLM provider, GitHub) with a
+key or a Bearer header, which is the server authenticating to someone else. Rule 4 holds: every
+Go file is read for the credit, non-product paths included; `_test.go` is not, as test code that
+sends a header is not a server checking one. Pragma: `// security: allow-mcp-transport-no-auth`
+(`dialect="go"`, a comment only).
+
+**Real-world check (2026-12-08).** 96 Go repos where `mcp-go` turned on: the 11 Go repos of the
+22-repo sample, plus 85 from a GitHub code search for the go-sdk/mcp-go rebinding opt-out. 5
+findings, 4 real and 1 false positive:
+
+| Repo | Verdict |
+|---|---|
+| glidea/zenfeed | real: SSE on its default `:1301`, no inbound auth, config-editing tools |
+| petaki/satellite | real: empty default address (every interface), no auth, destructive probe tools; an `allowedHosts` middleware guards rebinding but is not auth |
+| TechXploreLabs/seristack | real: its identity middleware only copies headers into the context |
+| palemoky/chinese-poetry-api | real shape, low impact: unauthenticated, read-only public data |
+| LumeWeb/mcpplane | false positive: a library helper (`sdk/httphandler.go`) that builds a handler for callers to mount |
+
+Silent and correct across the rest, e.g. github-mcp-server, nginx-ui, whodb, radar, MCPJungle,
+weaviate and logchef check a token; slackdump and GoogleCloudPlatform/khi default to loopback. Three
+calibration changes came from these runs: inbound-only credit (the shared auth words credited all
+11 first-sample repos through their outbound API keys), the loopback credit on an `mcp` path
+(slackdump) and on a bind-setting default anywhere (khi), and an app's own `RequireBearer(` wrapper
+or 401 error helper (family-tab).
 
 ## When NOT to flag
 
@@ -172,6 +236,33 @@ guard cannot see — a reverse proxy enforcing auth, a private VPC with no other
 | `test_closed_run_then_unrelated_transport_literal_does_not_fire` | FP-bait: a closed stdio `.run()` followed by an unrelated `transport='sse'` stays silent |
 | `test_http_transport_regex_is_not_superlinear` | (slow) 128k unterminated `.run(` runs scan in linear time |
 | `test_many_transport_signals_stay_linear` | (slow) a file of many transport signals scans in linear time (asserts the growth class) |
+| `test_applies_on_mcp_go_alone` | Go: `mcp-go` alone selects the guard; `go` alone does not |
+| `test_go_flags_http_transport_with_no_auth` | Go: mcp-go and go-sdk HTTP transports on `:8080`, no inbound auth, fire at the constructor line |
+| `test_go_flags_sse_server` | Go: mcp-go's `NewSSEServer(` fires |
+| `test_go_auth_in_another_package_credits` | multi-file: an Authorization check in `internal/middleware` silences the server in `main.go` |
+| `test_go_sdk_require_bearer_token_credits` | FP-bait: the go-sdk's `auth.RequireBearerToken` wrapper |
+| `test_go_loopback_listen_address_exempts` | FP-bait: `127.0.0.1:`, `localhost:`, `[::1]:` listen addresses |
+| `test_go_auth_word_only_in_a_comment_does_not_credit` | a comment naming the missing auth does not credit |
+| `test_go_auth_only_in_a_test_file_does_not_credit` | a `_test.go` client sending a Bearer header does not credit |
+| `test_go_transport_only_in_a_comment_is_silent` | FP-bait: a commented-out constructor |
+| `test_go_stdio_server_is_silent` | FP-bait: `ServeStdio` only |
+| `test_go_examples_dir_does_not_anchor` | FP-bait: a server under `examples/` |
+| `test_go_pragma_suppresses` / `test_go_pragma_in_a_string_does_not_suppress` | the `//` pragma works as a comment only |
+| `test_go_rule_needs_the_mcp_go_feature` | a Python MCP repo with stray Go code is not read as a Go server |
+| `test_go_outbound_api_credentials_do_not_credit` | an outbound client setting a Bearer header and comparing a 401 does not credit (the calibration finding) |
+| `test_go_inbound_auth_check_credits` | FP-bait: gin `GetHeader` + 401 abort, `Header.Get("X-API-Key")` + `http.Error`, a `WWW-Authenticate` challenge, `WriteHeader(401)` |
+| `test_go_loopback_flag_default_on_an_mcp_path_exempts` | multi-file: the listen flag default in `cmd/app/mcp/mcp.go` (slackdump's shape) |
+| `test_go_loopback_address_of_another_service_does_not_exempt` | a `"localhost:5432"` database default elsewhere does not silence |
+| `test_go_sdk_constructor_definition_is_not_a_transport` | FP-bait: the SDK's own `func NewSSEServer(` |
+| `test_go_app_own_auth_helpers_credit` | FP-bait: `writeError(w, http.StatusUnauthorized, ...)`, `Auth.RequireBearer(...)`, `RequireAuth(h)` (family-tab's shape) |
+| `test_go_401_compared_by_a_client_still_does_not_credit` | a helper comparing a client's 401 (no response writer first) does not credit |
+| `test_go_loopback_bind_default_anywhere_exempts` | multi-file: a `host`/`listen-addr`/`bind_address` flag defaulting to loopback in another package (khi's shape) |
+| `test_go_non_bind_or_public_default_does_not_exempt` | a database or redis loopback default, or a `0.0.0.0` host default, does not exempt |
+| `test_go_transport_named_only_in_a_string_is_silent` | FP-bait: a constructor named only in an interpreted or raw string (a log line, help text) is not a transport (#1264 review M1) |
+| `test_go_real_transport_on_a_line_with_a_string_still_fires` / `test_go_real_transport_after_a_string_mention_still_fires` | the string blanking does not hide a live call that shares a line with a string, or follows a string mention, and the finding anchors on the call's line |
+| `test_go_auth_text_in_a_raw_string_does_not_credit` | an auth check spelled inside a raw-string document does not credit (#1264 review M2) |
+| `test_go_real_header_read_beside_a_raw_string_still_credits` / `test_go_401_with_a_raw_string_message_still_credits` | FP-bait: a real header read, and a 401 answered with a raw-string message, still credit |
+| `test_detect_mcp_go_from_go_mod` / `test_detect_mcp_go_ignores_a_vendored_go_mod` (`tests/test_detect.py`) | the `mcp-go` feature from go.mod: block, one-line and commented requires fire, and a require after another directive's block closes; indirect, comment, replace, a longer path, the SDK's own module and a module listed in an `exclude`/`replace`/`retract` block do not; a vendored go.mod does not count |
 
 ## Known bypasses
 
@@ -206,6 +297,24 @@ guard cannot see — a reverse proxy enforcing auth, a private VPC with no other
   design). A realistic 12-kwarg call is about 240 characters, so reaching the bound takes a very
   heavily commented call.
 
+- **Go: the auth credit is repo-wide.** One inbound check anywhere in the repo silences every Go
+  MCP transport in it, so an MCP route mounted outside the middleware that guards the rest of
+  the app is not seen. CVE-2026-33032 (nginx-ui, an MCP message endpoint missing the middleware
+  its sibling route had) had that shape, so this rule would not have caught it.
+- **Go: auth text in an interpreted string credits.** The credit keeps `"..."` strings (the header
+  read needs one), so a log line or error message that spells a whole check, such as
+  `log.Print("r.Header.Get(\"Authorization\")")`, silences the rule. Raw strings and comments
+  do not.
+- **Go: auth that is off by default.** A middleware that lets every request through while its
+  token setting is empty (xiaohongshu-mcp's `-token` flag, MCPJungle's dev mode) credits as auth.
+- **Go: a loopback default kept in config.** The rule does not read config files or env
+  defaults. A server whose only loopback default sits in a YAML file, or in Go code that is neither
+  a bind-setting default nor on an `mcp` path, is flagged as if it listened on every interface (a
+  false positive; the pragma is the answer).
+- **Go: library code.** A package that builds an MCP handler for its callers to mount (no listener
+  of its own) is read as a server and flagged (LumeWeb/mcpplane in the calibration).
+- **Rust (rmcp) is not covered yet.** It needs a Rust comment/string dialect first.
+
 ## What this guard does NOT prove
 
 - That an auth marker's presence means authentication is *correctly* implemented — a
@@ -227,3 +336,5 @@ guard cannot see — a reverse proxy enforcing auth, a private VPC with no other
 [4] CVE-2026-44895 (GitLab MCP Server)
 [5] CVE-2026-54618 (unauthenticated /mcp endpoint reaching a credential vault)
 [6] sentrymcp `MCPA-AUTH-NOAUTH-JS-001` (zaydmulani09/sentrymcp)
+[7] CVE-2026-33032 / GHSA-h6c2-x2m2-mwhf (nginx-ui, unauthenticated MCP endpoint)
+[8] mark3labs/mcp-go `server.NewStreamableHTTPServer` / `server.NewSSEServer`; modelcontextprotocol/go-sdk `mcp.NewStreamableHTTPHandler`, `auth.RequireBearerToken`

@@ -831,3 +831,54 @@ def test_framework_rules_new_words_match_the_path_not_the_handler_name(tmp_path:
     assert _fw(tmp_path / "f", {"app.py": flask}, {"python"}) == []
     # The same words in the PATH still fire.
     assert _fw(tmp_path / "e2", {"s.js": express.replace("/stripe/webhook", "/verify-email")}, {"express"})
+
+
+def _nest_ctrl(decorators: str, handler: str) -> str:
+    return (
+        "import { Controller, Post } from '@nestjs/common';\n"
+        "@Controller('items')\n"
+        "export class ItemsController {\n"
+        "  @Post()\n"
+        f"{decorators}"
+        f"  {handler}\n"
+        "}\n"
+    )
+
+
+def test_nest_heavy_decorator_stack_still_reads_the_handler(tmp_path: Path) -> None:
+    # #1243 round-2 L1: the allowance was 20 lines for the whole stack, so a Swagger-heavy handler
+    # (several multi-line `@ApiResponse` plus an `@ApiBody` with an inline schema) was missed.
+    stack = "  @ApiBody({\n" + "    schema: {},\n" * 22 + "  })\n"
+    stack += "".join("  @ApiResponse({\n    status: 200,\n    description: 'ok',\n  })\n" for _ in range(6))
+    assert stack.count("\n") > 40
+    got = _fw(tmp_path, {"a.controller.ts": _nest_ctrl(stack, "async login() {}")}, {"typescript"})
+    assert [loc for _, loc in got] == ["a.controller.ts:4"]
+    # FP-bait for the widening: the same stack over an ordinary handler stays silent.
+    quiet = tmp_path / "quiet"
+    quiet.mkdir()
+    assert _fw(quiet, {"b.controller.ts": _nest_ctrl(stack, "async listItems() {}")}, {"typescript"}) == []
+
+
+def test_nest_decorator_stack_past_the_cap_is_bounded(tmp_path: Path) -> None:
+    # The allowance is still a cap: an absurd stack is not read to the end (a quiet miss, bounded).
+    stack = "  @Foo()\n" * 200
+    assert _fw(tmp_path, {"c.controller.ts": _nest_ctrl(stack, "async login() {}")}, {"typescript"}) == []
+
+
+def test_nest_blank_and_comment_lines_between_decorators_do_not_hide_the_handler(tmp_path: Path) -> None:
+    # #1243 round-2 L2: blank lines and a comment block spent the 3-line handler budget.
+    jsdoc = "  /**\n   * Sign in.\n   * Returns a token.\n   */\n"
+    for decorators in (jsdoc, "\n\n\n\n", "  // note\n  @HttpCode(200)\n\n  // another\n"):
+        got = _fw(tmp_path, {"d.controller.ts": _nest_ctrl(decorators, "async login() {}")}, {"typescript"})
+        assert [loc for _, loc in got] == ["d.controller.ts:4"], decorators
+        quiet = tmp_path / f"quiet{abs(hash(decorators))}"
+        quiet.mkdir()
+        assert _fw(quiet, {"e.controller.ts": _nest_ctrl(decorators, "async listItems() {}")}, {"typescript"}) == []
+
+
+def test_nest_paren_in_a_string_argument_and_comment_between_decorators_fire(tmp_path: Path) -> None:
+    # #1243 round-2 L4: pin the edges the fix depends on. A `)` inside a string argument must not
+    # unbalance the depth, and a `//` line between decorators must not stop the read.
+    for decorators in ("  @Foo('a)b')\n", "  @Foo('a(b')\n", "  // note\n  @HttpCode(200)\n"):
+        got = _fw(tmp_path, {"f.controller.ts": _nest_ctrl(decorators, "async login() {}")}, {"typescript"})
+        assert [loc for _, loc in got] == ["f.controller.ts:4"], decorators

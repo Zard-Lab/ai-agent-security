@@ -212,6 +212,8 @@ class GoOsvHygieneRunner(Runner):
     egress_dest = "OSV.dev / Go module proxy (proxy.golang.org)"
     egress_sends = "your go.mod-declared Go module names+versions"
     deterministic = False
+    # Declared, not inherited (#1231): no subprocess: go.mod and go.sum are read as text.
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:  # noqa: ARG002
         # Unconditionally relevant, deliberately NOT gated on "go" in profile.features:

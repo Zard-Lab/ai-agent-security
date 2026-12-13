@@ -17,6 +17,8 @@ class GitleaksRunner(Runner):
     area = "Secrets"
     binary = "gitleaks"
     install_hint = "https://github.com/gitleaks/gitleaks/releases"
+    # Declared, not inherited (#1231): gitleaks scans files and git history as data.
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:  # noqa: ARG002
         return True  # secrets are universal

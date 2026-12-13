@@ -392,6 +392,37 @@ _MANIFESTS = (
 # The conclusion is unchanged and the example above is the live one: the payments arm is still a
 # bare substring, so go.mod stays out. Anchoring the remaining detectors is the way to retire this
 # constraint, one detector at a time — not adding go.mod back while any of them is unanchored.
+# A direct go.mod requirement on a Go MCP SDK, in a `require ( ... )` block or a one-line
+# `require` directive. Line-anchored on the module path followed by a version, so a `replace`
+# directive, a comment or a longer path that merely starts the same way does not count, and a
+# trailing `// indirect` marker excludes the line. Matched one line at a time by
+# `_go_mod_requires_mcp_sdk`, which knows which directive's block a bare line sits in.
+_GO_MCP_SDK_REQUIRE = re.compile(
+    r"^[ \t]*(?:require[ \t]+)?"
+    r"(?:github\.com/modelcontextprotocol/go-sdk|github\.com/mark3labs/mcp-go)"
+    r"[ \t]+v\d[^\n/]*(?://(?![ \t]*indirect)[^\n]*)?$"
+)
+
+
+def _go_mod_requires_mcp_sdk(text: str) -> bool:
+    """True if go.mod `text` directly requires a Go MCP SDK. A bare module line counts only
+    inside a `require ( ... )` block: an `exclude`, `replace`, `retract` or `tool` block lists
+    modules the same way, and none of them is a requirement."""
+    block = ""  # the directive whose `( ... )` block the line sits in; "" at top level
+    for line in text.splitlines():
+        head = line.split("//", 1)[0].strip()
+        if block:
+            if head == ")":
+                block = ""
+            elif block == "require" and _GO_MCP_SDK_REQUIRE.match(line):
+                return True
+        elif head.endswith("("):
+            block = head[:-1].strip() or "("
+        elif head.startswith("require") and _GO_MCP_SDK_REQUIRE.match(line):
+            return True
+    return False
+
+
 _MAX_PY_SCAN = 200  # cap the import-scan so detection stays fast on big repos
 _MAX_SH_SCAN = 200  # cap the provisioning-script (*.sh) content scan (mirrors _MAX_PY_SCAN)
 _MAX_YAML_SCAN = 200  # cap the YAML content scan (K8s-manifest + Ansible playbook-shape; mirrors _MAX_SH_SCAN)
@@ -1103,6 +1134,18 @@ def detect(root: Path) -> StackProfile:
             or _js_dep(manifest_text, "@modelcontextprotocol/sdk")
         )
 
+    # A Go MCP server announces itself by its SDK in go.mod: the official
+    # `github.com/modelcontextprotocol/go-sdk` or `github.com/mark3labs/mcp-go`. Read as its own
+    # anchored parse of the `require` lines, never through `manifest_text` (the `_MANIFESTS` note
+    # explains why go.mod stays out of that blob). A separate `mcp-go` feature, not `mcp`: `mcp`
+    # gates about thirty guards that read only Python or JS/TS, and turning it on for a Go-only repo
+    # would list them under "Checks run" with nothing read, the false clean bill #554 closed.
+    # An `// indirect` requirement does not count: the module is only a dependency's dependency.
+    _has_mcp_go = "go" in prof.languages and any(
+        f.name == "go.mod" and _owned_file(f) and _go_mod_requires_mcp_sdk(_read(f))
+        for f in files
+    )
+
     # --- host-hardening config files (sshd / ufw / fail2ban / unbound / auto-updates / cloud-init) ---
     # Turns on the `host-config` feature so the host-hardening guard family runs. Matched by name,
     # by the sshd_config.d/*.conf drop-in convention, by a fail2ban/cloud-init parent dir, OR by a
@@ -1163,6 +1206,15 @@ def detect(root: Path) -> StackProfile:
 
     # --- electron (desktop-app packaging) — gates the electron-security-misconfig guard ---
     _has_electron = _names_dep(manifest_text, "electron")
+    # --- Tauri and Sparkle desktop apps — gate the updater-integrity-disabled guard ---
+    # By file, not by dependency: a Tauri app announces itself with its own `tauri.conf.json`, and a
+    # Sparkle app with `SUFeedURL` in an `Info.plist` (`_read` is capped, so a large plist costs one bounded read).
+    _has_tauri = any(
+        f.name in ("tauri.conf.json", "tauri.conf.json5", "Tauri.toml") and _owned_file(f) for f in files
+    )
+    _has_sparkle = any(
+        f.name == "Info.plist" and _owned_file(f) and "SUFeedURL" in _read(f) for f in files
+    )
     # --- Ansible (playbook/role tree) ---
     # Cheap name/path checks first (no read needed): a real `ansible.cfg`, a conventionally-named
     # playbook entrypoint, or the `roles/<name>/tasks/main.yml` role-directory shape. Falls back to
@@ -1251,6 +1303,8 @@ def detect(root: Path) -> StackProfile:
         feats.add("graphql")
     if _has_mcp:
         feats.add("mcp")
+    if _has_mcp_go:
+        feats.add("mcp-go")
     if _has_redis:
         feats.add("redis")
     if _has_host_config:
@@ -1259,6 +1313,10 @@ def detect(root: Path) -> StackProfile:
         feats.add("reverse-proxy")
     if _has_electron:
         feats.add("electron")
+    if _has_tauri:
+        feats.add("tauri")
+    if _has_sparkle:
+        feats.add("sparkle")
     if prof.has_ansible:
         feats.add("ansible")
     # JS/JVM stack features (gate future framework guards so they report as skipped elsewhere).

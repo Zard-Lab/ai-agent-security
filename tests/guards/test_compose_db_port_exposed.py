@@ -299,3 +299,163 @@ def test_compose_db_port_loopback_entry_with_long_comment_silent(tmp_path: Path)
         f'      - "127.0.0.1:5432:5432"  # {_LONG_NOTE}\n',
     )
     assert _run(tmp_path) == []
+
+
+# ── management-plane ports: Docker API 2375, Qdrant 6333/6334 ───────────────────
+
+_DOCKER_API_RULE = "compose-db-port-exposed/docker-api-port-published"
+_VECTOR_DB_RULE = "compose-db-port-exposed/vector-db-port-published"
+_RAY_RULE = "compose-db-port-exposed/ray-dashboard-port-published"
+
+
+def test_docker_api_plain_tcp_port_fires_critical(tmp_path: Path) -> None:
+    """A dind service publishing the plain-TCP Docker API is root on the host: CRITICAL."""
+    _compose(
+        tmp_path,
+        "services:\n  dind:\n    image: docker:dind\n    environment:\n"
+        "      DOCKER_TLS_CERTDIR: ''\n    ports:\n      - '2375:2375'\n",
+    )
+    match = next(f for f in _run(tmp_path) if f.rule == _DOCKER_API_RULE)
+    assert match.severity == "critical"
+    assert match.check_id == "compose-db-port-exposed"
+    assert "2376" in match.remediation and "tlsverify" in match.remediation
+
+
+def test_docker_api_remapped_host_port_fires(tmp_path: Path) -> None:
+    """The container port names the service: a remapped host port still exposes the API."""
+    _compose(tmp_path, "services:\n  dind:\n    image: docker:dind\n    ports:\n      - '12375:2375'\n")
+    assert len([f for f in _run(tmp_path) if f.rule == _DOCKER_API_RULE]) == 1
+
+
+def test_docker_api_long_syntax_fires(tmp_path: Path) -> None:
+    """Long-syntax mapping with no host_ip publishes on 0.0.0.0."""
+    _compose(
+        tmp_path,
+        "services:\n  dind:\n    image: docker:dind\n    ports:\n"
+        "      - target: 2375\n        published: 2375\n",
+    )
+    assert any(f.rule == _DOCKER_API_RULE for f in _run(tmp_path))
+
+
+def test_docker_api_tls_port_silent(tmp_path: Path) -> None:
+    """FP-bait: 2376 is the TLS port (client certificates required by --tlsverify)."""
+    _compose(tmp_path, "services:\n  dind:\n    image: docker:dind\n    ports:\n      - '2376:2376'\n")
+    assert _run(tmp_path) == []
+
+
+def test_docker_api_loopback_silent(tmp_path: Path) -> None:
+    """FP-bait: a loopback bind of 2375 is reachable only on-host."""
+    _compose(tmp_path, "services:\n  dind:\n    image: docker:dind\n    ports:\n      - '127.0.0.1:2375:2375'\n")
+    assert _run(tmp_path) == []
+
+
+def test_docker_api_as_host_port_only_silent(tmp_path: Path) -> None:
+    """FP-bait: 2375 only as the HOST side of a remap publishes some other container port."""
+    _compose(tmp_path, "services:\n  web:\n    image: nginx\n    ports:\n      - '2375:80'\n")
+    assert _run(tmp_path) == []
+
+
+def test_qdrant_rest_and_grpc_ports_fire_high(tmp_path: Path) -> None:
+    _compose(
+        tmp_path,
+        "services:\n  qdrant:\n    image: qdrant/qdrant\n    ports:\n"
+        "      - '6333:6333'\n      - '0.0.0.0:6334:6334'\n",
+    )
+    hits = [f for f in _run(tmp_path) if f.rule == _VECTOR_DB_RULE]
+    assert len(hits) == 2
+    assert {f.severity for f in hits} == {"high"}
+    assert all("QDRANT__SERVICE__API_KEY" in f.remediation for f in hits)
+
+
+def test_qdrant_flow_map_fires(tmp_path: Path) -> None:
+    _compose(tmp_path, "services:\n  qdrant:\n    image: qdrant/qdrant\n    ports:\n"
+                       "      - {target: 6333, published: 6333, host_ip: 0.0.0.0}\n")
+    assert any(f.rule == _VECTOR_DB_RULE for f in _run(tmp_path))
+
+
+def test_qdrant_loopback_silent(tmp_path: Path) -> None:
+    """FP-bait: the documented local setup binds to loopback."""
+    _compose(
+        tmp_path,
+        "services:\n  qdrant:\n    image: qdrant/qdrant\n    ports:\n"
+        "      - '127.0.0.1:6333:6333'\n      - '127.0.0.1:6334:6334'\n",
+    )
+    assert _run(tmp_path) == []
+
+
+def test_qdrant_cluster_port_silent(tmp_path: Path) -> None:
+    """FP-bait: 6335 is Qdrant's internal cluster port, not in scope for this rule."""
+    _compose(tmp_path, "services:\n  qdrant:\n    image: qdrant/qdrant\n    ports:\n      - '6335:6335'\n")
+    assert _run(tmp_path) == []
+
+
+def test_ray_dashboard_port_fires_high(tmp_path: Path) -> None:
+    _compose(tmp_path, "services:\n  ray-head:\n    image: rayproject/ray:2.9.0\n    ports:\n"
+                       "      - '8265:8265'\n")
+    (f,) = [f for f in _run(tmp_path) if f.rule == _RAY_RULE]
+    assert f.severity == "high"
+    assert f.location.endswith(":5")
+    assert "RAY_AUTH_MODE=token" in f.remediation and "127.0.0.1:8265:8265" in f.remediation
+    assert "RAY_AUTH_MODE=disabled" in f.remediation   # 2.61+ defaults to token auth; the opt-out is the risk
+
+
+def test_ray_dashboard_remapped_and_long_syntax_fire(tmp_path: Path) -> None:
+    """The container port names the service: a remapped host port and the long syntax still count."""
+    (tmp_path / "remap").mkdir()
+    (tmp_path / "long").mkdir()
+    _compose(tmp_path / "remap", "services:\n  r:\n    image: rayproject/ray\n    ports:\n      - '18265:8265'\n")
+    _compose(tmp_path / "long", "services:\n  r:\n    image: rayproject/ray\n    ports:\n"
+                                "      - target: 8265\n        published: 8265\n")
+    for sub in ("remap", "long"):
+        assert len([f for f in _run(tmp_path / sub) if f.rule == _RAY_RULE]) == 1, sub
+
+
+def test_ray_dashboard_loopback_and_host_side_only_silent(tmp_path: Path) -> None:
+    """FP-bait: a loopback bind is the documented safe form, and 8265 only as the HOST side of a
+    mapping to some other container port says nothing about Ray."""
+    (tmp_path / "loop").mkdir()
+    (tmp_path / "host").mkdir()
+    _compose(tmp_path / "loop", "services:\n  r:\n    image: rayproject/ray\n    ports:\n"
+                                "      - '127.0.0.1:8265:8265'\n")
+    _compose(tmp_path / "host", "services:\n  web:\n    image: nginx\n    ports:\n      - '8265:80'\n")
+    assert _run(tmp_path / "loop") == []
+    assert _run(tmp_path / "host") == []
+
+
+def test_ray_other_ports_silent(tmp_path: Path) -> None:
+    """FP-bait: the GCS (6379 is Redis-tier and has its own rule), client (10001) and serve (8000)
+    ports are not this rule's scope."""
+    _compose(tmp_path, "services:\n  r:\n    image: rayproject/ray\n    ports:\n"
+                       "      - '10001:10001'\n      - '8000:8000'\n")
+    assert _run(tmp_path) == []
+
+
+def test_management_ports_pragma_silences(tmp_path: Path) -> None:
+    body = (
+        "services:\n  dind:\n    image: docker:dind\n    ports:\n      - '2375:2375'\n"
+        "  qdrant:\n    image: qdrant/qdrant\n    ports:\n      - '6333:6333'\n"
+        "  ray:\n    image: rayproject/ray\n    ports:\n      - '8265:8265'\n"
+    )
+    # Control first: without the pragma every management rule fires, so the silenced case below
+    # proves the pragma and not a port missing from the map.
+    _compose(tmp_path, body)
+    assert sorted(f.rule for f in _run(tmp_path)) == sorted([_DOCKER_API_RULE, _VECTOR_DB_RULE, _RAY_RULE])
+    _compose(tmp_path, "# security: allow-exposed-db-port\n" + body)
+    assert _run(tmp_path) == []
+
+
+def test_management_ports_dev_compose_out_of_scope(tmp_path: Path) -> None:
+    _compose(tmp_path, "services:\n  dind:\n    image: docker:dind\n    ports:\n      - '2375:2375'\n",
+             name="docker-compose.dev.yml")
+    assert _run(tmp_path) == []
+
+
+def test_port_tiers_are_disjoint() -> None:
+    """The three port maps carry different severities and rule ids; a port in two of them would
+    silently resolve to whichever is checked first."""
+    from agentsec.guards.compose_db_port_exposed import (
+        _ADMIN_BROKER_PORTS,
+        _DB_PORTS,
+        _MANAGEMENT_PORTS,
+    )
+    assert set(_MANAGEMENT_PORTS) & (set(_DB_PORTS) | set(_ADMIN_BROKER_PORTS)) == set()

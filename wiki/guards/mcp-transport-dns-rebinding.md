@@ -146,9 +146,61 @@ network-layer control this guard cannot see from source alone actually enforces 
 | `test_fastmcp_constructor_only_in_a_string_does_not_fire` | FP-bait: `FastMCP(` appears only in a string: silent |
 | `test_real_transport_after_a_string_mention_anchors_on_the_real_line` | a string that spells the same text comes first; the finding anchors on the real call: fires |
 | `test_pragma_suppresses_finding` | the inline pragma silences the finding |
-| `test_applies_requires_mcp_and_python_features` | `applies()` gate — both `mcp` and `python` required |
+| `test_applies_requires_mcp_and_python_features` | `applies()` gate — both `mcp` and `python` required for the Python branch (`mcp-go` alone selects the Go rule) |
+
+| `test_go_opt_out_fires` | Go: `WithDisableLocalhostProtection(true)`, `WithSSEDisableLocalhostProtection(true)`, a `DisableLocalhostProtection: true` field, an assignment to true: fires high at the line |
+| `test_go_no_opt_out_is_silent` | FP-bait: `false`, a non-literal value, a comment, a log string, the default: silent |
+| `test_go_app_host_allowlist_elsewhere_credits` | multi-file: an `allowed-hosts` flag in another package (radar's shape): silent |
+| `test_go_app_host_check_vocabulary_credits` | FP-bait: `TrustedHosts`, `trusted_hosts`, `hostValidationMiddleware`, `AllowedHosts` (mcpproxy-go's shape): silent |
+| `test_go_mcp_go_allowed_hosts_option_does_not_credit` | mcp-go's own `WithAllowedHosts(` is turned off by the same flag, so it does not credit: fires |
+| `test_go_inbound_auth_credits` | multi-file: an inbound Authorization check with a 401 (logchef's shape): silent |
+| `test_go_outbound_bearer_header_does_not_credit` | an outbound client setting a Bearer header: still fires |
+| `test_go_allowlist_only_in_a_test_file_does_not_credit` | an allow-list only in `_test.go`: still fires |
+| `test_go_opt_out_under_examples_does_not_anchor` | FP-bait: the opt-out under `examples/` |
+| `test_go_pragma_suppresses` | the `//` pragma on the opt-out line silences it |
+| `test_go_opt_out_with_a_trailing_comma_fires` | Go: `( true, )`, `(true,)` and the multi-line gofmt form fire at the call's line (#1264 review Low 3) |
+| `test_go_trailing_comma_neighbours_stay_silent` | FP-bait: `(false,)` single- and multi-line, a second argument, the trailing-comma form inside a log string: silent |
+| `test_go_auth_text_in_a_raw_string_does_not_credit` | an auth check spelled inside a raw-string document in another file does not credit: still fires |
+| `test_applies_on_mcp_go_alone_and_python_branch_unchanged` | `mcp-go` alone selects the guard; a Go-only profile never runs the Python scan |
+
+## Go
+
+Both Go SDKs check the Host header by default (the go-sdk since 1.4.0, CVE-2026-34742; mcp-go for
+requests that arrive on a loopback address), so on Go the failure is an explicit opt-out. With the
+`mcp-go` feature (a go.mod requirement on mark3labs/mcp-go or the official go-sdk, see
+`mcp-transport-no-auth`), the rule `mcp-transport-dns-rebinding/go-localhost-protection-disabled`
+fires **high** on a product, non-test `.go` file that sets the opt-out to a literal `true`:
+`WithDisableLocalhostProtection(true)`, `WithSSEDisableLocalhostProtection(true)` (also gofmt's
+wrapped form, `true,` with a trailing comma on its own line before the `)`), or the go-sdk's
+`DisableLocalhostProtection` field in a composite literal or an assignment. Comments and string
+content are blanked first (`strip_go_comments(text, strings="all")`, the base helper
+`mcp-transport-no-auth` uses for its transport match). It stays silent when any non-test Go file in the project (every path,
+rule 4) carries an app-level Host check (`allowed_hosts`/`allowed-hosts`, `trusted_hosts`,
+`host_allow_list`, `hostValidation...`) or an inbound credential check (the same inbound-only
+vocabulary `mcp-transport-no-auth` uses, read the same way with raw-string content blanked: a
+rebinding page cannot supply the user's token). mcp-go's
+own `WithAllowedHosts(` does not count, as its disable flag turns that list off too. High rather
+than critical: the SDK default is safe, and this is a deliberate setting, often made for a same-host
+reverse proxy. Pragma: `// security: allow-mcp-dns-rebinding`. The go-sdk version floor (1.4.1) is
+already checked by `dependency-version-floor`.
+
+**Real-world check (2026-12-08).** GitHub code search for the opt-out found 89 Go repos; 85 turn on
+`mcp-go`. 3 findings, all real opt-outs with no Host check or auth found: TechXploreLabs/seristack
+(an identity middleware that only copies headers), palemoky/chinese-poetry-api (unconditional,
+low impact: read-only data) and kioie/toolschema-kit (turned off by env or for any non-loopback
+bind, which leaves the loopback path open on a `0.0.0.0` bind). 82 were credited, by an app-level
+Host check or inbound auth: weaviate, logchef and family-tab check a bearer token, mcpproxy-go runs
+its own `trusted_hosts` middleware, radar keeps an `--allowed-hosts` check in front of `/mcp`. One
+calibration change came from it: the inbound vocabulary gained an app's own `RequireBearer(`
+wrapper and an error helper handed the writer and a 401 (family-tab was the one false positive).
 
 ## Known bypasses
+
+- **Go: the credit is project-wide.** One Host check or one inbound auth check anywhere in the Go
+  code silences every opt-out, even one on a different server in the same repo.
+- **Go: a non-literal opt-out.** `DisableLocalhostProtection = cfg.Bench` is not read (unknown at
+  scan time), so a config default of true is missed.
+
 
 - **JS/TS/Java/Rust SDK servers are not covered.** Python-only in this v1.
 - **Whole-project marker check, not a real containment proof** — same limitation as the sibling
@@ -183,3 +235,5 @@ network-layer control this guard cannot see from source alone actually enforces 
 [5] CVE-2026-35577 (`@apollo/mcp-server`)
 [6] CVE-2026-81102 (Dash MCP server, via the FastMCP wrapper)
 [7] agent-audit-kit `AAK-DNS-REBIND-001` (sattyamjjain/agent-audit-kit)
+[8] CVE-2026-34742 / GHSA-xw59-hvm2-8pj6 (go-sdk, rebinding protection off by default before 1.4.0)
+[9] modelcontextprotocol/go-sdk `StreamableHTTPOptions.DisableLocalhostProtection`; mark3labs/mcp-go `WithDisableLocalhostProtection`, `WithAllowedHosts`

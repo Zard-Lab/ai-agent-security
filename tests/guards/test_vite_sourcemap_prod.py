@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.vite_sourcemap_prod import ViteSourcemapProdGuard
 from tests.guards._common import *  # noqa: F401,F403
 
@@ -649,3 +651,278 @@ def test_angular_second_build_target_of_a_project_gets_its_own_line(tmp_path: Pa
     lines = [int(f.location.rsplit(":", 1)[1]) for f in findings]
     assert len(lines) == 2 and lines[0] != lines[1] and min(lines) > 1
     assert all('"sourceMap"' in body.splitlines()[n - 1] for n in lines)
+
+
+# --- committed source maps in dist/ and build/ -------------------------------------------------
+
+_MAP = '{"version":3,"sources":["src/a.ts"],"sourcesContent":["export const a = 1"],"mappings":"AAAA"}'
+_BUILD_RULE = "vite-sourcemap-prod/committed-sourcemap-in-build-output"
+_TRUNC_RULE = "vite-sourcemap-prod/build-output-scan-truncated"
+
+
+def _build_repo(root: Path, folder: str = "dist", *, maps: int = 1) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "vite.config.ts").write_text("export default {}\n", encoding="utf-8")
+    out = root / folder / "assets"
+    out.mkdir(parents=True)
+    for i in range(maps):
+        (out / f"index-{i}.js").write_text("console.log(1)\n", encoding="utf-8")
+        (out / f"index-{i}.js.map").write_text(_MAP, encoding="utf-8")
+
+
+def _run(root: Path) -> list:
+    return ViteSourcemapProdGuard().run(root, mkprofile(root, features={"frontend"}))
+
+
+def test_build_output_committed_map_fires(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    findings = _run(tmp_path)
+    assert [f.rule for f in findings] == [_BUILD_RULE]
+    assert findings[0].severity == "low"
+    assert findings[0].location.replace("\\", "/") == "dist/assets/index-0.js.map"
+    assert "sourcesContent" in findings[0].message
+
+
+def test_build_output_build_folder_and_css_map_fire(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "build" / "static").mkdir(parents=True)
+    (tmp_path / "build" / "static" / "main.css.map").write_text(_MAP, encoding="utf-8")
+    assert [f.rule for f in _run(tmp_path)] == [_BUILD_RULE]
+
+
+def test_build_output_nested_package_fires(tmp_path: Path) -> None:
+    _build_repo(tmp_path / "apps" / "web")
+    assert [f.rule for f in _run(tmp_path)] == [_BUILD_RULE]
+
+
+def test_build_output_no_maps_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path, maps=0)
+    (tmp_path / "dist" / "assets" / "app.js").write_text("1\n", encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_no_build_folder_is_silent(tmp_path: Path) -> None:
+    (tmp_path / "vite.config.ts").write_text("export default {}\n", encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_gitignored_dist_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("dist/\n", encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_gitignored_map_pattern_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("*.map\n", encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_unrelated_gitignore_still_fires(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("node_modules/\n*.log\n", encoding="utf-8")
+    assert [f.rule for f in _run(tmp_path)] == [_BUILD_RULE]
+
+
+def test_build_output_pragma_in_vite_config_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / "vite.config.ts").write_text(
+        "// security: allow-vite-sourcemap\nexport default {}\n", encoding="utf-8"
+    )
+    assert _run(tmp_path) == []
+
+
+def test_build_output_pragma_in_package_json_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / "package.json").write_text(
+        '{"name": "x", "//": "security: allow-vite-sourcemap"}\n', encoding="utf-8"
+    )
+    assert _run(tmp_path) == []
+
+
+def test_build_output_pragma_only_in_a_string_does_not_silence(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / "vite.config.ts").write_text(
+        'const note = "security: allow-vite-sourcemap"\nexport default {}\n', encoding="utf-8"
+    )
+    assert [f.rule for f in _run(tmp_path)] == [_BUILD_RULE]
+
+
+def test_build_output_file_that_is_not_a_source_map_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path, maps=0)
+    (tmp_path / "dist" / "notes.js.map").write_text("not a map\n", encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_fixture_path_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path / "tests" / "fixtures" / "app")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_file_cap_with_a_map_says_so_in_the_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentsec.guards import vite_sourcemap_prod as mod
+
+    monkeypatch.setattr(mod, "_BUILD_MAX_FILES", 3)
+    _build_repo(tmp_path, maps=1)  # index-0.js, index-0.js.map
+    for i in range(5):
+        (tmp_path / "dist" / "assets" / f"z{i}.txt").write_text("x", encoding="utf-8")
+    findings = _run(tmp_path)
+    assert [f.rule for f in findings] == [_BUILD_RULE]
+    assert "more maps may exist" in findings[0].message
+
+
+def test_build_output_file_cap_without_a_map_is_not_a_clean_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentsec.guards import vite_sourcemap_prod as mod
+
+    monkeypatch.setattr(mod, "_BUILD_MAX_FILES", 3)
+    _build_repo(tmp_path, maps=0)
+    for i in range(6):
+        (tmp_path / "dist" / f"f{i}.txt").write_text("x", encoding="utf-8")
+    findings = _run(tmp_path)
+    assert [f.rule for f in findings] == [_TRUNC_RULE]
+    assert findings[0].severity == "info"
+
+
+def test_build_output_under_the_caps_adds_no_truncation_note(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    findings = _run(tmp_path)
+    assert all(f.rule != _TRUNC_RULE for f in findings)
+    assert "more maps may exist" not in findings[0].message
+
+
+def test_build_output_folder_cap_is_disclosed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentsec.guards import vite_sourcemap_prod as mod
+
+    monkeypatch.setattr(mod, "_BUILD_MAX_DIRS_LISTED", 3)
+    (tmp_path / "vite.config.ts").write_text("export default {}\n", encoding="utf-8")
+    for i in range(6):
+        (tmp_path / f"pkg{i}").mkdir()
+    assert [f.rule for f in _run(tmp_path)] == [_TRUNC_RULE]
+
+
+def test_build_output_symlinked_build_dir_is_not_followed(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    (outside / "assets").mkdir(parents=True)
+    (outside / "assets" / "a.js.map").write_text(_MAP, encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "vite.config.ts").write_text("export default {}\n", encoding="utf-8")
+    try:
+        (repo / "dist").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not permitted on this host")
+    assert _run(repo) == []
+
+
+# --- #1251 review M-1: a narrow .gitignore must not silence the whole build folder ------------
+
+
+@pytest.mark.parametrize(
+    "gitignore",
+    [
+        "dist/*.map\n",  # does not reach into dist/assets/
+        "*.map\n!dist/assets/index-0.js.map\n",  # the real map is re-included
+        "/dist/index.js.map\n",  # names a file that is not the real map
+    ],
+)
+def test_build_output_narrow_gitignore_still_fires(tmp_path: Path, gitignore: str) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text(gitignore, encoding="utf-8")
+    findings = _run(tmp_path)
+    assert [f.rule for f in findings] == [_BUILD_RULE]
+    assert findings[0].location.replace("\\", "/") == "dist/assets/index-0.js.map"
+
+
+@pytest.mark.parametrize("gitignore", ["dist/\n", "dist\n", "/dist/\n", "/dist\n", "*.map\n", "dist/**\n"])
+def test_build_output_folder_or_map_ignore_stays_silent(tmp_path: Path, gitignore: str) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text(gitignore, encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_nested_gitignore_inside_dist_is_silent(tmp_path: Path) -> None:
+    _build_repo(tmp_path)
+    (tmp_path / "dist" / ".gitignore").write_text("*\n", encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+def test_build_output_ignored_folder_with_reinclude_is_still_silent(tmp_path: Path) -> None:
+    # git cannot re-include a file inside an excluded directory, so the `!` line does not make the
+    # map committed and the folder shortcut stays correct.
+    _build_repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("dist/\n!dist/assets/index-0.js.map\n", encoding="utf-8")
+    assert _run(tmp_path) == []
+
+
+# --- #1251 review M-2: a capped scope with no finding of its own is always disclosed ----------
+
+
+def _filler(directory: Path, count: int, prefix: str = "f") -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for i in range(count):
+        (directory / f"{prefix}{i}.txt").write_text("x", encoding="utf-8")
+
+
+def test_build_output_capped_mapless_folder_is_disclosed_next_to_a_map_in_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentsec.guards import vite_sourcemap_prod as mod
+
+    monkeypatch.setattr(mod, "_BUILD_MAX_FILES", 3)
+    _build_repo(tmp_path / "apps" / "a")  # 2 files: under the cap, one map
+    (tmp_path / "apps" / "b").mkdir(parents=True)
+    _filler(tmp_path / "apps" / "b" / "dist", 6)  # over the cap, no map in the part read
+    findings = _run(tmp_path)
+    assert [f.rule for f in findings] == [_BUILD_RULE, _TRUNC_RULE]
+    build, trunc = findings
+    assert build.location.replace("\\", "/") == "apps/a/dist/assets/index-0.js.map"
+    assert "more maps may exist" not in build.message  # apps/a/dist itself was not capped
+    assert trunc.severity == "info"
+    assert trunc.location.replace("\\", "/") == "apps/b/dist"
+    assert "`apps/b/dist`" in trunc.message.replace("\\", "/")
+    assert "apps/a/dist" not in trunc.message.replace("\\", "/")
+
+
+def test_build_output_listing_cap_is_disclosed_even_when_a_map_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentsec.guards import vite_sourcemap_prod as mod
+
+    monkeypatch.setattr(mod, "_BUILD_MAX_DIRS_LISTED", 2)
+    _build_repo(tmp_path)  # dist/ at the root is found in the first listing
+    for i in range(6):
+        (tmp_path / f"pkg{i}").mkdir()
+    findings = _run(tmp_path)
+    assert [f.rule for f in findings] == [_BUILD_RULE, _TRUNC_RULE]
+    assert findings[1].location == "."
+    assert "listing 2 folders" in findings[1].message
+
+
+def test_build_output_capped_folder_with_a_map_and_clean_sibling_adds_no_truncation_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # FP-bait for the widening: the capped folder's note rides on its own finding, and an uncapped
+    # map-less sibling is a clean scan, so no extra info finding appears.
+    from agentsec.guards import vite_sourcemap_prod as mod
+
+    monkeypatch.setattr(mod, "_BUILD_MAX_FILES", 3)
+    _build_repo(tmp_path / "apps" / "a")
+    _filler(tmp_path / "apps" / "a" / "dist" / "assets", 5, prefix="z")  # sorted after the map
+    (tmp_path / "apps" / "b").mkdir(parents=True)
+    _filler(tmp_path / "apps" / "b" / "dist", 2)  # under the cap, no map
+    findings = _run(tmp_path)
+    assert [f.rule for f in findings] == [_BUILD_RULE]
+    assert "more maps may exist" in findings[0].message
+
+
+def test_build_output_two_uncapped_folders_add_no_truncation_finding(tmp_path: Path) -> None:
+    _build_repo(tmp_path / "apps" / "a")
+    (tmp_path / "apps" / "b").mkdir(parents=True)
+    _filler(tmp_path / "apps" / "b" / "dist", 4)
+    assert [f.rule for f in _run(tmp_path)] == [_BUILD_RULE]

@@ -30,10 +30,17 @@ prior 8 datastore ports overlap with these 6. Fires HIGH for this admin/broker t
 (one rank below the CRITICAL datastore tier, since exploiting an exposed admin console
 into full compromise commonly needs one more step than a raw database connection does).
 
-Conservative seed (mirrors `ai_docker`'s port parser): it tracks the compose
-short-syntax `ports:` list only. The long-syntax mapping (`- target:` /
-`published:` / `host_ip:` keys) is a known false-negative, documented in the
-design doc.
+**Management-plane extension:** three more services with their own rule ids, each verified against
+vendor docs. The Docker Engine API on plain TCP (2375) is unauthenticated and unencrypted, so
+anyone who reaches it can start a privileged container that mounts the host root: CRITICAL,
+`docker-api-port-published`. Its TLS port (2376) is not flagged. Qdrant's REST (6333) and gRPC
+(6334) ports accept requests from anyone who can reach them unless an API key is configured:
+HIGH, `vector-db-port-published`.
+The Ray dashboard (8265) also serves the Jobs API, so anyone who can reach it can run Python on the
+cluster unless token auth is on: HIGH, `ray-dashboard-port-published`.
+
+Both `ports:` syntaxes are read: the short scalar form and the long-syntax mapping (`- target:` /
+`published:` / `host_ip:` keys, block or `{...}` flow form).
 
 **Checklist items:** §6c `6c-pg-port-not-bound`, §12 `12-pg-port-not-exposed`.
 """
@@ -89,6 +96,50 @@ _ADMIN_BROKER_PORTS: dict[str, str] = {
     "5601": "Kibana dashboard",
 }
 
+# Management-plane CONTAINER ports with their own rule ids -> (human name, severity, rule slug,
+# referent, extra remediation). Each verified against vendor docs before adding:
+#   2375: Docker Engine API on plain TCP, no TLS and no authentication. Reaching it means
+#         creating a privileged container that mounts `/`, i.e. root on the host. 2376 (TLS) is
+#         deliberately absent.
+#   6333/6334: Qdrant REST/gRPC. The open-source build accepts requests from anyone who can
+#         reach it unless `QDRANT__SERVICE__API_KEY` is set: read, overwrite or delete every
+#         collection. HIGH, not the CRITICAL datastore tier: an API key is a one-line opt-in that
+#         this line-based check cannot see per service, so it stays one rank lower.
+#   8265: Ray dashboard, which also serves the Jobs API: a submitted job is arbitrary Python. Ray's
+#         docs describe the dashboard as read and write access to the cluster. Token auth arrived
+#         in Ray 2.52 off by default (CVE-2025-34351); later releases turn it on, and the 2.61
+#         release notes make it the default for every cluster unless `RAY_AUTH_MODE=disabled` is
+#         set. Older images are common and the opt-out is one variable this line-based check cannot
+#         see per service, so HIGH like Qdrant. The vendor disputes that an open dashboard is a
+#         vulnerability, which is why the pragma matters here.
+_QDRANT_KEY_HINT = "Also set `QDRANT__SERVICE__API_KEY` (and a read-only key if clients only query). "
+_RAY_AUTH_HINT = (
+    "Ray 2.61 and later require a token by default: do not set `RAY_AUTH_MODE=disabled`. On Ray 2.52 to "
+    "2.60, set `RAY_AUTH_MODE=token` on every node; older versions have no token auth. Otherwise keep the "
+    "dashboard behind an authenticating proxy or reach it through an SSH or `kubectl` port-forward. "
+)
+_MANAGEMENT_PORTS: dict[str, tuple[str, Severity, str, str, str]] = {
+    "2375": (
+        "Docker Engine API (plain TCP, no TLS)", "critical", "docker-api-port-published",
+        "the Docker daemon, and with it root on the host,",
+        "Never publish 2375. Use the Unix socket, `ssh://` or the TLS port 2376 with "
+        "`--tlsverify` and client certificates. ",
+    ),
+    "6333": (
+        "Qdrant REST API", "high", "vector-db-port-published", "every vector collection",
+        _QDRANT_KEY_HINT,
+    ),
+    "6334": (
+        "Qdrant gRPC API", "high", "vector-db-port-published", "every vector collection",
+        _QDRANT_KEY_HINT,
+    ),
+    "8265": (
+        "Ray dashboard and Jobs API", "high", "ray-dashboard-port-published",
+        "the Ray cluster, whose Jobs API runs any Python it is sent,",
+        _RAY_AUTH_HINT,
+    ),
+}
+
 _LOCALHOST_HOSTS = re.compile(r"^(?:127\.0\.0\.1|::1|localhost)$", re.IGNORECASE)
 
 # A docker-compose `ports:` list entry value: optional host prefix, then host:container.
@@ -116,6 +167,14 @@ class ComposeDbPortExposedGuard(Guard):
     # docker-compose.admin-broker-port.yml: RabbitMQ management port 15672 published to the
     # host (non-loopback) -> fires compose-db-port-exposed/admin-broker-port-published (HIGH).
     # Must NOT contain: 127.0.0.1, # security: allow-exposed-db-port.
+    #
+    # docker-compose.docker-api-port.yml: a dind service publishing the plain-TCP Docker API ->
+    # fires compose-db-port-exposed/docker-api-port-published (CRITICAL).
+    # docker-compose.vector-db-port.yml: Qdrant REST published -> fires
+    # compose-db-port-exposed/vector-db-port-published (HIGH).
+    # docker-compose.ray-dashboard-port.yml: the Ray dashboard (Jobs API) published -> fires
+    # compose-db-port-exposed/ray-dashboard-port-published (HIGH).
+    # Must NOT contain: 127.0.0.1, 2376, # security: allow-exposed-db-port.
     canary_plant = CanaryPlant(
         files={
             "docker-compose.db.yml": (
@@ -134,10 +193,37 @@ class ComposeDbPortExposedGuard(Guard):
                 "    ports:\n"
                 "      - '15672:15672'\n"
             ),
+            "docker-compose.docker-api-port.yml": (
+                "version: '3'\n"
+                "services:\n"
+                "  dind:\n"
+                "    image: docker:dind\n"
+                "    ports:\n"
+                "      - '2375:2375'\n"
+            ),
+            "docker-compose.vector-db-port.yml": (
+                "version: '3'\n"
+                "services:\n"
+                "  vectors:\n"
+                "    image: qdrant/qdrant\n"
+                "    ports:\n"
+                "      - '6333:6333'\n"
+            ),
+            "docker-compose.ray-dashboard-port.yml": (
+                "version: '3'\n"
+                "services:\n"
+                "  ray-head:\n"
+                "    image: rayproject/ray:2.9.0\n"
+                "    ports:\n"
+                "      - '8265:8265'\n"
+            ),
         },
         expects=frozenset({
             "compose-db-port-exposed/datastore-port-published",
             "compose-db-port-exposed/admin-broker-port-published",
+            "compose-db-port-exposed/docker-api-port-published",
+            "compose-db-port-exposed/vector-db-port-published",
+            "compose-db-port-exposed/ray-dashboard-port-published",
         }),
     )
 
@@ -168,7 +254,9 @@ class ComposeDbPortExposedGuard(Guard):
         `host_ip`) which docker publishes on 0.0.0.0. The datastore tier fires CRITICAL with
         rule `datastore-port-published`; the admin/broker tier (#4 extension) fires HIGH with
         rule `admin-broker-port-published` — checked second so a port that somehow appeared
-        in both maps would resolve to the more severe datastore finding."""
+        in both maps would resolve to the more severe datastore finding. The management-plane
+        ports (`_MANAGEMENT_PORTS`) carry their own severity and rule slug; the three maps are
+        disjoint (pinned by a test)."""
         if host and _LOCALHOST_HOSTS.match(host):
             return  # loopback bind is safe (reachable only on-host)
         if container in _DB_PORTS:
@@ -182,10 +270,15 @@ class ComposeDbPortExposedGuard(Guard):
                 container, _ADMIN_BROKER_PORTS[container], "high", "admin-broker-port-published",
                 "this admin/broker service", location, line_no, out,
             )
+            return
+        if container in _MANAGEMENT_PORTS:
+            name, severity, slug, referent, extra = _MANAGEMENT_PORTS[container]
+            self._emit_one(container, name, severity, slug, referent, location, line_no, out,
+                           extra_remediation=extra)
 
     def _emit_one(
         self, container: str, name: str, severity: Severity, rule_slug: str, referent: str,
-        location: str, line_no: int, out: list[Finding],
+        location: str, line_no: int, out: list[Finding], extra_remediation: str = "",
     ) -> None:
         out.append(Finding(
             check_id=self.id,
@@ -200,7 +293,7 @@ class ComposeDbPortExposedGuard(Guard):
                 "internet despite the host firewall."
             ),
             remediation=(
-                f"Bind it to loopback only: '127.0.0.1:{container}:{container}'. App "
+                f"{extra_remediation}Bind it to loopback only: '127.0.0.1:{container}:{container}'. App "
                 "containers reach it over the compose network by service name and do not "
                 "need a host publish. If a host publish is genuinely required, add a "
                 "DOCKER-USER iptables DROP for the external interface, or suppress with "

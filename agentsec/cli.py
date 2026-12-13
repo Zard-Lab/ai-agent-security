@@ -2183,14 +2183,23 @@ def _cmd_live(args: argparse.Namespace) -> int:
             + (f"ran — {len(sk.findings)} finding(s)" if sk.ran else f"skipped ({sk.skip_reason})")
         )
     if args.jwt_url:
-        jt = run_jwt_tool(args.jwt_url, token=token, canary=args.jwt_canary or "")
+        allow_jwt = _consent_remote(
+            args.jwt_url, args.allow_remote_target,
+            flag_name="--allow-remote-target", label="jwt_tool attack-scan target", intrusive=True,
+        )
+        jt = run_jwt_tool(args.jwt_url, token=token, canary=args.jwt_canary or "", allow_remote=allow_jwt)
         extra += jt.findings
         live_meta.append(
             f"_jwt_tool ({args.jwt_url}):_ "
             + (f"ran — {len(jt.findings)} finding(s)" if jt.ran else f"skipped ({jt.skip_reason})")
         )
     if args.garak_target:
-        garak_kwargs = {}
+        garak_kwargs: dict[str, Any] = {
+            "allow_remote": _consent_remote(
+                args.garak_target, args.allow_remote_target,
+                flag_name="--allow-remote-target", label="garak red-team target", intrusive=True,
+            ),
+        }
         if args.garak_probes:
             garak_kwargs["probes"] = args.garak_probes
         if args.garak_generations is not None:
@@ -2227,6 +2236,7 @@ def _cmd_scan_live_url(args: argparse.Namespace) -> int:
     not a rate limit — no probe below ever runs without it, regardless of flags."""
     from agentsec.livescan import (
         WELL_KNOWN_PATH,
+        bind_supabase_override,
         discover_supabase_config,
         edge_functions_not_probed,
         generate_verify_token,
@@ -2263,7 +2273,13 @@ def _cmd_scan_live_url(args: argparse.Namespace) -> int:
         return 2
     print(f"Ownership verified via {ownership.method}.", file=sys.stderr)
 
-    supabase_url = args.supabase_url or ""
+    supabase_url = ""
+    if args.supabase_url:
+        # The token proves the page, not whatever project the flag names.
+        supabase_url, refused = bind_supabase_override(args.url, args.supabase_url)
+        if refused:
+            print(f"scan-live-url: refusing to probe --supabase-url: {refused}.", file=sys.stderr)
+            return 2
     anon_key = args.supabase_anon_key or ""
     if not (supabase_url and anon_key):
         d_url, d_key = discover_supabase_config(args.url)
@@ -3086,7 +3102,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_live.add_argument(
         "--allow-remote-target", action="store_true",
-        help="Permit INTRUSIVE live scans (--zap-active, Schemathesis fuzzing) against a REMOTE "
+        help="Permit INTRUSIVE live scans (--zap-active, Schemathesis fuzzing, --jwt-url, --garak-target) "
+             "against a REMOTE "
              "target (default: hard-refused; only against non-production systems you own)",
     )
     p_live.add_argument(
@@ -3185,7 +3202,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_scanurl.add_argument(
         "--supabase-url", metavar="URL",
-        help="Supabase project URL (default: auto-discovered from the page's own client bundle)",
+        help="Supabase project URL (default: auto-discovered from the page's own client bundle). "
+             "Refused unless it is on the page's own domain, or is a <ref>.supabase.co host named "
+             "by the page HTML or one of its first 5 same-site scripts",
     )
     p_scanurl.add_argument(
         "--supabase-anon-key", metavar="KEY",

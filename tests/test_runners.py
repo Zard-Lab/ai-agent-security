@@ -245,7 +245,7 @@ def test_pip_audit_invoke_tolerates_null_dependencies(tmp_path: Path, monkeypatc
     # #420: `deps.extend(None)` killed the whole scanner's results for one odd output.
     import agentsec.runners.pip_audit as pa_mod
 
-    (tmp_path / "requirements.txt").write_text("requests\n", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text("requests==2.25.0\n", encoding="utf-8")
 
     def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         return 0, '{"dependencies": null}', ""
@@ -354,11 +354,11 @@ def test_pip_audit_invoke_keeps_partial_results_when_one_file_fails(
     import agentsec.runners.pip_audit as pa_mod
     from agentsec.runners.base import ScannerExecError
 
-    (tmp_path / "requirements.txt").write_text("a\n", encoding="utf-8")
-    (tmp_path / "requirements-dev.txt").write_text("b\n", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text("a==1\n", encoding="utf-8")
+    (tmp_path / "requirements-dev.txt").write_text("b==1\n", encoding="utf-8")
 
     def fake_exec(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
-        if "dev" in args[2]:
+        if Path(args[2]).name.endswith("requirements-dev.txt"):
             raise ScannerExecError("timed out")
         return 0, '{"dependencies": [{"name": "a", "version": "1", "vulns": []}]}', ""
 
@@ -374,7 +374,7 @@ def test_pip_audit_invoke_raises_when_all_files_fail(
     import agentsec.runners.pip_audit as pa_mod
     from agentsec.runners.base import ScannerExecError
 
-    (tmp_path / "requirements.txt").write_text("a\n", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text("a==1\n", encoding="utf-8")
 
     def boom(args, cwd, timeout=300, env_extra=None, **_kw):  # type: ignore[no-untyped-def]
         raise ScannerExecError("timed out")
@@ -845,6 +845,7 @@ def test_audit_deterministic_excludes_advisory_runners(tmp_path, monkeypatch) ->
     from agentsec.runners.base import RunnerResult
 
     class _Advisory(Runner):
+        executes_repo_code = False  # a local stand-in, not the scanned repo's code (#1231)
         id = "fake-advisory"
         binary = "true"
         deterministic = False

@@ -10,6 +10,16 @@ The static guards/runners read files on disk; these drive scanners that need a
 Each degrades gracefully — when its tool/target/input is missing it returns a
 `LiveResult` with `ran=False` and a human reason, never raising — mirroring how
 the deterministic-scanner runners report "not installed".
+
+**The live-target gate (a design rule, tested in `tests/test_live_target_gate.py`).** Anything that
+sends traffic to a target outside the repo keeps a hard precondition that a user cannot switch off
+by editing a config or a database row: an intrusive scan (active ZAP, Schemathesis fuzzing, the
+jwt_tool attack scan, a garak red-team) of a REMOTE target is refused unless the operator passes
+`--allow-remote-target` on that run, and is refused again inside the runner itself, so a caller
+that forgets the CLI check still cannot reach it. A read-only scan of a remote target (Splinter)
+needs the flag or an interactive yes. `scan-live-url`, which takes no repo at all, needs an
+ownership token placed on the target before any probe. A new live option that takes a target joins
+the table in that test, or the test fails.
 """
 from __future__ import annotations
 
@@ -405,14 +415,23 @@ def run_jwt_tool(  # nosec B107 (empty-string default, not a secret)
     canary: str = "",
     wordlist: tuple[str, ...] | None = None,
     timeout: int = 300,
+    allow_remote: bool = False,
 ) -> LiveResult:
     """Run a generic single-target jwt_tool scan and classify killer findings.
+
+    The all-tests mode (`-M at`) sends forged and tampered tokens to the endpoint, so a remote
+    `target_url` is **hard-refused** unless `allow_remote` is set, the same gate as fuzzing.
 
     Needs `jwt_tool` on PATH (https://github.com/ticarpi/jwt_tool). The donor's
     two-stage widget-token/canary flow is app-specific (token minting, two endpoints)
     — left as a future extension; this runs the generic all-tests scan + optional
     HMAC-crack pass. Never raises.
     """
+    if classify_host(target_url) == "remote" and not allow_remote:
+        return LiveResult(
+            "jwt-tool", False,
+            skip_reason="remote target — JWT attack scan refused without --allow-remote-target",
+        )
     if not which("jwt_tool"):
         return LiveResult("jwt-tool", False,
                           skip_reason="jwt_tool not installed (https://github.com/ticarpi/jwt_tool)")
@@ -443,8 +462,12 @@ def run_garak(
     probes: str = "promptinject,latentinjection",
     generations: int = 1,
     timeout: int = 600,
+    allow_remote: bool = False,
 ) -> LiveResult:
     """Run GARAK against a live LLM REST endpoint and parse its report JSONL.
+
+    The probes are adversarial prompts (jailbreaks, injections) and every one is a paid model
+    call on the target, so a remote `target_url` is **hard-refused** unless `allow_remote` is set.
 
     GARAK ("nmap of LLMs") probes a *running* model for jailbreaks, prompt injection,
     and data leaks — the dynamic complement to the static guards. Needs `garak` on
@@ -468,6 +491,11 @@ def run_garak(
     live under `latentinjection`) and `generations=1`. Raise either for deeper
     coverage at proportionally higher cost.
     """
+    if classify_host(target_url) == "remote" and not allow_remote:
+        return LiveResult(
+            "garak", False,
+            skip_reason="remote target — LLM red-team refused without --allow-remote-target",
+        )
     if not which("garak"):
         return LiveResult("garak", False, skip_reason="garak not installed (pipx install garak)")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

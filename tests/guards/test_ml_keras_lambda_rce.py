@@ -624,10 +624,17 @@ def test_a_decoy_model_config_cannot_hide_the_real_attribute(tmp_path: Path) -> 
 def test_hostile_repeated_model_config_markers_scan_linearly() -> None:
     """B7: every `model_config{` with no closing brace sent a brace-match to the end of the read
     window, five times per occurrence: quadratic. Candidates are capped at 16 and share one
-    brace-scan budget now."""
+    brace-scan budget now.
+
+    Sizes were 200-1600 until #1265: a 75ms top reading, so one scheduling stall on the Windows CI
+    host moved a ratio (4.39, 0.95, 2.95 on healthy code). At 800-6400 the top reading is about
+    0.3s, ratios 1.96-2.05. 6400 is near the top usable size: the 16 hits x 5 brace scans each
+    walk the blob (83KB here), and past about 7700 repetitions that would exhaust the shared 8MB
+    budget, flattening the curve into a false non-linear verdict. With the cap and the shared
+    budget removed (the B7 shape), ratios read 4.06/3.98: quadratic."""
     from tests._timing import assert_growth
 
-    sizes = [200, 400, 800, 1600]
+    sizes = [800, 1600, 3200, 6400]
     blobs = {n: _HDF5_MAGIC + b"model_config{" * n for n in sizes}
 
     def scan(n: int) -> None:

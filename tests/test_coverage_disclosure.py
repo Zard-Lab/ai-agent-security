@@ -181,6 +181,8 @@ class _ErroringRunner(Runner):
     """A runner whose binary RAN but threw — the runners/base.py invoke-crash shape:
     available=True (so it is not 'unavailable'), error set, zero findings."""
 
+    executes_repo_code = False  # a local stand-in, not the scanned repo's code (#1231)
+
     id = "boomscan"
 
     def run(self, root: Path, profile: StackProfile) -> RunnerResult:  # noqa: ARG002

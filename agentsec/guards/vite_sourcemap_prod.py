@@ -31,9 +31,20 @@ further RULE on the same guard. Each rule is gated inside `run()` on its stack f
   `craco` build in `package.json` where no build script, `.env*` file, Dockerfile or CI file
   sets `GENERATE_SOURCEMAP=false` (Create React App emits maps by default).
 
-**Not detected:** a `.map` file already sitting under `dist/` or `build/` (the shared walker
-skips build output), and any value that is not a literal in the config (an environment
-variable, a ternary, a computed option).
+- `vite-sourcemap-prod/committed-sourcemap-in-build-output` (low, any of the stacks above): a
+  `*.js.map`, `*.mjs.map`, `*.cjs.map` or `*.css.map` file in a `dist/` or `build/` folder that no
+  `.gitignore` covers, so it is committed (or one `git add` from it). The shared walker skips build
+  output, so this rule makes its own bounded look: only `dist/` and `build/` folders at the repo root
+  or up to two levels down, at most 200 folders listed and 2000 files per build folder, and only the
+  first 64 KiB of a map is read to confirm it is a source map. One finding per build folder.
+- `vite-sourcemap-prod/build-output-scan-truncated` (info): the folder listing cap was hit, or a
+  build folder hit its file cap without yielding a map, so that part of the scan is incomplete and
+  says so, even when another build folder did yield a finding. A capped folder that DID yield a map
+  carries the note on its own finding instead. A truncated scan never reads as a clean one.
+
+**Not detected:** a build config that itself sits under `dist/` or `build/` (for example the legacy
+`build/webpack.prod.conf.js`), a `.map` with another name, and any value that is not a literal in
+the config (an environment variable, a ternary, a computed option).
 
 **Suppress:** `# security: allow-vite-sourcemap` (written as a comment, `//` in JS/TS configs)
 anywhere in the config file silences every rule for that file; for `angular.json` and
@@ -57,6 +68,7 @@ from pathlib import Path
 
 from agentsec.detect import StackProfile
 from agentsec.findings import Finding
+from agentsec.walk import DEFAULT_EXCLUDE_DIRS, is_gitignored
 
 from .base import (
     CanaryPlant,
@@ -67,6 +79,7 @@ from .base import (
     js_anchor_is_code,
     pragma_present,
     read,
+    read_bytes_prefix,
     rel,
     strip_hash_comments,
     strip_js_comments,
@@ -85,6 +98,18 @@ _RULE_NEXT = "vite-sourcemap-prod/next-production-browser-sourcemaps"
 _RULE_WEBPACK = "vite-sourcemap-prod/webpack-devtool-sourcemap"
 _RULE_ANGULAR = "vite-sourcemap-prod/angular-production-sourcemap"
 _RULE_CRA = "vite-sourcemap-prod/cra-sourcemap-default-on"
+_RULE_BUILD_MAP = "vite-sourcemap-prod/committed-sourcemap-in-build-output"
+_RULE_BUILD_TRUNCATED = "vite-sourcemap-prod/build-output-scan-truncated"
+
+# Bounds for the build-output look. The shared walker never enters dist/ or build/, so this rule
+# walks them itself and must not let a huge or hostile build folder slow the audit.
+_BUILD_DIR_NAMES = frozenset({"dist", "build"})
+_BUILD_MAP_SUFFIXES = (".js.map", ".mjs.map", ".cjs.map", ".css.map")
+_BUILD_DISCOVERY_DEPTH = 2  # build folders at the repo root or up to two folders down
+_BUILD_MAX_DIRS_LISTED = 200  # folders listed while looking for build folders
+_BUILD_MAX_FILES = 2000  # files looked at inside one build folder
+_BUILD_MAP_PREFIX_BYTES = 64 * 1024  # bytes read of a candidate map to confirm its shape
+_BUILD_PRAGMA_CONFIGS = ("vite.config.*", "webpack.config.*", "package.json")
 
 # Matches lines like:  sourcemap: true   "sourcemap": true   sourcemap: 'inline'
 _SOURCEMAP_LINE = re.compile(
@@ -224,6 +249,7 @@ class ViteSourcemapProdGuard(Guard):
             out.extend(self._check_webpack(root, profile))
         if "angular" in feats:
             out.extend(self._check_angular(root, profile))
+        out.extend(self._check_build_output(root, profile))
         return out
 
     def _find_configs(self, root: Path) -> list[Path]:
@@ -476,6 +502,110 @@ class ViteSourcemapProdGuard(Guard):
 
     # --- Create React App ----------------------------------------------------------------------
 
+    def _check_build_output(self, root: Path, profile: StackProfile) -> list[Finding]:
+        """Bounded look inside `dist/` and `build/` for source maps no `.gitignore` covers."""
+        build_dirs, dirs_capped = _find_build_dirs(root)
+        if self._build_pragma(root, build_dirs):
+            return []
+        out: list[Finding] = []
+        # Build folders whose file cap was hit and that produced no finding of their own: each is a
+        # scope the report would otherwise read as clean, so each is named in the truncation note.
+        capped_without_map: list[str] = []
+        for bdir in build_dirs:
+            # Only the FOLDER being ignored as a directory (`dist/`, `/dist`) proves nothing in it is
+            # committed: git cannot re-include a file inside an excluded directory. A narrower rule
+            # (`dist/*.map`, `*.map` with a `!` re-include) is answered per map below.
+            if is_gitignored(root, bdir, is_dir=True):
+                continue
+            maps, files_capped = _collect_build_maps(bdir)
+            kept = [
+                (m, embeds) for m, embeds in maps
+                if not is_nonproduct_path(rel(root, m), profile.archive_segments)
+                and not is_gitignored(root, m)
+            ]
+            if not kept:
+                if files_capped:
+                    capped_without_map.append(rel(root, bdir))
+                continue
+            first, _ = kept[0]
+            embeds_source = any(e for _, e in kept)
+            note = (
+                f" The scan of `{rel(root, bdir)}` stopped at {_BUILD_MAX_FILES} files, so more maps may exist."
+                if files_capped else ""
+            )
+            out.append(Finding(
+                check_id=self.id,
+                severity="low",
+                title="Source map committed in build output",
+                location=rel(root, first),
+                message=(
+                    f"{len(kept)} source map file(s) under `{rel(root, bdir)}` are not covered by any "
+                    ".gitignore, first one shown. A `.map` file reconstructs the original source"
+                    + (" (this one embeds `sourcesContent`, the full text)" if embeds_source else "")
+                    + ", so serving it publishes the application code." + note
+                ),
+                remediation=(
+                    "Add the build folder to .gitignore and remove the maps from version control "
+                    "(`git rm -r --cached`), then build for production without maps or upload them to "
+                    "your error tracker at deploy time instead of serving them. Suppress with "
+                    "`security: allow-vite-sourcemap` in the project's vite config or package.json "
+                    "only if the source is intentionally public."
+                ),
+                rule=_RULE_BUILD_MAP,
+                standards=list(_NEW_RULE_STANDARDS),
+            ))
+        # Disclose every capped scope that has no finding of its own, even when another build folder
+        # did yield a map: the listing cap leaves unlisted folders unseen, and a capped folder with no
+        # map in the part read is not a clean folder. A capped folder that DID yield a map carries the
+        # note on its own finding above.
+        if dirs_capped or capped_without_map:
+            parts: list[str] = []
+            if dirs_capped:
+                parts.append(
+                    f"the search for build folders stopped after listing {_BUILD_MAX_DIRS_LISTED} folders, "
+                    "so build folders past that point were not looked at"
+                )
+            if capped_without_map:
+                names = ", ".join(f"`{d}`" for d in capped_without_map)
+                parts.append(
+                    f"the scan of {names} stopped at {_BUILD_MAX_FILES} files per build folder with no "
+                    "committed source map in the part read"
+                )
+            out.append(Finding(
+                check_id=self.id,
+                severity="info",
+                title="Build-output source map scan was cut short",
+                location=capped_without_map[0] if capped_without_map and not dirs_capped else ".",
+                message=(
+                    "The look inside `dist/` and `build/` folders hit its limits: "
+                    + "; ".join(parts)
+                    + ". Nothing is reported for the part that was not read, which is not the same as no "
+                    "committed source map existing there."
+                ),
+                remediation=(
+                    "Check the build folders by hand (`git ls-files | grep -E '\\.(js|css)\\.map$'`) "
+                    "and make sure `dist/` and `build/` are in .gitignore."
+                ),
+                rule=_RULE_BUILD_TRUNCATED,
+                standards=list(_NEW_RULE_STANDARDS),
+            ))
+        return out
+
+    def _build_pragma(self, root: Path, build_dirs: list[Path]) -> bool:
+        """The pragma in a vite/webpack config or package.json next to a build folder, or in any
+        vite config in the repo, silences the build-output rule."""
+        homes = {root, *(b.parent for b in build_dirs)}
+        for home in sorted(homes):
+            for cfg in iter_files_named(home, *_BUILD_PRAGMA_CONFIGS):
+                if cfg.parent != home:
+                    continue
+                if pragma_present(_PRAGMA, read(cfg), dialect=comment_dialect_for(cfg)):
+                    return True
+        return any(
+            pragma_present(_PRAGMA, read(cfg), dialect=comment_dialect_for(cfg))
+            for cfg in self._find_configs(root)
+        )
+
     def _check_cra(self, root: Path, profile: StackProfile) -> list[Finding]:
         out: list[Finding] = []
         repo_mitigated: bool | None = None  # lazy: only computed when a candidate shows up
@@ -542,6 +672,74 @@ class ViteSourcemapProdGuard(Guard):
                 standards=list(_NEW_RULE_STANDARDS),
             ))
         return out
+
+
+def _find_build_dirs(root: Path) -> tuple[list[Path], bool]:
+    """`dist/` and `build/` folders at the repo root or up to `_BUILD_DISCOVERY_DEPTH` folders down.
+
+    Returns the folders (sorted) and whether the folder listing hit its cap. Symlinks, hidden
+    folders and vendored folders (`node_modules` and the like) are never entered."""
+    found: list[Path] = []
+    listed = 0
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    while stack:
+        directory, depth = stack.pop()
+        if listed >= _BUILD_MAX_DIRS_LISTED:
+            return sorted(found), True
+        listed += 1
+        try:
+            entries = sorted(directory.iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                if e.is_symlink() or not e.is_dir():
+                    continue
+            except OSError:
+                continue
+            if e.name in _BUILD_DIR_NAMES:
+                found.append(e)
+            elif depth < _BUILD_DISCOVERY_DEPTH and not e.name.startswith(".") and e.name not in DEFAULT_EXCLUDE_DIRS:
+                stack.append((e, depth + 1))
+    return sorted(found), False
+
+
+def _collect_build_maps(bdir: Path) -> tuple[list[tuple[Path, bool]], bool]:
+    """Source maps under one build folder as `(path, embeds_sourcesContent)`, plus whether the
+    `_BUILD_MAX_FILES` file cap stopped the look. Symlinks are never followed."""
+    maps: list[tuple[Path, bool]] = []
+    seen = 0
+    stack = [bdir]
+    while stack:
+        directory = stack.pop()
+        try:
+            entries = sorted(directory.iterdir())
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                if e.is_symlink():
+                    continue
+                if e.is_dir():
+                    if e.name != "node_modules":
+                        stack.append(e)
+                    continue
+            except OSError:
+                continue
+            seen += 1
+            if seen > _BUILD_MAX_FILES:
+                maps.sort()
+                return maps, True
+            if not e.name.endswith(_BUILD_MAP_SUFFIXES):
+                continue
+            try:
+                head, _more = read_bytes_prefix(e, _BUILD_MAP_PREFIX_BYTES)
+            except OSError:
+                continue
+            if b'"version"' in head and (b'"sources"' in head or b'"mappings"' in head):
+                maps.append((e, b'"sourcesContent"' in head))
+    maps.sort()
+    return maps, False
 
 
 def _live_matches(pattern: re.Pattern[str], text: str) -> list[tuple[re.Match[str], int]]:

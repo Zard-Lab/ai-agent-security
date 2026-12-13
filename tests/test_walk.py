@@ -19,6 +19,7 @@ from agentsec.walk import (
     GitignoreMatcher,
     _Meter,
     gitignore_cap_notices,
+    is_gitignored,
     is_worktree_link,
     walk_files,
     walk_run,
@@ -159,11 +160,34 @@ def test_walk_missing_dir_is_empty(tmp_path: Path) -> None:
     assert walk_files(tmp_path / "nope") == []
 
 
+def _frame_depth() -> int:
+    depth, frame = 0, sys._getframe()
+    while frame is not None:
+        depth += 1
+        frame = frame.f_back
+    return depth
+
+
+# Stack the walk may use above its caller. The iterative walk needs 11-15 frames (measured: a
+# 300-deep tree raises RecursionError at a 10-frame margin and passes at 15). 60 leaves 4x that,
+# and stays under the ~130 levels a MAX_PATH-capped Windows tree reaches, so a walk that recursed
+# once per level would trip the limit on every platform this test runs on.
+_WALK_STACK_MARGIN = 60
+
+
 def test_walk_deep_tree_does_not_hit_recursion_limit(tmp_path: Path) -> None:
     # Regression (issue #419, audit-killer #2): _collect recursed one Python stack frame
     # per directory level, so a ~1200-deep tree (well past sys.getrecursionlimit()'s
     # default 1000) aborted the audit with an uncaught RecursionError — walk_files runs
     # in detect(), BEFORE the per-guard crash containment. The walk is now iterative.
+    #
+    # The property is that the walk's stack does not grow with depth, so this test lowers the
+    # recursion limit to just above the caller's depth instead of building a tree past the
+    # default 1000 (#1265). The 1500-deep tree it used to build cost 32s on the Windows CI host,
+    # which has long paths enabled and so does not cap the chain at MAX_PATH: creating each level
+    # resolves the whole path, quadratic in depth (130 levels 0.4s, 1100 levels 17.5s, 1500 levels
+    # 32s, idle), and under CI contention it ran past the 120s per-test timeout (13 kills between
+    # 2026-12-04 and 2026-12-09). 300 levels is well past the margin and cheap everywhere.
     #
     # The tree MUST be torn down here (issue #546). pytest retains tmp dirs
     # (`tmp_path_retention_count` defaults to 3) and garbage-collects the older ones on a
@@ -173,15 +197,10 @@ def test_walk_deep_tree_does_not_hit_recursion_limit(tmp_path: Path) -> None:
     # (measured: run 4 onward, permanently, since a failed delete becomes a `garbage-*`
     # dir that is retried every session). Unwinding the recorded chain bottom-up is O(depth),
     # does no traversal of its own, and uses the depth actually ACHIEVED — the loop breaks
-    # early on the Windows MAX_PATH ceiling, so the nominal 1500 is not a safe assumption.
+    # early on the Windows MAX_PATH ceiling, so the nominal depth is not a safe assumption.
     # `shutil.rmtree` cannot be used for the same reason it fails in pytest's GC, and
     # `ignore_errors=True` does not help: RecursionError is not routed through it.
-    # Guard the guard: the REQUESTED depth must stay above the interpreter's recursion
-    # limit, or this test silently stops exercising #419 at all. Asserted on the requested
-    # depth, not the achieved one — a platform that caps path length (Windows MAX_PATH)
-    # truncates the tree to ~130 levels, which we cannot control and must not fail on.
-    requested_depth = 1500
-    assert requested_depth > sys.getrecursionlimit()
+    requested_depth = 300
     root = tmp_path / "deep"
     root.mkdir()
     chain: list[Path] = []
@@ -196,7 +215,16 @@ def test_walk_deep_tree_does_not_hit_recursion_limit(tmp_path: Path) -> None:
         chain.append(d)
     try:
         (d / "leaf.py").write_text("x = 1\n", encoding="utf-8")
-        files = walk_files(root, suffixes=(".py",))
+        # Guard the guard: the tree must be deeper than the stack the walk is allowed, or this
+        # test silently stops exercising #419. Asserted on the depth ACHIEVED, which is what a
+        # recursive walk would need frames for.
+        assert len(chain) > _WALK_STACK_MARGIN, f"tree only {len(chain)} deep"
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(_frame_depth() + _WALK_STACK_MARGIN)
+        try:
+            files = walk_files(root, suffixes=(".py",))
+        finally:
+            sys.setrecursionlimit(old_limit)
         assert any(p.name == "leaf.py" for p in files)
     finally:
         if d.exists():
@@ -460,3 +488,77 @@ def test_budget_trip_does_not_disturb_ordinary_negation(tmp_path: Path) -> None:
     names = {p.name for p in walk_files(tmp_path)}
     assert ".env.example" in names   # re-included
     assert ".env.local" not in names  # still ignored
+
+
+# --- is_gitignored: the per-path verdict for callers that reach past the walker ----------------
+
+
+def _gi(directory: Path, text: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / ".gitignore").write_text(text, encoding="utf-8")
+
+
+def test_is_gitignored_path_outside_root_is_not_ignored(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    _gi(root, "*\n")
+    assert not is_gitignored(root, tmp_path / "elsewhere" / "a.js.map")
+    assert not is_gitignored(root, tmp_path / "elsewhere", is_dir=True)
+
+
+def test_is_gitignored_missing_gitignore_ignores_nothing(tmp_path: Path) -> None:
+    assert not is_gitignored(tmp_path, tmp_path / "dist" / "assets" / "a.js.map")
+    assert not is_gitignored(tmp_path, tmp_path / "dist", is_dir=True)
+
+
+def test_is_gitignored_ignored_parent_folder_hides_child(tmp_path: Path) -> None:
+    # git cannot re-include a file inside an excluded directory, so the `!` line changes nothing.
+    _gi(tmp_path, "dist/\n!dist/assets/a.js.map\n")
+    assert is_gitignored(tmp_path, tmp_path / "dist" / "assets" / "a.js.map")
+    # Still fires for a file NOT under the ignored folder (the other direction).
+    assert not is_gitignored(tmp_path, tmp_path / "src" / "a.js.map")
+
+
+def test_is_gitignored_negation_reincludes_a_file(tmp_path: Path) -> None:
+    _gi(tmp_path, "*.map\n!dist/assets/keep.js.map\n")
+    assert not is_gitignored(tmp_path, tmp_path / "dist" / "assets" / "keep.js.map")
+    assert is_gitignored(tmp_path, tmp_path / "dist" / "assets" / "other.js.map")
+
+
+def test_is_gitignored_nested_gitignore_applies_to_its_contents(tmp_path: Path) -> None:
+    _gi(tmp_path / "dist", "*\n")
+    assert is_gitignored(tmp_path, tmp_path / "dist" / "assets" / "a.js.map")
+    # The folder's own .gitignore governs what is inside it, not the folder: asked as a directory,
+    # `dist` is not excluded, so a caller must still ask per file.
+    assert not is_gitignored(tmp_path, tmp_path / "dist", is_dir=True)
+    # A sibling folder is untouched by dist/.gitignore.
+    assert not is_gitignored(tmp_path, tmp_path / "build" / "a.js.map")
+
+
+@pytest.mark.parametrize("pattern", ["dist/\n", "dist\n", "/dist/\n", "/dist\n"])
+def test_is_gitignored_dir_mode_folder_rules_ignore_the_folder(tmp_path: Path, pattern: str) -> None:
+    _gi(tmp_path, pattern)
+    assert is_gitignored(tmp_path, tmp_path / "dist", is_dir=True)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["dist/*.map\n", "*.map\n", "/dist/index.js.map\n", "*.map\n!dist/assets/a.js.map\n", "dist/**\n"],
+)
+def test_is_gitignored_dir_mode_file_rules_do_not_ignore_the_folder(tmp_path: Path, pattern: str) -> None:
+    # Each rule can ignore files INSIDE dist/ but never the folder itself, so the folder-level answer
+    # must be False and the caller has to ask per file (#1251 M-1).
+    _gi(tmp_path, pattern)
+    assert not is_gitignored(tmp_path, tmp_path / "dist", is_dir=True)
+
+
+def test_is_gitignored_dir_only_rule_does_not_match_a_file_of_that_name(tmp_path: Path) -> None:
+    # `dist/` is dir-only: a FILE named `dist` is not ignored, the same name asked as a folder is.
+    _gi(tmp_path, "dist/\n")
+    assert not is_gitignored(tmp_path, tmp_path / "dist")
+    assert is_gitignored(tmp_path, tmp_path / "dist", is_dir=True)
+
+
+def test_is_gitignored_dir_mode_honours_an_ignored_parent(tmp_path: Path) -> None:
+    _gi(tmp_path, "apps/legacy/\n")
+    assert is_gitignored(tmp_path, tmp_path / "apps" / "legacy" / "dist", is_dir=True)
+    assert not is_gitignored(tmp_path, tmp_path / "apps" / "web" / "dist", is_dir=True)

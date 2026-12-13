@@ -84,9 +84,11 @@ from .base import (
     python_scan_dirs,
     read,
     rel,
+    strip_go_comments,
     strip_python_line_comment,
     strip_python_strings,
 )
+from .mcp_transport_no_auth import go_inbound_auth_present
 
 _PRAGMA = "security: allow-mcp-dns-rebinding"
 _STANDARDS = ["OWASP:A01", "OWASP-ASI:ASI04"]
@@ -119,6 +121,24 @@ _HOST_ALLOWLIST_RE = re.compile(
 _HOST_KEY_STRING_RE = re.compile(
     r"(?:[\w.]*[._])?(?:TrustedHostMiddleware|ALLOWED_HOSTS|HostHeaderFilter|host_allow_list)"
 )
+
+
+# Go (`mcp-go` feature). Both Go SDKs check the Host header by default (the go-sdk since 1.4.0,
+# CVE-2026-34742), so the Go failure is an explicit opt-out: mcp-go's
+# `WithDisableLocalhostProtection(true)` / `WithSSEDisableLocalhostProtection(true)`, or the go-sdk's
+# `DisableLocalhostProtection` field set true in a composite literal or by assignment.
+_GO_OPT_OUT_RE = re.compile(
+    # `(?:,\s*)?`: gofmt's wrapped call ends `true,` before the `)` (`(\n\ttrue,\n)`); `\s` spans lines.
+    r"\bWith(?:SSE)?DisableLocalhostProtection\s*\(\s*true\s*(?:,\s*)?\)"
+    r"|\bDisableLocalhostProtection\s*(?::|=)\s*true\b"
+)
+# An app-level Host allow-list in Go code (a flag, config field or middleware named for allowed
+# hosts), credited project-wide like the Python markers. mcp-go's own `WithAllowedHosts(` /
+# `WithSSEAllowedHosts(` do not count: its disable flag turns that list off as well.
+_GO_HOST_ALLOWLIST_RE = re.compile(
+    r"(?i)\ballowed[_-]?hosts\b|\bhost_?allow_?list\b|\btrusted[_-]?hosts?\b|\bhost_?validation"
+)
+_GO_SDK_ALLOWLIST_OPT_RE = re.compile(r"\bWith(?:SSE)?AllowedHosts\s*\(")
 
 
 def _py_transport_marker(scan_text: str, code: str) -> tuple[str, int] | None:
@@ -182,12 +202,25 @@ class McpTransportDnsRebindingGuard(Guard):
                 "def main():\n"
                 "    app.run(transport='streamable-http', host='127.0.0.1', port=8080)\n"
             ),
+            # mcp_rebind_server.go: mcp-go's Host check turned off -> fires
+            # mcp-transport-dns-rebinding/go-localhost-protection-disabled. The go.mod is the same
+            # text mcp-transport-no-auth plants (identical content merges), so this plant turns
+            # `mcp-go` on by itself. No .go plant may name an allowed-hosts list.
+            "go.mod": "module canary\n\ngo 1.23\n\nrequire github.com/mark3labs/mcp-go v0.32.0\n",
+            "mcp_rebind_server.go": (
+                "package main\n\n"
+                'import "github.com/mark3labs/mcp-go/server"\n\n'
+                "var rebindOpt = server.WithDisableLocalhostProtection(true)\n"
+            ),
         },
-        expects=frozenset({"mcp-transport-dns-rebinding/no-host-allowlist"}),
+        expects=frozenset({
+            "mcp-transport-dns-rebinding/no-host-allowlist",
+            "mcp-transport-dns-rebinding/go-localhost-protection-disabled",
+        }),
     )
 
     def applies(self, profile: StackProfile) -> bool:
-        return "mcp" in profile.features and "python" in profile.features
+        return "mcp-go" in profile.features or ("mcp" in profile.features and "python" in profile.features)
 
     def run(self, root: Path, profile: StackProfile) -> list[Finding]:
         # 2026-09-23 fix (Dean's review, CLAUDE.md rule 4): `is_nonproduct_path`
@@ -197,6 +230,9 @@ class McpTransportDnsRebindingGuard(Guard):
         # anchored, not what the guard is allowed to read: every `.py` file is now scanned for
         # the allowlist marker regardless of `is_nonproduct_path`, and the nonproduct check only
         # gates which files can become finding candidates.
+        out = self._go_findings(root, profile) if "mcp-go" in profile.features else []
+        if not ("mcp" in profile.features and "python" in profile.features):
+            return out
         all_files: list[Path] = []
         seen: set[Path] = set()
         for d in python_scan_dirs(root, profile):
@@ -226,8 +262,58 @@ class McpTransportDnsRebindingGuard(Guard):
                 candidates.append((f, label, scan_text.count("\n", 0, offset) + 1))
 
         if has_allowlist or not candidates:
+            return out
+        return out + [self._finding(root, f, label, line) for f, label, line in candidates]
+
+    def _go_findings(self, root: Path, profile: StackProfile) -> list[Finding]:
+        """A Go SDK's DNS-rebinding Host check turned off in a product, non-test `.go` file, in a
+        project with no app-level Host allow-list in any non-test Go file (read from every path,
+        rule 4). Comments and string content are blanked before the opt-out is matched, so a
+        commented-out opt-out, or a log or help string that spells one, is not one."""
+        candidates: list[tuple[str, int]] = []
+        has_allowlist = False
+        for f in iter_files(root, (".go",)):
+            if f.name.endswith("_test.go"):
+                continue
+            text = read(f)
+            code = strip_go_comments(text)
+            if go_inbound_auth_present(text) or _GO_HOST_ALLOWLIST_RE.search(
+                _GO_SDK_ALLOWLIST_OPT_RE.sub(" ", code)
+            ):
+                has_allowlist = True
+            r = rel(root, f)
+            if is_nonproduct_path(r, profile.archive_segments):
+                continue
+            m = _GO_OPT_OUT_RE.search(strip_go_comments(text, strings="all"))
+            if m is None or pragma_present(_PRAGMA, text, dialect="go"):
+                continue
+            candidates.append((r, code.count("\n", 0, m.start()) + 1))
+        if has_allowlist:
             return []
-        return [self._finding(root, f, label, line) for f, label, line in candidates]
+        return [
+            Finding(
+                check_id=self.id,
+                severity="high",
+                title="MCP Go server turns off the SDK's DNS-rebinding Host check",
+                location=f"{r}:{lineno}",
+                message=(
+                    "This Go MCP server turns off the SDK's built-in DNS-rebinding protection "
+                    "(`DisableLocalhostProtection` / `WithDisableLocalhostProtection(true)`), and no "
+                    "Host allow-list was found elsewhere in the project. A web page the user visits "
+                    "can rebind its own domain to 127.0.0.1 and drive the local server's tools from "
+                    "the browser, which is the default the go-sdk fixed in 1.4.0 (CVE-2026-34742)."
+                ),
+                remediation=(
+                    "Leave the SDK's localhost protection on. If a proxy or container needs a "
+                    "non-loopback Host, list it with `WithAllowedHosts(...)` (mcp-go) or check the "
+                    "Host header against an allow-list in your own middleware, rather than turning "
+                    f"the check off. Suppress an audited case with `// {_PRAGMA}`."
+                ),
+                rule="mcp-transport-dns-rebinding/go-localhost-protection-disabled",
+                standards=list(_STANDARDS),
+            )
+            for r, lineno in candidates
+        ]
 
     def _finding(self, root: Path, f: Path, label: str, lineno: int) -> Finding:
         return Finding(

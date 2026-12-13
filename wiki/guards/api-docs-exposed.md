@@ -74,10 +74,13 @@ app = FastAPI(
 
 `docs_url=None, redoc_url=None` with no `openapi_url=None` now fires `fastapi-schema-still-served` (low,
 surfacing): both UIs are off but `/openapi.json` still describes every route. It stays silent when
-`openapi_url=None` (or an env-conditional `openapi_url` in either order, `None if PROD else "/openapi.json"`
-or `"/openapi.json" if DEBUG else None`, or a non-literal value such as a settings attribute, an f-string
-or a concatenation) is present; only one quoted string as the whole value counts as a literal path, when `redoc_url` is set to anything other than `None`, and when `docs_url` is a
-path or a conditional. `docs_url="/docs"` (an explicit path) stays silent as a deliberate choice, even
+`openapi_url=None` is present, when `openapi_url` is an env-conditional in either order
+(`None if PROD else "/openapi.json"` or `"/openapi.json" if DEBUG else None`), when it is a
+non-literal value (a settings attribute, an f-string, a concatenation, `'/x'.strip()`,
+`'/a' or None`), when `redoc_url` is set to anything other than `None`, and when `docs_url` is a
+path or a conditional. Only one quoted string as the whole value counts as a literal path; a
+triple-quoted path is not read as one and stays silent. `docs_url="/docs"` (an explicit path) stays
+silent as a deliberate choice, even
 though the docs are served. The remediation of every FastAPI finding recommends `openapi_url=None`.
 
 ---

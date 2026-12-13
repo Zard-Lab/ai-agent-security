@@ -49,6 +49,8 @@ KNOWN_FEATURES = frozenset({
     "frontend", "docker", "terraform", "rls", "payments",  # normalized flags
     "mcp",                                                 # MCP server config present
     "electron",                                            # Electron desktop-app packaging present
+    "tauri",                                               # Tauri desktop app (tauri.conf.json) present
+    "sparkle",                                             # Sparkle updater (SUFeedURL in an Info.plist) present
     "ansible",                                             # Ansible playbook/role tree present
     "k8s",                                                 # K8s workload manifest present
     "cloudformation",                                      # AWS CloudFormation template present

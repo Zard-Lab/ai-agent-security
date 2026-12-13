@@ -370,7 +370,9 @@ class Runner:
     # react-doctor's repo config and plugins). A scanned repo is data, often written by someone
     # less trusted than the operator, so the audit loop skips such a runner, disclosed, unless the
     # operator opts in (`--allow-repo-code` / `AGENTSEC_ALLOW_REPO_CODE`), never the repo (#1212).
-    executes_repo_code: bool = False
+    # Every runner declares this on its own class (`test_every_runner_declares_executes_repo_code`).
+    # The default is the closed one: a runner that forgets is gated like eslint, not run ungated (#1231).
+    executes_repo_code: bool = True
 
     # Per-item failures recorded by a multi-target `invoke()` (several requirements files,
     # several Dockerfiles, `npm audit signatures` alongside the CVE scan). Reset by `run()`

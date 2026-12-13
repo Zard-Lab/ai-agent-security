@@ -243,3 +243,19 @@ def test_edge_functions_not_probed_discloses_honestly() -> None:
     r = livescan.edge_functions_not_probed()
     assert r.ran is False
     assert "enumeration" in r.skip_reason
+
+
+def test_discover_supabase_config_still_reads_a_cross_origin_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The override check reads only same-site scripts (#1274 review M2); discovery is unchanged and
+    still reads a bundle served from a CDN on another domain."""
+    html = b'<html><script src="https://cdn.vendor.example/app.js"></script></html>'
+    calls: list[str] = []
+
+    def fake(url: str, timeout: int = 15) -> _FakeResp:
+        calls.append(url)
+        if url == "https://cdn.vendor.example/app.js":
+            return _FakeResp(b"https://cdnproj.supabase.co")
+        return _FakeResp(html)
+    monkeypatch.setattr(livescan.net, "urlopen", fake)
+    assert livescan.discover_supabase_config("https://app.example/") == ("https://cdnproj.supabase.co", "")
+    assert calls == ["https://app.example/", "https://cdn.vendor.example/app.js"]

@@ -318,9 +318,11 @@ def test_extractors_stay_linear_on_unterminated_decorators(tmp_path: Path) -> No
             (root / "server.py").write_text(unit * n, encoding="utf-8")
             assert _rules(root) == []
 
-        # Halved from [250..2000] on 2026-10-23: the no-`_SPAN` and no-`_MAX_DECORATORS` mutants still
-        # read quadratic at these sizes (ratios ~3.4-3.9 per x2 step).
-        assert_growth(scan, [125, 250, 500, 1000], expected="linear")
+        # Raised 4x from [125..1000] (#1265): readings of 11-15 ms at the first size let a winci
+        # stall move the median ratio past the quadratic line on healthy code (2.83/3.01/1.79). Now
+        # 55-450 ms on idle Linux. The no-`_SPAN` mutant reads ~4.0 per x2 step on `open_call` and
+        # `no_def`, the no-`_MAX_DECORATORS` mutant ~3.6-3.9 on `stacked` (top reading 10-13 s).
+        assert_growth(scan, [500, 1000, 2000, 4000], expected="linear")
 
 
 def test_express_extractor_stays_linear_on_unclosed_route_lines(tmp_path: Path) -> None:

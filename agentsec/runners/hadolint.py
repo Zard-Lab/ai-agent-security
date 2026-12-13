@@ -17,6 +17,8 @@ class HadolintRunner(Runner):
     area = "Containers"
     binary = "hadolint"
     install_hint = "https://github.com/hadolint/hadolint#install"
+    # Declared, not inherited (#1231): hadolint lints Dockerfiles as text.
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:
         return profile.has_docker

@@ -8,21 +8,33 @@ nothing in the token says what kind of token it is, and that verifier serves mor
 Every consumer then trusts a token the caller minted for themselves. ASVS 5.0 9.2.2 is the control: a service validates a
 token's TYPE and PURPOSE before accepting its contents.
 
+**What it covers:** the minting call in the route handler or in a helper the route reaches within
+four calls through uniquely named functions; a payload written as a dict literal or `dict(...)`,
+with literal edits before the call; an audience that is a literal or a repo-wide string constant;
+PyJWT or python-jose, imported under any name (`import jwt as _j`, `from jwt import encode`).
+
 **Detection (one rule, `jwt-token-kind-confusion/user-mintable-token-accepted`):**
 
 1. Pass 1, every `.py` file under the python scan dirs, product paths only: module-level string
    constants (`NAME = "..."`, `NAME: str = "..."`), resolved by bare name repo-wide (a name bound to
-   two different values resolves to nothing); and every `jwt.decode` call (PyJWT or python-jose)
-   that pins an `audience=` (a literal, a resolved constant, or a list/tuple of them), with its
-   `issuer=` and `algorithms=`.
-2. Pass 2: every `jwt.encode` call inside a route handler (a function decorated with
-   `<receiver>.get/post/put/patch/delete/api_route(...)`) that requires an existing session: a
-   parameter whose annotation or default carries the shared `AUTH_CALL_NAMED` signal
-   (`Depends(<auth-ish>)`, `Security(...)`, an auth-ish `...Dep` alias). Its payload is a dict
-   literal, passed inline or bound to a name earlier in the same function and then edited before
-   the call (`name["k"] = v`, `del name["k"]`, `.update`, `.setdefault`, `.pop`, `.clear`, `|=`).
-   A `**` spread, a computed key, a rebinding to anything else or an edit it cannot read makes
-   the claims unknown, and an unknown payload claims nothing (a kind marker may hide there).
+   two different values resolves to nothing); and every JWT `decode` call (PyJWT or python-jose,
+   recognised by what the file imports, see `_jwt_call`) that pins an `audience=` (a literal, a
+   resolved constant, or a list/tuple of them), with its `issuer=` and `algorithms=`.
+2. Pass 2: every JWT `encode` call a route handler (a function decorated with
+   `<receiver>.get/post/put/patch/delete/api_route(...)`) reaches when it requires an existing
+   session: a parameter whose annotation or default carries the shared `AUTH_CALL_NAMED` signal
+   (`Depends(<auth-ish>)`, `Security(...)`, an auth-ish `...Dep` alias). The call sits in the
+   handler's body or in a helper it calls, followed by bare name at most four calls deep, only
+   through names defined once in the product code and never into another route. A helper mint
+   that a login or sign-up route also reaches (an `OAuth2PasswordRequestForm`, or the word in its
+   name or path) is the token those hand out, re-issued, and is skipped, unless the signed-in
+   route passes a value from the request (a body, path, query, header, cookie or form parameter)
+   as an argument all the way into the function holding the mint: that mints a token for whoever
+   the caller names, not the caller's own token. Its payload is a dict literal or `dict(...)`, passed inline or
+   bound to a name earlier in the same function and then edited before the call
+   (`name["k"] = v`, `del name["k"]`, `.update`, `.setdefault`, `.pop`, `.clear`, `|=`). A `**`
+   spread, a computed key, a rebinding to anything else or an edit it cannot read makes the claims
+   unknown, and an unknown payload claims nothing (a kind marker may hide there).
 3. A verifier only counts when it is SHARED: walking up the callers of the function the decode sits
    in (at most four levels, by bare name, over product paths), some level has two or more distinct
    callers. Two routes reaching it through different chains always meet that at the level where
@@ -51,11 +63,13 @@ key the verifier would reject is reported anyway, and a self-minted token reachi
 serves the same purpose is benign. What it points at is the place to check.
 
 **Suppress** one site with `# security: allow-jwt-token-kind-confusion`, written as a comment on any
-line of the `jwt.encode` call.
+line of the `jwt.encode` call (in the helper, when the mint is in one: that is where the finding
+anchors).
 """
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,6 +100,23 @@ _KIND_KEYS = frozenset({"typ", "type", "token_type", "token_use", "purpose", "ki
 # Dependencies a LOGIN route takes. `AUTH_CALL_NAMED` reads `Depends(OAuth2PasswordRequestForm)` as
 # auth (the `OAuth` stem), which would make every explicit login form look like a signed-in route.
 _LOGIN_FORMS = ("PasswordRequestForm", "HTTPBasic")
+# The credential form that marks a route as one handing a user their token. `HTTPBasic` is not
+# here: it authenticates every request, so an HTTPBasic route is an admin or API route as often as
+# a login, and it says nothing about which token a helper mints.
+_ISSUER_FORMS = ("PasswordRequestForm",)
+# Name/path words of a route that hands a user their token, compared with `-` and `_` removed.
+# `refresh` is not one: a token's own refresh route (`/api/widget-token/refresh`) re-mints that
+# token, so it says nothing about whether the helper's token is the session token.
+_ISSUER_WORDS = ("login", "signin", "signup", "register")
+# The claim naming whose token it is: `sub`, else the first of the others a payload sets.
+_SUBJECT_CLAIMS = ("sub", "user_id", "uid", "userId", "id")
+# Annotation names of a parameter the framework injects rather than the caller sending it.
+_FRAMEWORK_TYPES = frozenset({"Request", "Response", "WebSocket", "BackgroundTasks", "HTTPConnection"})
+# Calls that make a parameter an injected dependency rather than a value the caller sends.
+_DEPENDENCY_FUNCS = frozenset({"Depends", "Security"})
+# Annotation names of a dependency alias (`SessionDep = Annotated[Session, Depends(get_db)]`).
+_DEPENDENCY_ALIAS_SUFFIXES = ("Dep", "Deps", "Dependency")
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 _DEFAULT_ALGORITHM = "HS256"  # PyJWT's `jwt.encode` default
 
 # An `issuer=` the verifier pins to an expression this guard cannot resolve.
@@ -116,13 +147,54 @@ def _dotted(node: ast.expr) -> str:
     return ".".join(reversed(parts))
 
 
-def _jwt_call(node: ast.AST, method: str) -> ast.Call | None:
-    """`node` as a `<...jwt>.<method>(...)` call (`jwt.decode`, `jose.jwt.encode`), else None."""
-    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+# The modules whose `encode`/`decode` this guard reads: PyJWT and python-jose.
+_JWT_MODULES = frozenset({"jwt", "jwt.api_jwt", "jose.jwt"})
+_JWT_METHODS = frozenset({"encode", "decode"})
+
+
+@dataclass(frozen=True)
+class _JwtNames:
+    """What one file's imports bind to a JWT library: module aliases (`import jwt as _j`,
+    `from jose import jwt as J`) and bare function names (`from jwt import encode as enc`)."""
+
+    modules: frozenset[str]
+    functions: dict[str, str]  # local name -> "encode" / "decode"
+
+
+def _jwt_names(tree: ast.AST) -> _JwtNames:
+    modules: set[str] = set()
+    functions: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(a.asname for a in node.names if a.asname and a.name in _JWT_MODULES)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            for a in node.names:
+                local = a.asname or a.name
+                if f"{node.module}.{a.name}" in _JWT_MODULES:
+                    modules.add(local)
+                elif node.module in _JWT_MODULES and a.name in _JWT_METHODS:
+                    functions[local] = a.name
+    return _JwtNames(frozenset(modules), functions)
+
+
+_NO_JWT_NAMES = _JwtNames(frozenset(), {})
+
+
+def _jwt_call(node: ast.AST, method: str, names: _JwtNames) -> ast.Call | None:
+    """`node` as a JWT `<method>(...)` call, else None: `<...jwt>.<method>(...)` (`jwt.decode`,
+    `jose.jwt.encode`), a call through a module alias the file imports, or a bare call of a name the
+    file imports from the library. A name is read by its binding in this file, so `_j.encode` with
+    `import base64 as _j`, or a bare `encode` from `codecs`, is not a JWT call."""
+    if not isinstance(node, ast.Call):
         return None
-    if node.func.attr != method or not _dotted(node.func.value).lower().endswith("jwt"):
+    if isinstance(node.func, ast.Name):
+        return node if names.functions.get(node.func.id) == method else None
+    if not isinstance(node.func, ast.Attribute) or node.func.attr != method:
         return None
-    return node
+    receiver = _dotted(node.func.value)
+    if receiver.lower().endswith("jwt") or receiver in names.modules:
+        return node
+    return None
 
 
 def _kwarg(call: ast.Call, name: str) -> ast.expr | None:
@@ -171,13 +243,13 @@ def _module_constants(tree: ast.AST, consts: dict[str, str | None]) -> None:
 _Func = ast.FunctionDef | ast.AsyncFunctionDef
 
 
-def _calls_by_owner(tree: ast.AST, method: str) -> list[tuple[ast.Call, _Func | None]]:
-    """Every `<...jwt>.<method>(...)` call with its innermost enclosing function (None at module level)."""
+def _calls_by_owner(tree: ast.AST, method: str, names: _JwtNames) -> list[tuple[ast.Call, _Func | None]]:
+    """Every JWT `<method>(...)` call with its innermost enclosing function (None at module level)."""
     out: list[tuple[ast.Call, _Func | None]] = []
     stack: list[tuple[ast.AST, _Func | None]] = [(tree, None)]
     while stack:
         node, owner = stack.pop()
-        call = _jwt_call(node, method)
+        call = _jwt_call(node, method, names)
         if call is not None:
             out.append((call, owner))
         inner = node if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else owner
@@ -185,9 +257,11 @@ def _calls_by_owner(tree: ast.AST, method: str) -> list[tuple[ast.Call, _Func | 
     return out
 
 
-def _verifiers(tree: ast.AST, location_prefix: str, consts: dict[str, str | None]) -> list[_Verifier]:
+def _verifiers(
+    tree: ast.AST, location_prefix: str, consts: dict[str, str | None], names: _JwtNames
+) -> list[_Verifier]:
     out: list[_Verifier] = []
-    for call, owner in _calls_by_owner(tree, "decode"):
+    for call, owner in _calls_by_owner(tree, "decode", names):
         audiences = _resolve_all(_kwarg(call, "audience"), consts)
         if not audiences:
             continue
@@ -295,6 +369,28 @@ def _is_name(node: ast.expr, name: str) -> bool:
     return isinstance(node, ast.Name) and node.id == name
 
 
+def _claims_dict(node: ast.expr | None, consts: dict[str, str | None]) -> dict[str, ast.expr] | None:
+    """A dict literal's values by key, or a `dict(...)` call's: named keywords, optionally after one
+    dict literal (`dict({...}, k=v)`). None when the keys cannot be known: a `**` spread, a
+    positional that is not a literal, more than one positional, or anything else."""
+    if isinstance(node, ast.Dict):
+        return _literal_items(node, consts)
+    if not (isinstance(node, ast.Call) and _is_name(node.func, "dict")) or len(node.args) > 1:
+        return None
+    out: dict[str, ast.expr] = {}
+    if node.args:
+        first = node.args[0]
+        items = _literal_items(first, consts) if isinstance(first, ast.Dict) else None
+        if items is None:
+            return None
+        out.update(items)
+    for kw in node.keywords:
+        if kw.arg is None:
+            return None
+        out[kw.arg] = kw.value
+    return out
+
+
 def _touches(node: ast.expr, name: str) -> bool:
     """`node` is the name itself or a subscript of it."""
     return _is_name(node, name) or (isinstance(node, ast.Subscript) and _is_name(node.value, name))
@@ -327,7 +423,7 @@ def _apply_edit(node: ast.AST, name: str, items: dict[str, ast.expr], consts: di
     if isinstance(node, ast.AugAssign):
         if not _is_name(node.target, name):
             return True
-        more = _literal_items(node.value, consts) if isinstance(node.value, ast.Dict) else None
+        more = _claims_dict(node.value, consts)
         if not isinstance(node.op, ast.BitOr) or more is None:
             return False
         items.update(more)
@@ -336,7 +432,7 @@ def _apply_edit(node: ast.AST, name: str, items: dict[str, ast.expr], consts: di
         return True
     if node.func.attr == "update":
         for arg in node.args:
-            more = _literal_items(arg, consts) if isinstance(arg, ast.Dict) else None
+            more = _claims_dict(arg, consts)
             if more is None:
                 return False
             items.update(more)
@@ -364,18 +460,16 @@ def _payload_items(
 ) -> dict[str, ast.expr] | None:
     """The claims the `jwt.encode` call signs, by key; None when they cannot be known.
 
-    The payload is a dict literal, inline or bound (`=` or an annotated `:`) to a name earlier in
-    `func` and then edited between the binding and the call: `name["k"] = v`, `del name["k"]`,
-    `name.update(...)`, `name.setdefault("k", v)`, `name.pop("k")`, `name.clear()`,
-    `name |= {...}`. Statements are ordered by line and column, so an edit sharing the binding's or
+    The payload is a dict literal or `dict(...)` (`_claims_dict`), inline or bound (`=` or an
+    annotated `:`) to a name earlier in `func` and then edited between the binding and the call:
+    `name["k"] = v`, `del name["k"]`, `name.update(...)`, `name.setdefault("k", v)`,
+    `name.pop("k")`, `name.clear()`, `name |= {...}`. Statements are ordered by line and column, so an edit sharing the binding's or
     the call's line counts only on the right side of it. A spread, a computed key, a rebinding to
     anything but a literal (a walrus or tuple target included), or an edit this cannot read leaves
     the claims unknown: a kind marker may be among them."""
     payload = call.args[0] if call.args else _kwarg(call, "payload")
-    if isinstance(payload, ast.Dict):
-        return _literal_items(payload, consts)
     if not isinstance(payload, ast.Name):
-        return None
+        return _claims_dict(payload, consts)
     at_call = (call.lineno, call.col_offset)
     bound: ast.Assign | ast.AnnAssign | None = None
     for node in ast.walk(func):
@@ -391,9 +485,9 @@ def _payload_items(
             and (bound is None or (node.lineno, node.col_offset) > (bound.lineno, bound.col_offset))
         ):
             bound = node
-    if bound is None or not isinstance(bound.value, ast.Dict):
+    if bound is None:
         return None
-    items = _literal_items(bound.value, consts)
+    items = _claims_dict(bound.value, consts)
     if items is None:
         return None
     after_bound = (bound.end_lineno or bound.lineno, bound.end_col_offset or 0)
@@ -422,13 +516,44 @@ def _dict_items(d: ast.Dict) -> dict[str, ast.expr]:
 def _marks_kind(call: ast.Call, items: dict[str, ast.expr], consts: dict[str, str | None]) -> bool:
     if _KIND_KEYS & items.keys():
         return True
-    headers = _kwarg(call, "headers")
-    if isinstance(headers, ast.Dict):
-        typ = _dict_items(headers).get("typ")
-        if typ is not None and (_resolve(typ, consts) or "").upper() != "JWT":
-            return True
-    return False
+    typ = _header_typ(_kwarg(call, "headers"))
+    return typ is not None and (_resolve(typ, consts) or "").upper() != "JWT"
 
+
+def _header_typ(headers: ast.expr | None) -> ast.expr | None:
+    """The `typ` a `headers=` literal sets: `{"typ": ...}`, or `dict(typ=...)` / `dict({"typ": ...})`
+    where a keyword overrides the positional literal, as `dict` does."""
+    if isinstance(headers, ast.Dict):
+        return _dict_items(headers).get("typ")
+    if not (isinstance(headers, ast.Call) and _is_name(headers.func, "dict")):
+        return None
+    typ = next((kw.value for kw in headers.keywords if kw.arg == "typ"), None)
+    if typ is None and len(headers.args) == 1 and isinstance(headers.args[0], ast.Dict):
+        typ = _dict_items(headers.args[0]).get("typ")
+    return typ
+
+
+
+def _match(
+    call: ast.Call, func: _Func, consts: dict[str, str | None], verifiers: list[_Verifier]
+) -> tuple[list[str], str | None, list[_Verifier]] | None:
+    """The minted token's audiences and issuer, and the shared verifiers that accept it; None when
+    its claims are unknown, it marks its kind, or no verifier accepts it."""
+    items = _payload_items(call, func, consts)
+    if items is None or _marks_kind(call, items, consts):
+        return None
+    audiences = _resolve_all(items.get("aud"), consts)
+    if not audiences:
+        return None
+    issuer = _resolve(items.get("iss"), consts)
+    algorithm = _resolve(_kwarg(call, "algorithm"), consts) or _DEFAULT_ALGORITHM
+    matched = [
+        v for v in verifiers
+        if v.audiences & audiences
+        and (v.issuer is None or v.issuer == issuer)
+        and (v.algorithms is None or algorithm in v.algorithms)
+    ]
+    return (sorted(audiences), issuer, matched) if matched else None
 
 def _pragma_lines(text: str) -> frozenset[int]:
     """Lines whose COMMENT carries the pragma, numbered the way the AST numbers them.
@@ -439,6 +564,228 @@ def _pragma_lines(text: str) -> frozenset[int]:
     view = comment_view(text, "python")
     return frozenset(i for i, line in enumerate(view.split("\n"), 1) if _PRAGMA in line)
 
+
+
+def _function_defs(tree: ast.AST) -> list[_Func]:
+    """Every function defined in `tree`, nested ones included. A `def` is a statement, so only
+    statement bodies are walked, not expressions: a fraction of `ast.walk`'s nodes."""
+    out: list[_Func] = []
+    stack: list[ast.AST] = list(getattr(tree, "body", []))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.append(node)
+        for field in ("body", "orelse", "finalbody", "handlers", "cases"):
+            stack.extend(getattr(node, field, ()))
+    return out
+
+def _mints_for_a_session(func: _Func) -> bool:
+    """`func` is a route handler that requires a signed-in user and is not a refresh route."""
+    route = _route_path(func)
+    if route is None or "refresh" in route.lower() or "refresh" in func.name.lower():
+        return False
+    return _requires_session(func)
+
+
+def _hands_out_tokens(func: _Func) -> bool:
+    """`func` is a route handler that hands a user their token: it takes an
+    `OAuth2PasswordRequestForm`, or its name or path says login, sign-in, sign-up or register
+    (`-`/`_` ignored). Only such a route makes a helper's token one a signed-in route merely
+    re-issues. Any other route without a visible session (router-level auth this guard cannot see,
+    a public page, an HTTPBasic admin route, a refresh route) says nothing about the token's kind."""
+    route = _route_path(func)
+    if route is None:
+        return False
+    if any(form in ast.unparse(func.args) for form in _ISSUER_FORMS):
+        return True
+    text = f"{func.name} {route}".lower().replace("-", "").replace("_", "")
+    return any(word in text for word in _ISSUER_WORDS)
+
+
+def _call_name(call: ast.Call) -> str:
+    """The bare name a call is made by (`name(...)`, `obj.name(...)`), else ""."""
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return ""
+
+
+def _annotation_names(annotation: ast.expr | None) -> list[ast.AST]:
+    """The nodes of a parameter annotation. A quoted one (`"Request"`) yields a name per identifier
+    in it, enough for the type-name checks (a call inside the quotes is not read)."""
+    if annotation is None:
+        return []
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        return [ast.Name(id=word) for word in _IDENTIFIER.findall(annotation.value)]
+    return list(ast.walk(annotation))
+
+
+def _request_params(func: _Func) -> frozenset[str]:
+    """The names of `func`'s parameters whose value the caller sends: a body, path, query, header,
+    cookie or form value, including one constrained by a pydantic `Field(...)`. Not request data: a
+    parameter with a dependency (`Depends(...)`, `Security(...)` or the shared auth signal, in its
+    default or in an `Annotated[...]`), one whose annotation is a dependency alias (`SessionDep`,
+    any name ending in `Dep`, `Deps` or `Dependency`) or a framework type (`Request`, `Response`,
+    ...; a quoted annotation is read too), and `self`/`cls`. An alias that hides a dependency under
+    another name (`CurrentUser`) still reads as request data."""
+    args = func.args
+    params = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    defaults: list[ast.expr | None] = [None] * (len(args.posonlyargs) + len(args.args) - len(args.defaults))
+    defaults += [*args.defaults, *args.kw_defaults]
+    out: set[str] = set()
+    for param, default in zip(params, defaults, strict=True):
+        if param.arg in ("self", "cls"):
+            continue
+        nodes = [*_annotation_names(param.annotation), *(ast.walk(default) if default is not None else ())]
+        if any(isinstance(n, ast.Call) and _call_name(n) in _DEPENDENCY_FUNCS for n in nodes):
+            continue
+        if any(isinstance(n, ast.Call) and AUTH_CALL_NAMED.search(ast.unparse(n)) for n in nodes):
+            continue
+        typed = {n.id if isinstance(n, ast.Name) else n.attr for n in nodes if isinstance(n, (ast.Name, ast.Attribute))}
+        if typed & _FRAMEWORK_TYPES or any(t.endswith(_DEPENDENCY_ALIAS_SUFFIXES) for t in typed):
+            continue
+        out.add(param.arg)
+    return frozenset(out)
+
+
+def _bound_params(call: ast.Call, callee: _Func, values: frozenset[str]) -> frozenset[str]:
+    """The parameters of `callee` that receive an argument of `call` reading a name in `values`.
+    Positional arguments bind in order (past a leading `self`/`cls` when the call is `obj.name(...)`),
+    keywords by name; a `*`/`**` argument carrying one binds every parameter."""
+    a = callee.args
+    positional = [p.arg for p in (*a.posonlyargs, *a.args)]
+    if isinstance(call.func, ast.Attribute) and positional[:1] in (["self"], ["cls"]):
+        positional = positional[1:]
+    named = [*positional, *(p.arg for p in a.kwonlyargs)]
+    every = frozenset([*named, *(v.arg for v in (a.vararg, a.kwarg) if v is not None)])
+
+    def reads(expr: ast.expr) -> bool:
+        return any(isinstance(n, ast.Name) and n.id in values for n in ast.walk(expr))
+
+    out: set[str] = set()
+    for i, arg in enumerate(call.args):
+        if not reads(arg):
+            continue
+        if isinstance(arg, ast.Starred):
+            return every
+        if i < len(positional):
+            out.add(positional[i])
+        elif a.vararg is not None:
+            out.add(a.vararg.arg)
+    for kw in call.keywords:
+        if not reads(kw.value):
+            continue
+        if kw.arg is None:
+            return every
+        if kw.arg in named:
+            out.add(kw.arg)
+        elif a.kwarg is not None:
+            out.add(a.kwarg.arg)
+    return frozenset(out)
+
+
+def _request_fed(
+    route: _Func, defs: dict[str, list[tuple[int, _Func]]]
+) -> list[tuple[int, _Func, frozenset[str]]]:
+    """The functions `route` passes one of its request values to as an argument, each with the
+    parameters that receive it, followed through those parameters at most `_CALLER_DEPTH` calls deep,
+    by the same unique-name rule as `_reached_helpers`. Only argument passing is traced: a request
+    value bound to a local first is not, and a function that receives a request value without
+    passing it on (`change_password(user, body.new_password)` then `issue_token(user)`) stops the
+    trace. A function reached twice through different parameters is listed once per set."""
+    out: list[tuple[int, _Func, frozenset[str]]] = []
+    seen: set[tuple[int, frozenset[str]]] = set()
+    frontier: list[tuple[_Func, frozenset[str]]] = [(route, _request_params(route))]
+    for _ in range(_CALLER_DEPTH):
+        reached: list[tuple[_Func, frozenset[str]]] = []
+        for func, values in frontier:
+            if not values:
+                continue
+            for stmt in func.body:
+                for node in ast.walk(stmt):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    found = defs.get(_call_name(node), [])
+                    if len(found) != 1 or _route_path(found[0][1]) is not None:
+                        continue
+                    j, callee = found[0]
+                    got = _bound_params(node, callee, values)
+                    if got and (id(callee), got) not in seen:
+                        seen.add((id(callee), got))
+                        out.append((j, callee, got))
+                        reached.append((callee, got))
+        frontier = reached
+        if not frontier:
+            break
+    return out
+
+
+def _subject_reads(
+    call: ast.Call, func: _Func, consts: dict[str, str | None], params: frozenset[str]
+) -> bool:
+    """The subject the `jwt.encode` call signs reads one of `func`'s parameters in `params`: its
+    `sub` claim, or when it has none the first of `_SUBJECT_CLAIMS` it sets. Read by name, with no
+    data flow: a subject computed into a local from the parameter first is not seen. Unknown claims
+    (`_payload_items` gives None) read as no."""
+    items = _payload_items(call, func, consts)
+    if items is None:
+        return False
+    subject = next((items[k] for k in _SUBJECT_CLAIMS if k in items), None)
+    return subject is not None and any(isinstance(n, ast.Name) and n.id in params for n in ast.walk(subject))
+
+
+def _callees(func: _Func, cache: dict[int, frozenset[str]]) -> frozenset[str]:
+    """The bare names `func`'s body calls (`name(...)`, `obj.name(...)`). The decorators and the
+    parameter defaults are not the body, so a route's `@router.post` or `Depends(...)` is not a call."""
+    key = id(func)
+    if key not in cache:
+        names: set[str] = set()
+        for stmt in func.body:
+            for node in ast.walk(stmt):
+                if isinstance(node, ast.Call):
+                    if isinstance(node.func, ast.Name):
+                        names.add(node.func.id)
+                    elif isinstance(node.func, ast.Attribute):
+                        names.add(node.func.attr)
+        cache[key] = frozenset(names)
+    return cache[key]
+
+
+def _reached_helpers(
+    route: _Func, defs: dict[str, list[tuple[int, _Func]]], cache: dict[int, frozenset[str]]
+) -> list[tuple[int, _Func]]:
+    """The functions `route` reaches by calling them, at most `_CALLER_DEPTH` calls deep, with the
+    index of the file each sits in. Resolved by bare name like `_shared`, but only a name defined
+    exactly once in the product code is followed: two definitions could be either, and guessing
+    could only invent a finding. A route handler is never followed; it is its own minter."""
+    out: list[tuple[int, _Func]] = []
+    seen: set[str] = set()
+    frontier = set(_callees(route, cache))
+    for _ in range(_CALLER_DEPTH):
+        reached: set[str] = set()
+        for name in sorted(frontier - seen):
+            seen.add(name)
+            found = defs.get(name, [])
+            if len(found) != 1 or _route_path(found[0][1]) is not None:
+                continue
+            out.append(found[0])
+            reached |= _callees(found[0][1], cache)
+        frontier = reached - seen
+        if not frontier:
+            break
+    return out
+
+
+@dataclass
+class _Mint:
+    """One JWT `encode` call a session-gated route reaches: in its own body (`routes` empty, `func`
+    is the route) or in a helper (`func`), with the names of the routes that reach it."""
+
+    file: int
+    func: _Func
+    call: ast.Call
+    routes: list[str]
 
 class JwtTokenKindConfusionGuard(Guard):
     id = "jwt-token-kind-confusion"
@@ -527,10 +874,13 @@ class JwtTokenKindConfusionGuard(Guard):
         consts: dict[str, str | None] = {}
         for _, _, tree in product:
             _module_constants(tree, consts)
+        # Every import of either library spells `jwt` (`import jwt`, `from jose import jwt`), so a
+        # file without it binds no JWT name and its tree need not be walked.
+        names = [_jwt_names(tree) if "jwt" in text else _NO_JWT_NAMES for _, text, tree in product]
         verifiers: list[_Verifier] = []
-        for f, text, tree in product:
+        for i, (f, text, tree) in enumerate(product):
             if "decode" in text:
-                verifiers.extend(_verifiers(tree, rel(root, f), consts))
+                verifiers.extend(_verifiers(tree, rel(root, f), consts, names[i]))
         if not any(v.owner for v in verifiers):
             return []
         refs: dict[str, set[str]] = {}
@@ -542,66 +892,88 @@ class JwtTokenKindConfusionGuard(Guard):
             return []
 
         out: list[Finding] = []
-        for f, text, tree in product:
-            if "encode" in text:
-                out.extend(self._scan(root, f, text, tree, consts, verifiers))
+        pragmas: dict[int, frozenset[int]] = {}
+        for mint in self._mints(product, names, consts):
+            f, text, _ = product[mint.file]
+            match = _match(mint.call, mint.func, consts, verifiers)
+            if match is None:
+                continue
+            if mint.file not in pragmas:
+                pragmas[mint.file] = _pragma_lines(text)
+            end = mint.call.end_lineno or mint.call.lineno
+            if any(n in pragmas[mint.file] for n in range(mint.call.lineno, end + 1)):
+                continue
+            out.append(self._finding(root, f, mint, *match))
         return out
 
-    def _scan(
-        self,
-        root: Path,
-        path: Path,
-        text: str,
-        tree: ast.AST,
-        consts: dict[str, str | None],
-        verifiers: list[_Verifier],
-    ) -> list[Finding]:
-        out: list[Finding] = []
-        pragma_lines: frozenset[int] | None = None
-        for func in ast.walk(tree):
-            if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+    @staticmethod
+    def _mints(
+        product: list[tuple[Path, str, ast.AST]], names: list[_JwtNames], consts: dict[str, str | None]
+    ) -> list[_Mint]:
+        """Every JWT `encode` call a session-gated route reaches, once per call: those in the
+        route's own body, then those in a helper it reaches (`_reached_helpers`).
+
+        A helper mint that a route handing out tokens also reaches (a login, a sign-up:
+        `_hands_out_tokens`) is dropped: it is the token those routes hand out, so a signed-in
+        route that calls it re-issues the caller's own token of the same kind (a password change
+        rotating the session), and there is no second kind to confuse it with. Any other route
+        without a visible session does not count. Nor does the drop hold when a signed-in route
+        passes a request value, as an argument, all the way into the function holding the mint
+        (`_request_fed`) and into the parameter the token's subject reads (`_subject_reads`): that
+        mints the token for a user the caller names (`make_token(body["user_id"])`), not a
+        re-issue. A request value reaching any other parameter (`make_token(user, body["ttl"])`)
+        leaves the drop in place."""
+        defs: dict[str, list[tuple[int, _Func]]] = {}
+        route_funcs: list[tuple[int, _Func]] = []
+        for i, (_, _, tree) in enumerate(product):
+            for node in _function_defs(tree):
+                defs.setdefault(node.name, []).append((i, node))
+                if _route_path(node) is not None:
+                    route_funcs.append((i, node))
+        route_funcs.sort(key=lambda r: (r[0], r[1].lineno, r[1].col_offset))
+        cache: dict[int, frozenset[str]] = {}
+        owned: dict[int, list[ast.Call]] = {}
+
+        def helper_encodes(j: int, helper: _Func) -> list[ast.Call]:
+            """The JWT `encode` calls whose innermost enclosing function is `helper`."""
+            if id(helper) not in owned:
+                owned[id(helper)] = [
+                    call for call, owner in _calls_by_owner(helper, "encode", names[j]) if owner is helper
+                ] if "encode" in product[j][1] else []
+            return owned[id(helper)]
+
+        mints: dict[tuple[int, int, int], _Mint] = {}
+        issued: set[tuple[int, int, int]] = set()  # helper mints a token-issuing route reaches
+        chosen: set[tuple[int, int, int]] = set()  # helper mints whose subject a signed-in route's request names
+        for i, func in route_funcs:
+            if not _mints_for_a_session(func):
+                if _hands_out_tokens(func):
+                    for j, helper in _reached_helpers(func, defs, cache):
+                        issued.update((j, call.lineno, call.col_offset) for call in helper_encodes(j, helper))
                 continue
-            route = _route_path(func)
-            if route is None or "refresh" in route.lower() or "refresh" in func.name.lower():
-                continue
-            if not _requires_session(func):
-                continue
-            for node in ast.walk(func):
-                call = _jwt_call(node, "encode")
-                if call is None:
-                    continue
-                items = _payload_items(call, func, consts)
-                if items is None:
-                    continue
-                if _marks_kind(call, items, consts):
-                    continue
-                audiences = _resolve_all(items.get("aud"), consts)
-                if not audiences:
-                    continue
-                issuer = _resolve(items.get("iss"), consts)
-                algorithm = _resolve(_kwarg(call, "algorithm"), consts) or _DEFAULT_ALGORITHM
-                matched = [
-                    v for v in verifiers
-                    if v.audiences & audiences
-                    and (v.issuer is None or v.issuer == issuer)
-                    and (v.algorithms is None or algorithm in v.algorithms)
-                ]
-                if not matched:
-                    continue
-                if pragma_lines is None:
-                    pragma_lines = _pragma_lines(text)
-                end = call.end_lineno or call.lineno
-                if any(n in pragma_lines for n in range(call.lineno, end + 1)):
-                    continue
-                out.append(self._finding(root, path, func, call, sorted(audiences), issuer, matched))
-        return out
+            if "encode" in product[i][1]:
+                for sub in ast.walk(func):
+                    call = _jwt_call(sub, "encode", names[i])
+                    if call is not None:
+                        mints.setdefault((i, call.lineno, call.col_offset), _Mint(i, func, call, []))
+            for j, helper in _reached_helpers(func, defs, cache):
+                for call in helper_encodes(j, helper):
+                    mint = mints.setdefault((j, call.lineno, call.col_offset), _Mint(j, helper, call, []))
+                    if mint.func is helper:
+                        mint.routes.append(func.name)
+            for j, helper, fed in _request_fed(func, defs):
+                chosen.update(
+                    (j, call.lineno, call.col_offset)
+                    for call in helper_encodes(j, helper)
+                    if _subject_reads(call, helper, consts, fed)
+                )
+        return [m for key, m in mints.items() if not (m.routes and key in issued and key not in chosen)]
 
     def _finding(
         self,
         root: Path,
         path: Path,
-        func: ast.FunctionDef | ast.AsyncFunctionDef,
-        call: ast.Call,
+        mint: _Mint,
         audiences: list[str],
         issuer: str | None,
         matched: list[_Verifier],
@@ -609,13 +981,22 @@ class JwtTokenKindConfusionGuard(Guard):
         shown = ", ".join(f"`{v.location}`" for v in matched[:3])
         more = f" (and {len(matched) - 3} more)" if len(matched) > 3 else ""
         claims = f"`aud={'/'.join(audiences)}`" + (f", `iss={issuer}`" if issuer else "")
+        if mint.routes:
+            others = len(mint.routes) - 1
+            also = f" (and {others} other route handler{'s' if others > 1 else ''})" if others else ""
+            who = (
+                f"Route handler `{mint.routes[0]}`{also} requires a signed-in user and calls "
+                f"`{mint.func.name}`, which mints"
+            )
+        else:
+            who = f"Route handler `{mint.func.name}` requires a signed-in user and mints"
         return Finding(
             check_id=self.id,
             severity="medium",
             title=self.title,
-            location=f"{rel(root, path)}:{call.lineno}",
+            location=f"{rel(root, path)}:{mint.call.lineno}",
             message=(
-                f"Route handler `{func.name}` requires a signed-in user and mints a JWT with "
+                f"{who} a JWT with "
                 f"{claims} and no claim saying what kind of token it is. The `jwt.decode` verifier "
                 f"at {shown}{more} pins exactly those claims, so it cannot tell this self-minted "
                 "token from the tokens it exists to accept: a signed-in user can mint one and present it "

@@ -56,7 +56,13 @@ agentsec scan-live-url https://THEIR-APP-URL --verify-token TOKEN
   client bundle directly (e.g. it's behind a redirect). Ask if they can give you the app's
   Supabase project URL and anon key directly — `--supabase-url` / `--supabase-anon-key` — both
   are meant to be public (the browser already has them), so this is not a secret they're
-  handing you.
+  handing you. Proving they own the page does not prove they own any project, so the URL is
+  refused unless it is on the page's own domain (the page's host, a subdomain of it, or the apex
+  of a `www.` page), or it is a `<ref>.supabase.co` project that the page HTML or one of the first
+  5 scripts the page loads from its own domain names. A custom domain or proxy on another domain
+  is refused even when the page mentions it, and a script from another site does not count. If it
+  is refused, either serve the Supabase project behind the page's own domain, or scan the page
+  that loads the Supabase client.
 
 ## 4. Explain the result in plain language
 

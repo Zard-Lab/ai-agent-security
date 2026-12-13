@@ -80,7 +80,7 @@ _OPENAPI_URL_SET = re.compile(r"\bopenapi_url\s*=")
 # not a literal (#1246 review M1); a concatenation or an f-string is not one either, so both stay
 # silent, the same as a settings attribute.
 _OPENAPI_URL_LITERAL = re.compile(
-    r"""\bopenapi_url\s*=\s*(?:'[^'\n]*'|"[^"\n]*")\s*(?:#[^\n]*\n\s*)?[,)]"""
+    r"""\bopenapi_url\s*=\s*(?:'[^'\n]*'|"[^"\n]*")\s*(?:#[^\n]*\n\s*){0,8}[,)]"""
 )
 # An env-conditional guarding the constructor. Matches the bare env keyword AND the common
 # `is_production` / `is_prod` / `is_dev` predicate idiom — `\bproduction\b` alone misses

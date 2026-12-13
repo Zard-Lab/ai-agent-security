@@ -91,6 +91,7 @@ from .base import (
     python_scan_dirs,
     read,
     rel,
+    strip_go_comments,
     strip_js_comments,
 )
 
@@ -183,6 +184,67 @@ _JS_LOOPBACK_HOST = re.compile(
 )
 _QUOTES = "'\"`"
 
+# Go MCP SDK network transports (`mcp-go` feature, detected from go.mod). mark3labs/mcp-go builds a
+# server with `server.NewStreamableHTTPServer(` / `server.NewSSEServer(`; the official go-sdk wraps
+# one in an `http.Handler` with `mcp.NewStreamableHTTPHandler(` / `mcp.NewSSEHandler(`. Matched by
+# the constructor name alone, since the package qualifier is whatever the import aliased it to.
+_GO_HTTP_TRANSPORT = re.compile(
+    r"(?<!func )\b(?:NewStreamableHTTPServer|NewSSEServer|NewStreamableHTTPHandler|NewSSEHandler)\s*\("
+)
+# A loopback listen address: `"127.0.0.1:8080"`, `"localhost:8080"`, `"[::1]:8080"`, the usual
+# default of an `-addr`/`-listen` flag. A bare `":8080"` binds every interface. Credited in the
+# transport's own file, or in a Go file on an `mcp` path (`cmd/app/mcp/mcp.go`, `mcp_cmd.go`),
+# where a CLI keeps the MCP listen flag apart from the server code. Not repo-wide: a database
+# default such as `"localhost:5432"` elsewhere says nothing about where the MCP server listens.
+_GO_LOOPBACK_ADDR = re.compile(r"[\"`](?:127\.0\.0\.1|localhost|\[::1\]):\d")
+# A loopback default handed to a bind setting anywhere in the Go code: the flag or config key is
+# named for the host/address/listen/bind, and the value is a loopback host with or without a port
+# (`flag.String("host", "127.0.0.1", ...)`, `StringVar(&a, "listen-addr", "localhost:8080", ...)`).
+# Keyed on the setting's name, so a database DSN default (`"localhost:5432"`) does not count.
+_GO_LOOPBACK_BIND_DEFAULT = re.compile(
+    r"(?i)\"(?:[\w-]*[-_])?(?:host|addr|address|listen|bind)(?:[-_][\w-]*)?\"\s*,\s*"
+    r"\"(?:127\.0\.0\.1|localhost|\[?::1\]?)(?::\d+)?\""
+)
+_GO_MCP_PATH = re.compile(r"(?:^|[/_.-])mcp(?:[/_.-]|$)", re.IGNORECASE)
+# Inbound auth: code that checks a caller, not code that calls out. A Go MCP server almost always
+# also calls some API with a key or a Bearer token (Slack, an LLM provider, GitHub), so the shared
+# `_AUTH_MARKER` words appear in nearly every repo and would credit all of them (measured: all 11
+# Go MCP repos in the calibration sample). These are the server side only: the go-sdk's
+# `auth.RequireBearerToken`; reading a credential header off the request (`r.Header.Get(...)`,
+# gin's `c.GetHeader(...)`; an outbound client uses `Header.Set`); answering 401 through a
+# response writer or a framework abort; and setting a `WWW-Authenticate` challenge.
+GO_INBOUND_AUTH = re.compile(
+    r"\bRequire(?:Bearer|Auth)\w*\s*\("
+    r"|\b(?:Header\.Get|GetHeader|Header\.Values)\s*\(\s*\"(?i:authorization|x-api-key|x-auth-token|api-key)\""
+    r"|\b(?:WriteHeader|Error|JSON|AbortWithStatus\w*|AbortWithError|String|SendStatus|NoContent)\s*\("
+    r"[^)\n]*\b(?:http\.StatusUnauthorized|401)\b"
+    # an app's own error helper handed the response writer and a 401: `writeError(w, http.StatusUnauthorized, ...)`
+    r"|\w\s*\(\s*(?:w|rw|resp|res|writer)\s*,\s*(?:http\.StatusUnauthorized|401)\b"
+    r"|\b(?:Header\(\)\.Set|Header\(\)\.Add|Header)\s*\(\s*\"WWW-Authenticate\""
+)
+
+
+def _go_files(root: Path) -> list[tuple[str, str, str]]:
+    """Every non-test `.go` file as `(rel path, text, comment-blanked code)`. Product and
+    non-product paths alike (rule 4: a skip scopes where a finding anchors, not what counts as a
+    mitigation); a `_test.go` file is left out, as test code that sends a Bearer header or listens
+    on loopback is not the server doing so."""
+    out: list[tuple[str, str, str]] = []
+    for f in iter_files(root, (".go",)):
+        if not f.name.endswith("_test.go"):
+            text = read(f)
+            out.append((rel(root, f), text, strip_go_comments(text)))
+    return out
+
+
+def go_inbound_auth_present(text: str) -> bool:
+    """True if Go source `text` checks an inbound credential (`GO_INBOUND_AUTH`) in live code.
+    Comments and raw (backtick) string content are blanked first, so a commented-out check, an
+    embedded README or a usage template that spells one earns no credit. Interpreted strings are
+    kept: the header-read form needs its `"Authorization"` argument, so auth text inside an
+    interpreted string (a log line) still credits, an accepted gap."""
+    return GO_INBOUND_AUTH.search(strip_go_comments(text, strings="raw")) is not None
+
 
 def _start(m: re.Match[str]) -> int:
     return m.start()
@@ -259,14 +321,30 @@ class McpTransportNoAuthGuard(Guard):
                 "const app = express();\n\n"
                 "app.listen(8080, '0.0.0.0', () => console.log('listening'));\n"
             ),
+            # mcp_http_server.go: mcp-go's NewStreamableHTTPServer started on ":8080" (every
+            # interface), and the go.mod that turns `mcp-go` on. The auth credit is repo-wide, so
+            # no other plant's .go file may carry an auth marker, or this rule goes DEAD.
+            "go.mod": "module canary\n\ngo 1.23\n\nrequire github.com/mark3labs/mcp-go v0.32.0\n",
+            "mcp_http_server.go": (
+                "package main\n\n"
+                'import "github.com/mark3labs/mcp-go/server"\n\n'
+                "func main() {\n"
+                '\ts := server.NewMCPServer("canary", "1.0.0")\n'
+                "\thttpServer := server.NewStreamableHTTPServer(s)\n"
+                '\thttpServer.Start(":8080")\n'
+                "}\n"
+            ),
         },
         expects=frozenset({
             "mcp-transport-no-auth/http-transport-unauthenticated",
             "mcp-transport-no-auth/js-http-transport-unauthenticated",
+            "mcp-transport-no-auth/go-http-transport-unauthenticated",
         }),
     )
 
     def applies(self, profile: StackProfile) -> bool:
+        if "mcp-go" in profile.features:
+            return True
         if "mcp" not in profile.features:
             return False
         return bool({"python", "javascript", "typescript"} & profile.features)
@@ -368,4 +446,60 @@ class McpTransportNoAuthGuard(Guard):
                         rule="mcp-transport-no-auth/js-http-transport-unauthenticated",
                         standards=["OWASP:A01", "OWASP:A07", "OWASP-ASI:ASI04"],
                     ))
+        if "mcp-go" in profile.features:
+            out.extend(self._go_findings(root, profile))
         return out
+
+    def _go_findings(self, root: Path, profile: StackProfile) -> list[Finding]:
+        """Go MCP servers: an SDK network transport in a product file with no loopback listen
+        address, in a repo where no non-test Go file checks an inbound credential. A loopback
+        address in a Go file on an `mcp` path also counts (the CLI flag that sets the listen
+        address usually lives apart from the server code)."""
+        go_files = _go_files(root)
+        candidates: list[tuple[str, int]] = []
+        for r, text, code in go_files:
+            if is_nonproduct_path(r, profile.archive_segments):
+                continue
+            # The constructor must be live code, so string content is blanked as well: help text or
+            # an error message quoting `server.NewSSEServer(s)` is not a transport. The loopback
+            # search stays on `code`, since it reads the listen address out of a string.
+            transport = _GO_HTTP_TRANSPORT.search(strip_go_comments(text, strings="all"))
+            if not transport or _GO_LOOPBACK_ADDR.search(code):
+                continue
+            if pragma_present(_PRAGMA, text, dialect="go"):
+                continue
+            candidates.append((r, code.count("\n", 0, transport.start()) + 1))
+        if not candidates:
+            return []
+        for r, text, code in go_files:
+            if go_inbound_auth_present(text):
+                return []
+            if _GO_MCP_PATH.search(r.replace("\\", "/")) and _GO_LOOPBACK_ADDR.search(code):
+                return []
+            if _GO_LOOPBACK_BIND_DEFAULT.search(code):
+                return []
+        return [
+            Finding(
+                check_id=self.id,
+                severity="critical",
+                title="MCP server exposes an HTTP/SSE transport with no authentication",
+                location=f"{r}:{lineno}",
+                message=(
+                    "This Go file serves MCP over HTTP (`NewStreamableHTTPServer`/`NewSSEServer` from "
+                    "mcp-go, or `NewStreamableHTTPHandler`/`NewSSEHandler` from the official go-sdk) "
+                    "with no loopback listen address in the file, and no Go file in the repo carries "
+                    "an authentication marker. Neither SDK ships auth by default, so anyone who can "
+                    "reach the port can call every tool with the server's own credentials "
+                    "(CVE-2026-33032 is an unauthenticated MCP endpoint of this shape)."
+                ),
+                remediation=(
+                    "Wrap the MCP handler in authentication middleware: the go-sdk's "
+                    "`auth.RequireBearerToken`, or your own handler that checks the `Authorization` "
+                    "header before passing the request on. If the server is meant to be local only, "
+                    "listen on `127.0.0.1:<port>` or `localhost:<port>`, not `:<port>`."
+                ),
+                rule="mcp-transport-no-auth/go-http-transport-unauthenticated",
+                standards=["OWASP:A01", "OWASP:A07", "OWASP-ASI:ASI04"],
+            )
+            for r, lineno in candidates
+        ]

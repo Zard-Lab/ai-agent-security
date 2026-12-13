@@ -39,7 +39,16 @@ from agentsec.runners.base import child_env, which
 WELL_KNOWN_PATH = "/.well-known/agentsec-verify.txt"
 
 _ANON_KEY_RE = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
-_SUPABASE_URL_RE = re.compile(r"https://[a-z0-9][a-z0-9-]{0,62}\.supabase\.co")
+# A Supabase project host, `<ref>.supabase.co`. One definition: discovery's URL match, the override's
+# "is this a project host" check and the "does the page mention it" scan are all built from it.
+_SUPABASE_HOST = r"[a-z0-9][a-z0-9-]{0,62}\.supabase\.co"
+_SUPABASE_URL_RE = re.compile(r"https://" + _SUPABASE_HOST)
+_SUPABASE_HOST_RE = re.compile(_SUPABASE_HOST)
+# A project host that stands alone in page text: `notproj.supabase.co` and `proj.supabase.co.evil.test`
+# are not mentions of `proj.supabase.co`. Case-insensitive; compare the lowercased group.
+_SUPABASE_HOST_MENTION_RE = re.compile(
+    r"(?<![\w.-])(" + _SUPABASE_HOST + r")(?![\w-]|\.\w)", re.IGNORECASE
+)
 _SCRIPT_SRC_RE = re.compile(r'<script[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE)
 _MAX_SCRIPTS_FETCHED = 5
 
@@ -114,21 +123,51 @@ def verify_ownership_dns(url: str, token: str, timeout: int = 10) -> OwnershipRe
     return OwnershipResult(False, "dns", f"token not found in a TXT record for {record}")
 
 
-def discover_supabase_config(url: str, timeout: int = 15) -> tuple[str, str]:
-    """Fetch the page and a bounded number of its own script bundles, looking for the
-    Supabase URL + anon key every Supabase client ships in plain sight (the browser must be
-    able to read them to make requests — this is not extracting a secret, only reading one
-    the app already serves to the public). Returns `("", "")` on any failure or non-match;
-    never raises."""
+def _host(url: str) -> str:
+    """The URL's host, lowercased, without a trailing dot; `""` when it has none or cannot be parsed."""
+    try:
+        return (urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return ""
+
+
+def _on_page_domain(host: str, page_host: str) -> bool:
+    """`host` is the page's own host or a subdomain of it, or the apex of a `www.` page. The `www.` is
+    dropped only for that exact apex: owning `www.app.example` covers `app.example` but not
+    `other.app.example`, which the owner of `www` need not control."""
+    if not (host and page_host):
+        return False
+    apex = page_host.removeprefix("www.")
+    return host == page_host or host.endswith("." + page_host) or (apex != page_host and host == apex)
+
+
+def _page_text(url: str, timeout: int, same_site_only: bool = False) -> str:
+    """The page's HTML plus up to `_MAX_SCRIPTS_FETCHED` of its script bundles. `""` when the page
+    cannot be read; a script that cannot be read is left out. Never raises.
+
+    With `same_site_only` (the override check, never discovery), only scripts served from the page's
+    own domain (`_on_page_domain`) are fetched and counted against the cap: a third-party script is
+    not evidence of what the page's owner owns, so it is never read."""
     try:
         with net.urlopen(url, timeout=timeout) as r:  # nosec B310 (scheme validated by the caller)
             html = r.read(2_000_000).decode("utf-8", errors="replace")
     except (OSError, ValueError):
-        return "", ""
+        return ""
     texts = [html]
-    scripts = _SCRIPT_SRC_RE.findall(html)[:_MAX_SCRIPTS_FETCHED]
-    for src in scripts:
-        script_url = urljoin(url, src)
+    srcs = _SCRIPT_SRC_RE.findall(html)
+    if same_site_only:
+        page_host = _host(url)
+        script_urls = []
+        for src in srcs:
+            try:
+                joined = urljoin(url, src)
+            except ValueError:
+                continue
+            if _on_page_domain(_host(joined), page_host):
+                script_urls.append(joined)
+    else:
+        script_urls = [urljoin(url, src) for src in srcs[:_MAX_SCRIPTS_FETCHED]]
+    for script_url in script_urls[:_MAX_SCRIPTS_FETCHED]:
         if urlsplit(script_url).scheme not in ("http", "https"):
             continue
         try:
@@ -136,10 +175,69 @@ def discover_supabase_config(url: str, timeout: int = 15) -> tuple[str, str]:
                 texts.append(r.read(3_000_000).decode("utf-8", errors="replace"))
         except (OSError, ValueError):
             continue
-    blob = "\n".join(texts)
+    return "\n".join(texts)
+
+
+def discover_supabase_config(url: str, timeout: int = 15) -> tuple[str, str]:
+    """Look in the page and its script bundles for the Supabase URL + anon key every Supabase
+    client ships in plain sight (the browser must be able to read them to make requests — this is
+    not extracting a secret, only reading one the app already serves to the public). Returns
+    `("", "")` on any failure or non-match; never raises."""
+    blob = _page_text(url, timeout)
     url_match = _SUPABASE_URL_RE.search(blob)
     key_match = _ANON_KEY_RE.search(blob)
     return (url_match.group(0) if url_match else "", key_match.group(0) if key_match else "")
+
+
+_OVERRIDE_WAY_FORWARD = (
+    "Serve the Supabase project behind the page's own domain (for example a subdomain of {page}), "
+    "or scan the page that loads the Supabase client"
+)
+
+
+def bind_supabase_override(page_url: str, override: str, timeout: int = 15) -> tuple[str, str]:
+    """`(url_to_probe, "")` when an explicit `--supabase-url` belongs to the page whose ownership was
+    proven, else `("", reason)`. Owning one page is not consent to probe any Supabase project.
+
+    Two routes, nothing else:
+
+    - the override is on the page's domain (`_on_page_domain`): its host is the page's host or a
+      subdomain of it, or the apex of a `www.` page. This is the only route for a custom domain, a
+      proxy, `localhost` or an IP literal;
+    - the override is a Supabase project host (`<ref>.supabase.co`, the form discovery accepts) and
+      the page HTML, or one of up to `_MAX_SCRIPTS_FETCHED` scripts the page loads from its own
+      domain, names that host on its own (`_SUPABASE_HOST_MENTION_RE`). A third-party script does
+      not count.
+
+    The returned URL is rebuilt from the host that was checked, so a URL that two parsers could read
+    differently is never the one probed."""
+    try:
+        parts = urlsplit(override)
+        host, port = (parts.hostname or "").rstrip("."), parts.port
+    except ValueError:
+        return "", f"--supabase-url {override!r} is not a valid URL"
+    if parts.scheme != "https" or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", host):
+        return "", f"--supabase-url {override!r} must be an https:// URL with a plain host name"
+    checked = f"https://{host}" + (f":{port}" if port else "") + parts.path
+    page_host = _host(page_url)
+    if _on_page_domain(host, page_host):
+        return checked, ""
+    way_forward = _OVERRIDE_WAY_FORWARD.format(page=page_host)
+    if not _SUPABASE_HOST_RE.fullmatch(host):
+        return "", (
+            f"{host} is not on the page's domain ({page_host}) and is not a Supabase project host "
+            f"(<ref>.supabase.co), so owning the page does not prove you own it. {way_forward}"
+        )
+    text = _page_text(page_url, timeout, same_site_only=True)
+    if not text:
+        return "", f"could not read {page_url} to check that it uses {host}"
+    if any(m.group(1).lower() == host for m in _SUPABASE_HOST_MENTION_RE.finditer(text)):
+        return checked, ""
+    return "", (
+        f"{host} is not on the page's domain ({page_host}), and neither the page HTML nor up to "
+        f"{_MAX_SCRIPTS_FETCHED} same-site scripts it loads mention it, so owning the page does not "
+        f"prove you own that project. {way_forward}"
+    )
 
 
 def _get_json(url: str, anon_key: str, timeout: int) -> tuple[object | None, str]:

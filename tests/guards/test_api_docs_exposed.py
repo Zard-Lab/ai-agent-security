@@ -739,3 +739,33 @@ def test_existing_fastapi_rules_unchanged_by_schema_rule(tmp_path: Path) -> None
     assert [f.rule for f in _fa(tmp_path, "FastAPI()")] == [_RULE_BARE]
     assert [f.rule for f in _fa(tmp_path, "FastAPI(docs_url=None)")] == [_RULE_REDOC]
     assert _fa(tmp_path, "FastAPI(docs_url='/docs')") == []
+
+
+def test_schema_still_served_non_literal_values_are_silent(tmp_path: Path) -> None:
+    # #1246 round-2 L3: the wiki promises these stay silent; pin each one.
+    for value in ("'/a' + P", "f'/{P}/o.json'", "'/x'.strip()", "'/a' or None"):
+        ctor = f"FastAPI(docs_url=None, redoc_url=None, openapi_url={value})"
+        assert _fa(tmp_path, ctor) == [], ctor
+
+
+def test_schema_still_served_triple_quoted_path_is_silent_by_design(tmp_path: Path) -> None:
+    # #1246 round-2 L1: a triple-quoted literal stopped firing when only a single quoted string
+    # counted as a path. It is exotic and the miss is the safe direction, so it is pinned.
+    for ctor in (
+        'FastAPI(docs_url=None, redoc_url=None, openapi_url="""/openapi.json""")',
+        "FastAPI(docs_url=None, redoc_url=None, openapi_url='''/openapi.json''')",
+        'FastAPI(\n    docs_url=None,\n    redoc_url=None,\n    openapi_url="""\n/openapi.json\n""",\n)',
+    ):
+        assert _fa(tmp_path, ctor) == [], ctor
+
+
+def test_schema_still_served_literal_followed_by_several_comment_lines_still_fires(tmp_path: Path) -> None:
+    # #1246 round-2 L2: one comment line was allowed after the literal, two were not.
+    for ctor in (
+        "FastAPI(\n    docs_url=None,\n    redoc_url=None,\n    openapi_url='/x'  # a\n    # b\n)",
+        "FastAPI(\n    docs_url=None,\n    redoc_url=None,\n    openapi_url='/x',  # a\n    # b\n    # c\n)",
+    ):
+        assert [f.rule for f in _fa(tmp_path, ctor)] == [_RULE_SCHEMA], ctor
+    # FP-bait for the widening: comment lines do not turn a conditional into a literal.
+    ctor = "FastAPI(\n    docs_url=None,\n    redoc_url=None,\n    openapi_url='/x' if DEBUG else None  # a\n    # b\n)"
+    assert _fa(tmp_path, ctor) == []

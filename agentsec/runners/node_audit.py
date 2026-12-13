@@ -28,6 +28,30 @@ from .base import (
     npm_config_isolation,
 )
 
+# Keeps pnpm from loading the repo's `.pnpmfile.cjs` (#1221). The `--config.` form, because `pnpm audit`
+# rejects `--ignore-pnpmfile` as an unknown option (pnpm 9.15.9 and 10.11.0). npm gets nothing: it
+# does not read the key and warns about it. It also beats a repo `pnpm-workspace.yaml` that sets
+# `pnpmfile: evil.cjs` and/or `ignorePnpmfile: false` (measured, #1255 review: no marker on pnpm 9.15.9,
+# 10.11.0, 10.34.9, 11.29.0 and 12.28.0, where each of those files ran without the flag).
+PNPM_IGNORE_PNPMFILE_ARG = "--config.ignore-pnpmfile=true"
+# Keeps a repo's `"packageManager": "pnpm@X"` (or `devEngines.packageManager`) from choosing the pnpm
+# binary that runs: without these, pnpm downloads version X and runs the audit under it (#1255
+# review). Measured with a pin to a version that is not installed: pnpm 10.11.0 and 10.34.9 switch
+# unless `manage-package-manager-versions=false`; pnpm 11.29.0 and 12.28.0 switch even with that,
+# unless `pm-on-fail=ignore`. Each flag also beat the same key set to the opposite value in a repo
+# `.npmrc` or `pnpm-workspace.yaml` (10.x measured). pnpm 9.15.9 never switches and accepts both
+# keys silently (same 4 advisories, empty stderr), so both are always passed.
+PNPM_PIN_VERSION_ARGS = ("--config.manage-package-manager-versions=false", "--config.pm-on-fail=ignore")
+# The same pin through corepack: when `pnpm` on PATH is a corepack shim, corepack reads
+# `packageManager` itself, downloads that version and runs it before pnpm sees any flag. Measured
+# (corepack 0.37.0): `COREPACK_ENABLE_PROJECT_SPEC=0` makes it run its own known-good pnpm instead,
+# for a pin to a real version and to a missing one. `COREPACK_ENV_FILE=0` stops corepack loading the
+# repo's `.corepack.env`, which can set any `COREPACK_*` key the process environment leaves unset
+# (corepack 0.37.0 source, `loadEnvFileIfExists`); no hostile key was reproduced end to end, so that
+# one is defence in depth. Both reach npm calls too: corepack's npm shim (opt-in) reads the same
+# field; npm under corepack was not measured. The scanner environment allowlist already drops an
+# operator's own `COREPACK_*` variables, so these are set, never inherited.
+COREPACK_PIN_ENV = {"COREPACK_ENABLE_PROJECT_SPEC": "0", "COREPACK_ENV_FILE": "0"}
 # Joins the CVE-audit and signatures-audit JSON blobs in one invoke() return.
 _SEP = "\n\x1e\n"
 
@@ -59,6 +83,13 @@ class NodeAuditRunner(Runner):
     egress_dest = "npm registry"
     egress_sends = "your dependency tree"
     deterministic = False  # live: `npm audit` queries the registry advisory DB
+    # Declared, not inherited (#1231). Measured (#1221, pnpm 9.15.9 and 10.11.0): `pnpm audit` require()s
+    # the repo's `.pnpmfile.cjs` at config load, so its top-level code ran under this runner. The pnpm
+    # argv carries `PNPM_IGNORE_PNPMFILE_ARG`, which stopped it on both versions (and beat a repo
+    # `.npmrc` setting `ignore-pnpmfile=false` / `pnpmfile=...`). npm 11.19.0 ran neither a repo `.npmrc`
+    # `node-options` nor a `preaudit` script. A repo's `packageManager` pin no longer picks the pnpm
+    # binary either (`PNPM_PIN_VERSION_ARGS`, `COREPACK_PIN_ENV`; #1255 review).
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:
         return "frontend" in profile.features
@@ -70,10 +101,13 @@ class NodeAuditRunner(Runner):
         fe = root / profile.frontend_dir if profile.frontend_dir else root
         tool = self.binary_name(profile)
         with npm_config_isolation() as iso:
-            return self._audit(tool, fe, iso)
+            return self._audit(tool, fe, {**iso, **COREPACK_PIN_ENV})
 
     def _audit(self, tool: str, fe: Path, iso: dict[str, str]) -> str:
-        _, cve, _ = exec_capture_or_raise([tool, "audit", "--json", NPM_REGISTRY_ARG], cwd=fe, env_extra=iso)
+        args = [tool, "audit", "--json", NPM_REGISTRY_ARG]
+        if tool == "pnpm":
+            args += [PNPM_IGNORE_PNPMFILE_ARG, *PNPM_PIN_VERSION_ARGS]
+        _, cve, _ = exec_capture_or_raise(args, cwd=fe, env_extra=iso)
         if (why := _json_error(cve)) is not None:
             raise ScannerExecError(f"{tool} audit: {why}")
         parts = [cve or "{}"]

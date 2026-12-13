@@ -146,7 +146,6 @@ _GRANDFATHERED: dict[str, tuple[int, float]] = {
     # module-binder blank-line run: 1.33-1.34s worst-of-5 at n=160k on that Windows host -> 11.2x.
     "guards/test_rls_multiple_permissive_policies.py": (1, 35.5),
     "guards/test_rls_permissive_policy.py": (1, 35.6),
-    "guards/test_pg_anon_grant.py": (1, 46.8),
     "test_walk.py": (2, 44.5),
     "guards/test_pg_rls_no_policy.py": (1, 62.0),
     "guards/test_request_model_extra_forbid.py": (1, 239.9),

@@ -174,6 +174,22 @@ environment, so agentsec skips them unless you pass `--allow-repo-code` (or set
 under *Scanners skipped (they run the scanned repo's own code)* so the gap is never silent. Opt in only
 for repos whose authors you trust as much as yourself; a repo's own `.agentsec/config.json` cannot opt in.
 
+The two dependency auditors stay on by default because agentsec runs them so that they cannot execute
+repo code. Given a requirements file, pip-audit normally hands it to pip, and pip builds any sdist, local
+path or VCS requirement the file names, which runs that package's build code. agentsec instead gives
+pip-audit a copy holding only the file's exact `==` pins and runs it with `--disable-pip --no-deps`, so
+pip never runs. The cost is coverage: transitive dependencies are not resolved, and a line that is not an
+exact pin (`>=`, a URL, a local path, `-e`, `-r`) is not audited. The report's *Reduced coverage* line for
+pip-audit says so and counts the skipped lines per file, naming the first few. A requirements file set
+with no exact pin at all makes pip-audit report an error rather than a clean result. For pnpm repos,
+node-audit passes `--config.ignore-pnpmfile=true`, because `pnpm audit` otherwise loads the repo's
+`.pnpmfile.cjs` (or the file a repo `pnpm-workspace.yaml` names). It also stops the repo choosing which
+pnpm runs: a `"packageManager": "pnpm@X"` field otherwise makes pnpm 10 and later download version X
+and run the audit under it, so node-audit passes `--config.manage-package-manager-versions=false` and
+`--config.pm-on-fail=ignore`, and sets `COREPACK_ENABLE_PROJECT_SPEC=0` and `COREPACK_ENV_FILE=0` for a
+corepack-provided pnpm or npm. The audit then runs under the pnpm you installed, even when the repo pins
+another version.
+
 **Scanners see only part of your environment.** agentsec runs each external scanner with an allowlisted
 environment: `PATH`, `HOME`, temp and locale settings, proxy and CA-bundle variables, and the Windows
 system variables, plus a few named per scanner (scorecard's `GITHUB_TOKEN`/`GITHUB_AUTH_TOKEN`, pip-audit's
@@ -334,7 +350,7 @@ agentsec trifecta .
 
 ## 8. `coverage` — checklist score card
 
-The machine-readable security checklist (622 items, versioned + sha-stamped into every report) rendered as
+The machine-readable security checklist (623 items, versioned + sha-stamped into every report) rendered as
 a per-section score card for your detected stack, plus your remaining manual to-do list.
 
 ```bash

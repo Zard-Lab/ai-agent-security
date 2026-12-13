@@ -3,6 +3,13 @@ from __future__ import annotations
 import pytest
 
 from agentsec.guards.pg_anon_grant import PgAnonGrantGuard
+from tests._timing import (
+    NormalizedCostBudget,
+    assert_growth,
+    assert_normalized_cost,
+    calibration_seconds,
+    register_normalized,
+)
 from tests.guards._common import *  # noqa: F401,F403
 
 
@@ -99,22 +106,61 @@ def test_pg_anon_grant_table_grant_stays_high(tmp_path: Path) -> None:
     assert len(findings) == 1 and findings[0].severity == "high"
 
 
-def test_pg_anon_grant_hostile_sql_is_linear(tmp_path: Path) -> None:
-    # Regression (issue #419): `GRANT\s+.+\s+ON\s+.+\s+TO\s+…` backtracked quadratically on a
-    # hostile long GRANT line (two unbounded greedy runs), and the tempered SECURITY DEFINER
-    # scan re-checked a lookahead per char. Both are now ordered bounded searches. Actual
-    # ~0.1s; a quadratic form at this size takes minutes.
-    import time
-
-    (tmp_path / "a.sql").write_text("GRANT ALL ON t " * 20_000 + "\n", encoding="utf-8")  # no TO anon
-    (tmp_path / "b.sql").write_text(
-        "CREATE OR REPLACE FUNCTION f(x int) RETURNS void AS $$ SELECT 1 $$ LANGUAGE sql; " * 3_000,
-        encoding="utf-8",
+# Issue #419's property for this guard, as a growth class instead of a wall-clock ceiling (#1265).
+# The test used to end on `assert elapsed < 5.0`. Measured on an idle Linux box (2026-12-09) the
+# healthy scan of that input read 0.57-0.69s, so the ceiling had 8.6x headroom, under the 10x floor
+# before any Windows factor (the allowlist still recorded 46.8x), and the Windows CI host failed it
+# 14 times between 2026-11-03 and 2026-12-06 on healthy code. Worse, the ceiling did not catch the
+# bug it named: with the SECURITY DEFINER search unbounded (`_definer_fn_names` searching to
+# `len(sql)`, mutant M2) the old input read 4.85s, inside the 5.0s budget.
+#
+# Measured, healthy, sizes 2500/5000/10000/20000: ratios 1.97-2.04 per 2x step (linear), top
+# reading 0.51-0.52s. Mutant M2: ratios 3.0/3.4/3.6, read as quadratic. Mutant M1 (the old
+# `GRANT\s+.+\s+ON\s+.+\s+TO` regex) is cubic, 2.6s already at 400 repetitions, so it does not
+# finish the smallest size and fails on the per-test timeout, as the old ceiling also did.
+#
+# The growth ratio is blind to a constant-factor slowdown, so that direction gets its own check
+# (CLAUDE.md Rule 1): cost per repetition in calibration units, machine speed divided out.
+# Healthy 0.169-0.175 over 5 runs; mutant M2 1.57-1.59.
+_HOSTILE_COST = register_normalized(
+    NormalizedCostBudget(
+        name="pg-anon-grant/cost-per-hostile-repetition",
+        units_per_item=0.6,
+        measured=0.175,
+        regression=1.57,
+        why="constant-factor slowdown in the GRANT line or SECURITY DEFINER scan",
     )
-    start = time.monotonic()
-    findings = PgAnonGrantGuard().run(tmp_path, mkprofile(tmp_path, features={"supabase"}))
-    assert time.monotonic() - start < 5.0, "quadratic GRANT/DEFINER scan reintroduced"
-    assert findings == []
+)
+
+
+@pytest.mark.slow
+def test_pg_anon_grant_hostile_sql_is_linear(tmp_path: Path) -> None:
+    # Regression (issue #419): `GRANT\s+.+\s+ON\s+.+\s+TO\s+…` backtracked on a hostile long
+    # GRANT line (two unbounded greedy runs), and the SECURITY DEFINER scan searched to EOF from
+    # every `CREATE FUNCTION`. Both are now ordered, bounded searches. Both hostile shapes grow
+    # with n, so either one going superlinear bends the total.
+    sizes = [2500, 5000, 10000, 20000]
+    roots: dict[int, Path] = {}
+    for n in sizes:
+        root = tmp_path / f"n{n}"
+        root.mkdir()
+        (root / "a.sql").write_text("GRANT ALL ON t " * n + "\n", encoding="utf-8")  # no TO anon
+        (root / "b.sql").write_text(
+            "CREATE OR REPLACE FUNCTION f(x int) RETURNS void AS $$ SELECT 1 $$ LANGUAGE sql; "
+            * (n * 3 // 20),
+            encoding="utf-8",
+        )
+        roots[n] = root
+    guard = PgAnonGrantGuard()
+    findings: dict[int, int] = {}
+
+    def scan(n: int) -> None:
+        findings[n] = len(guard.run(roots[n], mkprofile(roots[n], features={"supabase"})))
+
+    calibration = calibration_seconds()
+    elapsed = assert_growth(scan, sizes, expected="linear")
+    assert findings[sizes[-1]] == 0, "no GRANT here reaches anon, and no function is SECURITY DEFINER"
+    assert_normalized_cost(elapsed[-1], sizes[-1], _HOSTILE_COST, calibration=calibration)
 
 
 def test_pg_anon_grant_pragma_quoted_in_a_literal_does_not_suppress(tmp_path: Path) -> None:

@@ -1,0 +1,9 @@
+services:
+  api:
+    build: ./backend
+    ports:
+      - "127.0.0.1:8000:8000"
+  # blast radius: a privileged container can take over the host
+  worker:
+    image: alpine:3.20
+    privileged: true

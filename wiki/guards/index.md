@@ -96,11 +96,11 @@
 * [ci-image-build-no-sbom-provenance](ci-image-build-no-sbom-provenance.md) - Container image build/push with no SBOM or provenance/signing step.
 * [ci-secret-env-unscoped](ci-secret-env-unscoped.md) - GitHub Actions secret used without an environment scope.
 * [claude-code-compromise](claude-code-compromise.md) - AI coding assistant configuration contains code execution or steganographic exfiltration.
-* [claude-hook-rce](claude-hook-rce.md) - A Claude Code hook command interpolates a shell variable with no quoting, or is defined in the personal settings.local.json rather than the reviewed settings.json.
+* [claude-hook-rce](claude-hook-rce.md) - A Claude Code hook command interpolates a shell variable with no quoting, downloads code and runs it, or is defined in the personal settings.local.json rather than the reviewed settings.json.
 * [claude-routines-security](claude-routines-security.md) - A Claude Code Routine grants an over-broad permission, an unstable schedule, or no audit log.
 * [cleartext-secret-storage](cleartext-secret-storage.md) - Secret written to a cleartext sink (cookie or plaintext file).
 * [client-side-auth-decision](client-side-auth-decision.md) - Authentication decision made in client-side JavaScript.
-* [client-side-secret-literal](client-side-secret-literal.md) - Hardcoded provider API-key / secret literal in client-side JavaScript.
+* [client-side-secret-literal](client-side-secret-literal.md) - Hardcoded provider API-key / secret literal in client-side JavaScript, secrets shipped in a runtime config served to the browser, and provider keys committed inside a build bundle.
 * [client-supplied-approver-identity](client-supplied-approver-identity.md) - An approve, reject or request-revision route records an approver identity taken from the request body instead of the authenticated user.
 * [cloud-metadata-endpoint-literal](cloud-metadata-endpoint-literal.md) - Literal reference to a cloud instance-metadata endpoint.
 * [cloudfront-viewer-protocol-allow-all](cloudfront-viewer-protocol-allow-all.md) - CloudFront cache behavior allows plain-HTTP viewer connections.
@@ -111,7 +111,7 @@
 * [compose-connection-string-credential](compose-connection-string-credential.md) - Docker-compose env value with an inline connection-string credential.
 * [compose-credential-env-literal](compose-credential-env-literal.md) - Docker-compose credential-shaped env key with a literal value.
 * [compose-dangerous-host-device](compose-dangerous-host-device.md) - Docker-compose passes a dangerous host device (block device, /dev) into a container.
-* [compose-db-port-exposed](compose-db-port-exposed.md) - Datastore or admin/broker port published to the host in docker-compose.
+* [compose-db-port-exposed](compose-db-port-exposed.md) - Datastore, admin/broker, Docker API, vector-database or Ray dashboard port published to the host in docker-compose.
 * [compose-dns-bypass](compose-dns-bypass.md) - docker-compose service bypasses the DNS-egress-allowlist resolver.
 * [compose-image-digest-missing](compose-image-digest-missing.md) - Docker-compose service image pinned to a tag but not a digest.
 * [compose-logging-disabled](compose-logging-disabled.md) - Docker-compose service with logging driver explicitly disabled.
@@ -526,6 +526,7 @@
 * [unsafe-deserialization](unsafe-deserialization.md) - No unsafe deserialization of untrusted data.
 * [untrusted-manifest-name-path-join](untrusted-manifest-name-path-join.md) - Manifest or frontmatter name joined into a path that is deleted, copied or written.
 * [untrusted-package-install-source](untrusted-package-install-source.md) - No package installed directly from a URL/git ref instead of the registry.
+* [updater-integrity-disabled](updater-integrity-disabled.md) - A desktop app's auto-updater is configured to accept an update it cannot verify, unsigned or over plain HTTP.
 * [upload-no-size-limit](upload-no-size-limit.md) - UploadFile route without a file size limit (memory-exhaustion DoS).
 * [upstream-response-unvalidated](upstream-response-unvalidated.md) - Upstream API response used without schema validation.
 * [vite-client-secret](vite-client-secret.md) - VITE_-prefixed secret exposed in client bundle.

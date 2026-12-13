@@ -1,7 +1,7 @@
 ---
 type: Guard
 title: "client-side-secret-literal"
-description: "Hardcoded provider API-key / secret literal in client-side JavaScript."
+description: "Hardcoded provider API-key / secret literal in client-side JavaScript, secrets shipped in a runtime config served to the browser, and provider keys committed inside a build bundle."
 timestamp: "2026-11-04T00:00:00Z"
 guard_id: "client-side-secret-literal"
 checklist_section: ["6a"]
@@ -102,6 +102,127 @@ route) that holds the key server-side; the client calls that endpoint, never the
    a silent skip cannot be distinguished from "no Google key here", and an allowlist is exactly the
    judgment a reader should be able to audit. `info` sits below the default `--fail-on high` gate.
    Both rules carry `path:line:col` (the column keeps two keys on one line at distinct fingerprints).
+
+## Runtime config served to the browser (2026-12-08)
+
+A static front end often reads deploy-time settings from a runtime config script instead of
+rebuilding per environment: `public/env.js` setting `window.__ENV__`, an inline `<script>` in
+`index.html`, or a template such as `env.js.template` that an entrypoint fills with `envsubst`.
+Everything in that file is served to every visitor. Reported attack chains start here: the attacker
+reads the runtime config before anything else, because it names the backend hosts and sometimes hands
+over a credential outright. The provider-prefix rule already reads these files, but most secrets in
+them have no provider prefix (a JWT signing secret, a database password, a service-role key), so two
+rules were added on the same guard.
+
+**`runtime-config-secret-key`** reads the config objects a browser loads:
+
+- an object literal assigned to a `window`/`self`/`globalThis` global, in any JS file or inline
+  `<script>`, also through `Object.freeze(`, and the one-key form `window.env.X = "..."`;
+- the top-level object (`const config = {`, `export default {`) of a config script by name
+  (`env.js`, `env-config.js`, `runtime-config.js`, `config.js`, `settings.js` and their
+  `.template`/`.tmpl` forms) under a served folder (`public/`, `static/`, `www/`, `wwwroot/`).
+
+A key fires when its name is secret-shaped (`secret`, `password`, `private_key`, `service_role`,
+`signing_key`, `api_token`/`auth_token`/`access_token`, `access_key` but not `access_key_id`, a
+`DATABASE_URL`/connection string). The
+value decides the severity:
+
+| value | result |
+|---|---|
+| a literal with a digit or a symbol, or 20+ letters, no whitespace, 8+ chars | **high** |
+| a placeholder (`${VAR}`, `$VAR`, `{{VAR}}`, `%VAR%`, `__VAR__`, `<VAR>`), an obvious dummy (`changeme`, `xxx`, `your-...`), or `process.env.X` / `import.meta.env.X` | **medium**: the slot ships the secret once a deploy step or the bundler fills it |
+| a `DATABASE_URL` without `user:pass@` | silent |
+| empty, prose, shorter than 8, or a letters-only word under 20 chars (`password: "Passwort"` in an i18n table) | silent |
+| a token public by design: a Mapbox public token `pk.eyJ...` (its secret twin `sk.` still fires), a Stripe/Clerk publishable `pk_live_`/`pk_test_` | silent |
+| an identifier-shaped value (`access_token`, `password-field`, `app.access_token.v1`, `enabled-true-1`) under a name the secret word does NOT end (`ACCESS_TOKEN_KEY`, `REFRESH_TOKEN_STORAGE_KEY`, `passwordInputType`, `SECRET_SANTA`) | silent: a localStorage key name, an input type or a flag |
+
+Names that carry a secret-shaped word but are public or describe the secret stay silent:
+`publishable`, `anon`, `public`, `site_key`, `client_id`, and names ending in `url`, `path`,
+`length`, `min`/`max`, `label`, `placeholder`, `message` and similar (`passwordResetUrl`,
+`passwordMinLength`).
+
+**The identifier-shaped exemption is name-gated on purpose (#1261 review, M1).** An identifier
+value is two or more words joined by `_`, `-`, `.` or `:`, the first letters-only and the rest
+letters-only or a tail of at most two characters (`v1`, `2`). It is silent only when the secret word
+is not the END of the name (a trailing `key` is allowed after `secret`/`password`/`service_role`, so
+`JWT_SECRET_KEY` and `SERVICE_ROLE_KEY` count as ending in it). So `DB_PASSWORD: "my-db-pass-01"`
+and `JWT_SECRET: "canary-signing-secret-0123"` still fire HIGH, and so does a random value under a
+storage-key name (`ACCESS_TOKEN_KEY: "9f86d081884c7d65f2a0"`). The cost is a weak, word-shaped secret
+under a qualified name (`JWT_SECRET_PROD: "my-super-secret"`), which is now silent; see Known
+bypasses.
+
+**`runtime-config-env-dump`** (medium) reads Dockerfiles and entrypoint scripts (`*.sh`,
+`docker-entrypoint*`, `entrypoint*`) for a step that writes the **whole** environment into a served
+file: `printenv`/`env`/`export -p` piped or redirected, `jq -n env`, or `JSON.stringify(process.env)`,
+landing in a `.js` file, or a `.json` file on a served path (`html`, `public`, `static`, `www`, `dist`,
+`build`, `assets`). Every secret the web container holds then becomes public. Each `&&`/`;` command is
+read on its own, outside quotes, `$( )` and a `( )` subshell, so `echo "x = $(jq -n env);" > env.js`
+and `(printenv; echo) > env.js` are each one command; a subshell whose dump has its own redirect
+(`(printenv > /tmp/debug.txt; echo) > env.js`) does not pair with the outer target. A
+`writeFileSync("/app/public/env.js", JSON.stringify(process.env))` pairs its target with the dump
+even though the path comes first, but only inside that one call (no `)` or `;` between them).
+
+An allowlist filter **between the dump and the file** (`printenv | grep '^VITE_'`, `sed -n`,
+`awk '/^PREFIX/'`, `awk -F= '/^PREFIX/'`, `awk -F= '$1 ~ /^PREFIX/'`) is the documented safe shape and
+stays silent, and so does a names-only `cut -d= -f1` (no values). `grep -v` is a denylist and still
+fires; `cut -d= -f2` keeps the values and still fires; and a filter AFTER the file
+(`env | tee /usr/share/nginx/html/env.js | grep VITE`) does not help, because `tee` has already written
+everything, so it fires too (#1261 review, M3).
+
+**Unfiltered `envsubst` is deliberately not flagged.** `envsubst < env.js.template > env.js` only
+fills the variables the template names, so it is not a dump. What leaks is a secret-named slot in the
+template, and `runtime-config-secret-key` reads the template.
+
+Both new rules skip test, fixture and example paths outright (a placeholder config there is expected),
+and honour the same file-scoped pragma: `// security: allow-client-side-secret` in JS,
+`# security: allow-client-side-secret` in a shell script or Dockerfile, or the raw text in an HTML
+comment.
+
+**Cost is linear in the file (#1261 review, M2).** An object's span is read once: an open nested in
+a span already read, or any open after an unbalanced one (whose span runs to the end of the text), is
+skipped, because its pairs were read with the enclosing span. Before that, 2000 repeated unbalanced
+`window.x = {` lines took 7.9s. Inline `<script>` bodies are found by a find loop that stops at the
+first unclosed tag, not by a lazy regex that retried from every unclosed `<script>` (8000 took 12s),
+and a hit's line is a bisect into line starts built once per file, not a per-hit `count`.
+
+**Real-world check (2026-12-08).** Run over 31 public files found by code search (runtime config
+scripts, inline `window.__ENV__` pages, and 16 frontend entrypoint scripts): 5 findings, all real. A
+media-server secret and a hardcoded admin password as literals (high), and three `{{PASSWORD}}`-style
+slots a server fills into the page (medium). The search also surfaced an `AccessKey` the first name
+list missed, now added. No entrypoint fired: 14 of the 16 filter to a public prefix or read one named
+variable at a time, and the other two dump in two steps (`printenv > .env`, then a loop that copies
+`.env` into `env-config.js`), which is the known gap below. One of those two filters inside the loop
+and is safe, which is why a two-step heuristic was not added.
+
+## Committed build bundles (2026-12-09)
+
+The shared walker never enters `dist/` or `build/`, so the source rules cannot see a key that only
+survives in the generated bundle: the source was cleaned and the old build was not, or the key came
+from a build-time variable. `client-side-secret-literal/provider-key-in-committed-bundle` (high) reads
+the `.js`, `.mjs` and `.cjs` files of a build folder that no `.gitignore` covers, with the same bounded
+folder look the committed-source-map rule in `vite_sourcemap_prod` uses (folders at the root or up to two
+levels down, 2000 files per folder).
+
+- **Bounds.** The first 2 MiB of each file is read (a minified bundle is often one long line), at most
+  ten findings per build folder, one per provider per file. The finding's location is the line and
+  column of the key in the bundle.
+- **Skipped on purpose.** Google `AIza` keys (a Firebase web key or Maps browser key is public by design,
+  and the source rule's context check cannot run on minified code), and any match containing `EXAMPLE`
+  (the documented AWS sample key, which many SDK bundles carry).
+- **A gitignored folder or file is not read**, even when it was committed before the ignore rule
+  was added: an ignore entry does not untrack a file. Run gitleaks on the history for that case.
+- **Pragma and paths.** `// security: allow-client-side-secret` inside a bundle silences that file. A
+  bundle under a test, fixture or example path is downgraded to medium, not dropped.
+- **Never a clean-looking cut.** `committed-bundle-scan-truncated` (info) is added when the folder
+  listing, the per-folder file cap, the 2 MiB read, the finding cap, an unreadable file or a folder
+  that could not be listed stopped the look, and it names the folder and the reason.
+
+**Real-world check (2026-12-09).** Run over 7 public repos that commit build output (628, 32, 11, 9, 9, 8
+and 2 bundle files, three.js and a 600-file date library among them): one finding, a real-shaped AWS
+access key id (`AKIA…`, not the documented sample) assigned to a variable in a committed S3 helper; the
+other six were silent. The first version took 35s on the 600-file folder because it stripped comments
+for the pragma check on every file; the pragma and `.gitignore` questions are now asked only for a
+file that has a candidate key (2.4s), which leaves a pragma in force for every file that could report.
 
 ## When NOT to flag
 
@@ -259,16 +380,61 @@ escape hatch if it ever fires on a real JWT.
 | `test_issue_1082_ts_only_documented_aws_placeholder_is_an_accepted_high` | the AWS documentation key in a TS-only `.d.ts` fires HIGH (accepted, see "When NOT to flag"), and the pragma silences it |
 | `test_issue_1082_checklist_applies_when_matches_the_guard` | the checklist item's `applies_when` agrees with `applies()` |
 | `test_issue_1082_real_pipeline_ts_backend_gates_regardless_of_a_stray_js_file` | real detect → select → run: an Express+TS repo gates HIGH at the same locations with or without an `eslint.config.js`; the stray `.js` adds `javascript` and so switches the wording back to the client text, which the test pins |
+| `test_runtime_config_window_global_secret_literal_fires_high` | a secret-named literal in `window.__ENV__` fires high at its own line and column |
+| `test_runtime_config_bracket_global_and_any_js_path_fire` | `window['_env_'] = {...}` fires outside a served folder too |
+| `test_runtime_config_served_named_script_top_level_object_fires` | `public/config.js` with a plain `const config = {...}` fires |
+| `test_runtime_config_plain_object_outside_served_config_is_silent` | FP-bait: the same object in ordinary source, or a `config.js` outside a served folder |
+| `test_runtime_config_placeholder_and_bundler_env_fire_medium` | `${VAR}` in `env.js.template` and `process.env.X` fire medium |
+| `test_runtime_config_public_and_about_secret_names_are_silent` | FP-bait: anon/publishable names, reset URL, min length, prose, label, URLs without credentials, empty value |
+| `test_runtime_config_db_url_with_credentials_fires` | a `DATABASE_URL` with `user:pass@` fires |
+| `test_runtime_config_inline_script_in_html_fires_with_real_line` | an inline `<script>` in `index.html` fires at the file's real line |
+| `test_runtime_config_key_inside_a_string_value_is_silent` / `test_runtime_config_commented_out_pair_is_silent` | a key-shaped run inside a string, or a commented-out pair, does not fire |
+| `test_runtime_config_pragma_and_test_path_silence` / `test_runtime_config_pragma_inside_a_string_does_not_silence` | the pragma silences only as a comment; a fixture path is skipped |
+| `test_runtime_config_freeze_and_member_assignment_fire` | `Object.freeze({...})` and `window.env.X = "..."` fire; a `==` comparison does not |
+| `test_runtime_config_translation_words_are_silent` | FP-bait: an i18n table with `password: "Passwort"` |
+| `test_env_dump_printenv_into_served_js_fires` | `printenv \| sed ... > /usr/share/nginx/html/env.js` fires medium |
+| `test_env_dump_jq_inside_quotes_and_dockerfile_exec_form_fire` | `$(jq -n env)` inside quotes, and an exec-form `CMD` writing `config.json` |
+| `test_env_dump_denylist_filter_still_fires` | `grep -v` is a denylist and still fires |
+| `test_env_dump_safe_shapes_are_silent` | FP-bait: allowlist `grep`, `envsubst`, a dump to `/tmp`, a commented dump, `env VAR=x cmd` |
+| `test_runtime_config_access_key_fires_but_access_key_id_is_silent` | an `AccessKey` fires; `AWS_ACCESS_KEY_ID` (an id, not a secret) does not |
+| `test_env_dump_pragma_silences` / `test_env_dump_continuation_line_is_joined` | the `#` pragma; a backslash-continued `RUN` reports its first line |
+| `test_runtime_config_storage_key_names_and_public_tokens_are_silent` | FP-bait (#1261 M1): `ACCESS_TOKEN_KEY: "access_token"`, an input type, a `SECRET_SANTA` flag, Mapbox `pk.eyJ...`, a `pk_live_` key |
+| `test_runtime_config_real_secrets_in_the_storage_key_shape_still_fire` | the traded direction: real values under the same names, `DB_PASSWORD: "my-db-pass-01"`, a random value under `ACCESS_TOKEN_KEY`, Mapbox `sk.` all fire high |
+| `test_runtime_config_unterminated_input_is_linear` | #1261 M2: repeated unbalanced `window.x = {` and unclosed `<script>` scale linearly (`assert_growth`) |
+| `test_runtime_config_nested_and_unbalanced_objects_still_report_every_secret` / `test_runtime_config_many_hits_report_correct_lines` | the skip of already-read spans drops no pair; the line-start bisect reports the same line and column |
+| `test_env_dump_review_shapes_now_fire` / `test_env_dump_review_safe_shapes_stay_silent` | #1261 M3, both directions: `export -p`, `writeFileSync` before the dump, a subshell, `tee` before a grep fire; `awk -F=` allowlists, names-only `cut`, an unrelated `console.log` of the env stay silent |
+| `test_provider_literal_and_secret_named_key_report_each_rule_once` | #1261 L3: a provider literal and a secret-named key on one line report under their own rule ids and columns, also when the literal is the key's value |
+| `test_bundle_key_in_committed_dist_fires_high_with_line_and_column` | a key in `dist/` fires high at the bundle's own line and column |
+| `test_bundle_in_build_folder_one_level_down_and_mjs_cjs_fire` | `web/build/...` and `.mjs`/`.cjs` files are read |
+| `test_bundle_gitignored_folder_or_file_is_silent` / `test_bundle_gitignored_file_next_to_a_committed_one_only_reports_the_committed` | an ignored folder or file is not read; its committed neighbour still fires |
+| `test_bundle_google_key_and_documented_aws_example_stay_silent` | FP-bait: a Firebase web key and the AWS sample key in a bundle stay silent |
+| `test_bundle_pragma_in_the_bundle_silences_it` / `test_bundle_fixture_path_is_downgraded_not_dropped` | the pragma silences; a fixture path is medium, not dropped |
+| `test_bundle_only_the_bundle_look_reads_dist` | the source rule still never walks `dist/`, so the key is reported once |
+| `test_bundle_one_finding_per_provider_per_file_and_distinct_fingerprints` | one per provider per file, with distinct fingerprints |
+| `test_bundle_per_folder_cap_is_disclosed_not_silent` | past ten findings the info truncation note appears |
+| `test_bundle_finding_cap_stops_the_per_file_comment_strip` | once the cap is full no later file pays the pragma check |
+| `test_bundle_unreadable_file_keeps_every_other_finding` | one unreadable bundle is disclosed and costs no other finding |
+| `test_bundle_unlistable_subfolder_is_disclosed` / `test_bundle_unlistable_build_folder_is_disclosed` | a build folder or sub-folder that cannot be listed is named in the note, and the readable rest still reports |
+| `test_bundle_oversized_file_is_disclosed` / `test_bundle_file_count_cap_is_disclosed` | the 2 MiB read and the per-folder file cap each appear in the note |
+| `test_bundle_pragma_in_a_string_or_a_sibling_file_does_not_silence` | a quoted pragma, or one in another bundle, silences nothing |
+| `test_bundle_gitignore_negation_still_fires` | `dist/*` with `!dist/a.js` leaves the re-included bundle in scope |
+| `test_bundle_clean_build_folder_reports_nothing` / `test_bundle_deeper_than_two_levels_is_not_read` | a clean folder is silent; a build folder three levels down is a pinned known gap |
 
 ## Canary — both directions are planted
 
-`canary.py` plants **three** violations for this guard and `EXPECTED_RULES` lists **all three** rules:
+The guard plants **six** violations and `expects` lists **all six** rules. The first three:
 
 | plant | rule | severity |
 |---|---|---|
 | `components/api_client.js` — an OpenAI `sk-proj-` literal | `hardcoded-api-key-literal` | HIGH |
 | `components/firebase_config.js` — a Firebase web `apiKey` with `authDomain`/`projectId` siblings in the same object literal | `public-browser-key` | `info` |
 | `components/gcp_server_key.js` — an `AIza…` server key beside a real Firebase config | `google-key-not-public` | HIGH |
+
+The runtime-config rules add two more: `public/runtime-config.js` (a `window.__RUNTIME_CONFIG__`
+with a prefix-free `JWT_SECRET` literal, so only `runtime-config-secret-key` can see it) and
+`frontend-docker-entrypoint.sh` (`printenv | sed ... > /usr/share/nginx/html/env.js`, for
+`runtime-config-env-dump`). The sixth is `dist/assets/index-canary.js` (an `sk-ant-` literal in a
+committed bundle), which only the bounded bundle look can see.
 
 Both regressions this guard has shipped were a **silent flip between downgrading and not**, which a
 one-rule canary cannot see. Two rules were not enough either, and the reason is worth recording because
@@ -306,17 +472,33 @@ exactly the H2/F4 shape.
 
 A non-listed / internal token shape is not matched (use `gitleaks` for entropy coverage). Splitting the
 literal (`"sk-proj-" + rest`) or base64/hex-encoding it evades a prefix match. A key read from a fetched
-config at runtime is not a source literal. Minified/bundled JS under `dist/` is not scanned.
+config at runtime is not a source literal. A bundle under `dist/` or `build/` is read only by the committed-bundle rule, which skips `AIza` keys and a build folder deeper than two levels.
+
+For the runtime-config rules: a config object built in steps other than the one-key member form
+(`Object.assign(window, {...})`, a spread, a computed key), a value split across lines or
+concatenated, a secret-named key spelled outside the name list (`JWT_SIGN`, and a bare
+`GITHUB_TOKEN`/`SESSION_TOKEN`: only the api/auth/access/refresh/bearer token names are listed,
+because a per-session `csrfToken` in a server-rendered window global is by design), a letters-only
+secret under 20 characters, and an identifier-shaped weak secret under a name the secret word does not
+end (`JWT_SECRET_PROD: "my-super-secret"`) are not seen. For the dump rule: an environment loop spread
+over several lines (`env | while read ...` with the redirect on a later line, or `printenv > .env`
+followed by a loop that copies `.env` into the served file), `cat .env > public/env.js`, a dump
+written by a build script in another language (or a `.js` script file run by `node`, which this rule
+does not read), a `writeFileSync` whose path is not a string literal (`path.join(dir, "env.js")`),
+a dump whose own stderr redirect comes first (`printenv 2>/dev/null > env.js`), and a stdout dump
+through `set` or `declare -px` are not seen.
 
 ## What this guard does NOT prove
 
 Silence does not mean the client holds no secrets — only that no *listed-provider* literal appears in
 scanned source. It performs no entropy analysis (a random-looking custom token is invisible), does not
-resolve concatenated/encoded values, and says nothing about a secret injected at build time or served in
-a runtime config. Pair with `gitleaks` (entropy + git history) and `vite-client-secret` (`.env`) for
+resolve concatenated/encoded values, and says nothing about a secret injected at build time. For a
+runtime config it reads the shapes listed above, not every way a page can load settings. Pair with `gitleaks` (entropy + git history) and `vite-client-secret` (`.env`) for
 fuller coverage.
 
 # Citations
 
 [1] agentsec checklist item `6a-no-provider-key-literal-in-client-js` (§6a)
 [2] OWASP:A02
+[3] Create React App, "Adding Custom Environment Variables": anything in the client build is public — https://create-react-app.dev/docs/adding-custom-environment-variables/
+[4] GNU gettext, `envsubst` invocation: substitutes only the variables named in SHELL-FORMAT when it is given — https://www.gnu.org/software/gettext/manual/html_node/envsubst-Invocation.html

@@ -571,6 +571,47 @@ def _collect(
                 out.append(e)
 
 
+def is_gitignored(root: Path, path: Path, *, is_dir: bool = False) -> bool:
+    """Whether `path` (a file under `root`) is excluded by the `.gitignore` files in force.
+
+    The same verdict `walk_files` reaches while walking, for a caller that reaches into a
+    directory the walker never enters (a `dist/` or `build/` folder). Every directory on the way
+    down is checked as well as the file, because an ignored folder hides what is inside it. A path
+    outside `root` is reported as not ignored. Reads at most one `.gitignore` per directory level,
+    through the same size and rule caps as the walk.
+
+    `is_dir=True` asks about `path` itself as a DIRECTORY, so a dir-only rule (`dist/`) applies to
+    it and a `.gitignore` inside it is not read (its rules govern the folder's contents, not the
+    folder). True then means git never descends into the folder, and since git cannot re-include a
+    file inside an excluded directory, every file under it is ignored too. False does NOT
+    mean every file under it is kept: `dist/*.map` leaves `dist` itself unignored, so ask per file."""
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        return False
+    matchers: list[tuple[str, GitignoreMatcher]] = []
+    current = root
+    rel_so_far = ""
+    for i, name in enumerate(parts):
+        gi = current / ".gitignore"
+        if gi.is_file():
+            text, oversize = _read_gitignore(gi)
+            m = GitignoreMatcher.from_text(text)
+            _record_notice(f"{rel_so_far}/.gitignore" if rel_so_far else ".gitignore", oversize or m.dropped)
+            if m:
+                matchers.append((rel_so_far, m))
+        child_rel = f"{rel_so_far}/{name}" if rel_so_far else name
+        part_is_dir = is_dir or i < len(parts) - 1
+        ignored, tripped = _ignored(child_rel, part_is_dir, matchers)
+        if tripped:
+            _record_budget_trip(matchers)
+        if ignored:
+            return True
+        current = current / name
+        rel_so_far = child_rel
+    return False
+
+
 def walk_files(
     start: Path,
     *,

@@ -172,6 +172,21 @@
       "name": "Dev-server WebSocket `fetchModule` RPC does not enforce the `server.fs` allow-list — a `vite:invoke` call with a `file://` path reads any file on the host when the dev server is network-exposed (--host / server.host) with WebSocket enabled"
     },
     {
+      "package": "vite",
+      "ecosystem": "npm",
+      "fixed_in": [
+        "6.4.6",
+        "7.3.8",
+        "8.1.7",
+        "8.2.5",
+        "8.3.7"
+      ],
+      "affected_from": "4.0.0",
+      "cve": "CVE-2026-140097",
+      "severity": "critical",
+      "name": "Dev-server RCE (GHSA-p4f5-76q4-ffq7): the `__vite-browser-external:` and `__vite-optional-peer-dep:` virtual modules embed the URL-derived module id unescaped, so one HTTP request injects code that pulls any host file past the `server.fs` allow-list and runs on the server through the `eval` Vite uses for `new Worker` / `import.meta.glob`. Only a dev server exposed to the network (--host / server.host). A separate entry from CVE-2026-39363 above: the fixed-in sets differ per line, and 8.0.x has no patch of its own (8.1.7 fixes it)"
+    },
+    {
       "package": "@cyanheads/git-mcp-server",
       "ecosystem": "npm",
       "fixed_in": [

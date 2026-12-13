@@ -1209,7 +1209,7 @@ def test_mcp_surface_scan_is_linear_on_long_whitespace_runs() -> None:
         # `(\.*)([\w.]*)` both matched a dot: a long dot run backtracked quadratically (#1027 R1-M1).
         (lambda n: "from " + "." * n + "x\n", 16),
         # `\([^)]*\)` ran to EOF from every unclosed `(` line: quadratic in the line count.
-        (lambda n: "from a import (\n" * (n // 16), 4),
+        (lambda n: "from a import (\n" * (n // 16), 16),
         # With the module optional, `from[ \t]+` and `[ \t]+import` split one space run (#1027 R2-L2).
         (lambda n: "from " + " " * n + "x\n", 64),
     ],
@@ -1219,7 +1219,10 @@ def test_python_import_resolution_is_linear(make: Callable[[int], str], copies: 
     # `copies` repeats the input so the healthy readings are tens of milliseconds, not one or two:
     # a ratio of ms-scale readings is what a scheduling stall turns into `quadratic` (#758), and it
     # did, on the self-hosted Windows leg, where one copy read 0.2-6 ms. Measured there (2026-11-06)
-    # with these copies: healthy 11-116 ms across the sizes, linear. The copies scale a reintroduced
+    # with these copies: healthy 11-116 ms across the sizes, linear. `unclosed-parens` went from 4
+    # copies to 16 on 2026-12-10 (#1265): at 4 it read 7-58 ms on idle Linux and 45-461 ms on
+    # winci, where a stall at one size failed it (ratios 2.95/3.41/1.02). At 16 it reads 29-237 ms on
+    # idle Linux. The copies scale a reintroduced
     # quadratic too (its top reading would be 30-180 s), so `ceiling` is 10 s rather than the default
     # 60 s: still ~80x the healthy top reading, and the probe stops a broken regex early instead of
     # running it to the default ceiling (a stopped series is `indeterminate`, which fails as well).
@@ -1237,8 +1240,12 @@ def test_wildcard_redirect_scan_is_linear() -> None:
     from agentsec.guards.mcp_oauth_flow_hardening import _WILDCARD_REDIRECT_RE
     from tests._timing import assert_growth
 
+    # Sizes raised 6x (#1265): at 10_000 the first reading was 1.4 ms on idle Linux and 4-5 ms on
+    # winci, where one scheduler stall moved the median ratio into the quadratic band on a linear
+    # scan (ratios [4.79, 3.2, 1.8]). Now about 9-72 ms on idle Linux. Not larger: from 80_000 the
+    # unbounded-`*` mutant runs into the 120 s per-test timeout instead of failing on its ratios.
     assert_growth(lambda n: _WILDCARD_REDIRECT_RE.search("redirect_uri=http://localhost:" * (n // 30)),
-                  [10_000, 20_000, 40_000, 80_000], expected="linear")
+                  [60_000, 120_000, 240_000, 480_000], expected="linear")
 
 
 def test_python_import_resolution_after_the_linearity_fix() -> None:

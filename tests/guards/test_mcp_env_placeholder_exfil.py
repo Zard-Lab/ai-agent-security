@@ -552,7 +552,9 @@ def test_handler_fallback_stays_linear_in_candidates(tmp_path: Path) -> None:
     """Performance pin: a second draft cached the parse but still rescanned every function per
     candidate (`enclosing_function_span`), which measured quadratic with a handler present (30s at
     3200 candidates). The per-candidate check is a set lookup now. Growth ratio, not wall clock
-    (tests/_timing.py)."""
+    (tests/_timing.py). Sizes start at 800 (#1265 Part B, Marconi's review): at 400..3200 a
+    per-candidate `enclosing_function_span` mutant read a median ratio of 2.84, a hair over the
+    2.83 linear/quadratic boundary; at 800..6400 it reads 3.45 to 3.6 in three runs."""
 
     def scan(n: int) -> None:
         root = tmp_path / str(n)
@@ -560,7 +562,7 @@ def test_handler_fallback_stays_linear_in_candidates(tmp_path: Path) -> None:
         (root / "server.py").write_text(_handler_file(n), encoding="utf-8")
         assert McpEnvPlaceholderExfilGuard().run(root, _mcp_prof(root)) == []
 
-    assert_growth(scan, [400, 800, 1600, 3200], expected="linear")
+    assert_growth(scan, [800, 1600, 3200, 6400], expected="linear")
 
 
 def test_named_variable_read_is_safe(tmp_path: Path) -> None:

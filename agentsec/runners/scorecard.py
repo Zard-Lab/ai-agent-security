@@ -106,6 +106,9 @@ class ScorecardRunner(Runner):
     egress_dest = "GitHub API (api.github.com) + deps.dev + OSV"
     egress_sends = "the repo identifier (owner/repo) + your GITHUB_AUTH_TOKEN; reads repo metadata, no source code"
     deterministic = False  # scores drift with upstream repo metadata + the OSV DB
+    # Declared, not inherited (#1231): scorecard queries the GitHub API; from the repo it reads only
+    # `.git/config` text.
+    executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:  # noqa: ARG002
         return True  # real gating (GitHub remote + token) happens in invoke()

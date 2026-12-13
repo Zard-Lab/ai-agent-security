@@ -2,10 +2,21 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from agentsec.audit import audit
 from agentsec.findings import is_historical
 from agentsec.guards.supabase_vault_plaintext_leak import SupabaseVaultPlaintextLeakGuard
-from tests._timing import TimingBudget, assert_within, register
+from tests._timing import (
+    NormalizedCostBudget,
+    TimingBudget,
+    assert_growth,
+    assert_normalized_cost,
+    assert_within,
+    calibration_seconds,
+    register,
+    register_normalized,
+)
 from tests.conftest import PG_DUMP_HEAD
 from tests.guards._common import *  # noqa: F401,F403
 
@@ -424,30 +435,57 @@ def test_reference_sql_paths_are_skipped(tmp_path: Path) -> None:
     assert SupabaseVaultPlaintextLeakGuard().run(tmp_path, _supabase_prof(tmp_path, sql_dir="sql")) == []
 
 
-# Measured 2026-10-18: ~1.4s healthy (3 runs: 1.47/1.36/1.38s). The heads here are the ones this
-# guard scans (`create_secret(`, INSERT/UPDATE vault.secrets, `pgrst.db_schemas`, `log_statement`),
-# none closed by a `;` or `)`. With `_bounded` swapped for a scan to EOF from every head (#419), one
-# run did not finish inside a 600s timeout, so `regression` is that measured lower bound.
-_HOSTILE_BUDGET = register(
-    TimingBudget(
-        name="supabase-vault-plaintext-leak/hostile-headless-sql",
-        seconds=15.0,
-        measured=1.47,
-        regression=600.0,
-        why="a head-driven statement or paren scan rescans to EOF from every head (#419)",
+# Issue #419's property for the head-driven scans (`create_secret(`, INSERT/UPDATE vault.secrets,
+# `pgrst.db_schemas`, `log_statement`), none closed by a `;` or `)`, as a growth class instead of a
+# wall-clock ceiling (#1265). This used to be a 15.0s `TimingBudget` over a 1.47s healthy run:
+# 10.2x recorded, 10.3x re-measured on an idle Linux box (2026-12-09), AT the MIN_HEADROOM line,
+# and the Windows CI host failed it on healthy code (5 times, 2026-11-11 to 2026-12-04).
+#
+# Measured, healthy, sizes 3000/6000/12000/24000: ratios 2.00-2.07 per 2x step (linear), top
+# reading 1.74-1.75s. The ladder starts at 3000 on purpose: below that the readings sit on a
+# cheaper step (1250 -> 2500 read 1.36x, then 2500 -> 5000 read 2.96x; the cause was not found in
+# the guard and is not a scan cap), which put a steady 3x first ratio into an otherwise linear
+# series. With `_bounded` swapped for a scan to EOF from every head (#419), the SMALLEST size alone
+# read 73.8s, past the probe's 60s ceiling, so the growth check reports `indeterminate` (a failure)
+# or the per-test timeout ends it first. The old 15s budget caught it the same way.
+#
+# The growth ratio is blind to a constant-factor slowdown, so that direction gets its own check
+# (CLAUDE.md Rule 1). Healthy 0.462-0.482 units per head-group over 10 runs on three size ladders;
+# with the #419 scan, 20.7 at the smallest size (the run stopped there, so it is a lower bound).
+_HOSTILE_COST = register_normalized(
+    NormalizedCostBudget(
+        name="supabase-vault-plaintext-leak/cost-per-hostile-head-group",
+        units_per_item=1.7,
+        measured=0.482,
+        regression=20.7,
+        why="a head-driven statement or paren scan got slower per head (#419 shape)",
     )
 )
 
 
+def _hostile_headless_sql(n: int) -> str:
+    return (
+        "SELECT vault.secrets; " + "create_secret( " * n + "insert into vault.secrets ( " * (n // 2)
+        + "update vault.secrets set secret = " * (n // 2) + "pgrst.db_schemas = '" * (n // 4)
+        + "set log_statement = all " * (n // 2)
+    )
+
+
+@pytest.mark.slow
 def test_supabase_vault_plaintext_leak_hostile_headless_sql_is_linear(tmp_path: Path) -> None:
-    _write(tmp_path, {"sql/hostile.sql": (
-        "SELECT vault.secrets; " + "create_secret( " * 20_000 + "insert into vault.secrets ( " * 10_000
-        + "update vault.secrets set secret = " * 10_000 + "pgrst.db_schemas = '" * 5_000
-        + "set log_statement = all " * 10_000
-    )})
-    start = time.monotonic()
-    SupabaseVaultPlaintextLeakGuard().run(tmp_path, _supabase_prof(tmp_path, sql_dir="sql"))
-    assert_within(time.monotonic() - start, _HOSTILE_BUDGET)
+    sizes = [3000, 6000, 12000, 24000]
+    roots: dict[int, Path] = {}
+    for n in sizes:
+        roots[n] = tmp_path / f"n{n}"
+        _write(roots[n], {"sql/hostile.sql": _hostile_headless_sql(n)})
+    guard = SupabaseVaultPlaintextLeakGuard()
+
+    def scan(n: int) -> None:
+        guard.run(roots[n], _supabase_prof(roots[n], sql_dir="sql"))
+
+    calibration = calibration_seconds()
+    elapsed = assert_growth(scan, sizes, expected="linear")
+    assert_normalized_cost(elapsed[-1], sizes[-1], _HOSTILE_COST, calibration=calibration)
 
 
 _DOLLAR_BODY_BUDGET = register(

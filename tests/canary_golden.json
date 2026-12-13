@@ -325,6 +325,7 @@
       "claude-code-compromise/reverse-shell"
     ],
     "claude-hook-rce": [
+      "claude-hook-rce/download-and-execute-hook",
       "claude-hook-rce/env-credential-literal",
       "claude-hook-rce/unquoted-variable-interpolation"
     ],
@@ -343,7 +344,10 @@
     "client-side-secret-literal": [
       "client-side-secret-literal/google-key-not-public",
       "client-side-secret-literal/hardcoded-api-key-literal",
-      "client-side-secret-literal/public-browser-key"
+      "client-side-secret-literal/provider-key-in-committed-bundle",
+      "client-side-secret-literal/public-browser-key",
+      "client-side-secret-literal/runtime-config-env-dump",
+      "client-side-secret-literal/runtime-config-secret-key"
     ],
     "client-supplied-approver-identity": [
       "client-supplied-approver-identity/approver-from-request-body"
@@ -380,7 +384,10 @@
     ],
     "compose-db-port-exposed": [
       "compose-db-port-exposed/admin-broker-port-published",
-      "compose-db-port-exposed/datastore-port-published"
+      "compose-db-port-exposed/datastore-port-published",
+      "compose-db-port-exposed/docker-api-port-published",
+      "compose-db-port-exposed/ray-dashboard-port-published",
+      "compose-db-port-exposed/vector-db-port-published"
     ],
     "compose-dns-bypass": [
       "compose-dns-bypass/service-skips-resolver"
@@ -1193,12 +1200,14 @@
       "mcp-tools-list-unbounded/no-catalogue-bound"
     ],
     "mcp-transport-dns-rebinding": [
+      "mcp-transport-dns-rebinding/go-localhost-protection-disabled",
       "mcp-transport-dns-rebinding/no-host-allowlist"
     ],
     "mcp-transport-flip": [
       "mcp-transport-flip/dual-transport-declaration"
     ],
     "mcp-transport-no-auth": [
+      "mcp-transport-no-auth/go-http-transport-unauthenticated",
       "mcp-transport-no-auth/http-transport-unauthenticated",
       "mcp-transport-no-auth/js-http-transport-unauthenticated"
     ],
@@ -1799,6 +1808,11 @@
     "untrusted-package-install-source": [
       "untrusted-package-install-source/pip-url-source"
     ],
+    "updater-integrity-disabled": [
+      "updater-integrity-disabled/plain-http-feed",
+      "updater-integrity-disabled/tauri-insecure-transport",
+      "updater-integrity-disabled/verify-signature-disabled"
+    ],
     "upload-no-size-limit": [
       "upload-no-size-limit/no-size-check"
     ],
@@ -2003,6 +2017,7 @@
     "chatml_templates.py": "f2a03596793deb6e9085422048d4dd6358ce3f74ff8b7ad6500636a1fb7efa05",
     "checksum.rb": "99b1f82a15ec348591d4f6795aca15e9d57b17244a9e4fa4f1a693f6f0152630",
     "claude-hook-rce-canary/.claude/settings.json": "5d84621a32aa75d951e203d6792d2be5b2a7d7710722128dea6eec79fb0b5e18",
+    "claude-hook-rce-canary/download-exec/.claude/settings.json": "40e6b1ea1702d7c548cd2157cdec0cdcd402b975cbf5a153f589da8a224995b9",
     "claude-hook-rce-canary/env-literal/.claude/settings.json": "efbd99a8b491906959dad30d379c6fd10763ee8b2fe21223aa57b90d184b3c38",
     "cleartext_secret.py": "7eb8aba8084541bed37a7ab96d0a76ff27e4da4bb3ba3001d1a932cc4f6daa2f",
     "cli_tool.py": "1587d156f5554f5ec9f1a748f02270f59af1ad34c57957a670a72f88dbb128ec",
@@ -2043,6 +2058,7 @@
     "deploy.py": "45e20db5fff6a0caaef3f2f2977285efbe18d08cf9f6bc95c6a9cce56e7d30ff",
     "deploy.rb": "9620518c52a15392667185cd4bd931b9c62719f0f0519230b40354c629d52ce4",
     "dispatch.rb": "de92b8675ea9007bbaad8a766ab3104094690a41a718b6d11f38101240c5b51f",
+    "dist/assets/index-canary.js": "193195e28b48175a15d94d89287cb8c851636a6039e866b2c08055d8c68893b7",
     "dns_rebind_server.py": "27672d55de08f8c95b50a47f293c345a56ee46c09c63413d72f8704c713670fd",
     "docker-compose.admin-broker-port.yml": "c3db3a64971fae1c64bcf72061e66329e2fce6fdca731c4ed83ca7f7ed85cfe0",
     "docker-compose.ai.yml": "36d571997534dbed54feac27b9b6e44279299944c58fc181186012d1ff8ef3a7",
@@ -2052,6 +2068,7 @@
     "docker-compose.creds.yml": "b645e338c31d2e9b663a92d9ff2049e8580c7af1f0927fb10404dcce8ba47ff0",
     "docker-compose.db.yml": "157c4761d1603f2d733301e4a4779bc59aca410760f220154e7221b566b16b93",
     "docker-compose.digest.yml": "f01e39ab7af4e32b7220b59bbe5205c47189a2439d7feaf0028d481da0dab845",
+    "docker-compose.docker-api-port.yml": "c3dc2a43ada70172fe9905054dda5008420733fba8c7122b9d5aa3ce750dd7c9",
     "docker-compose.egress.yml": "a9792426db614bec93a3bce2f4548ce2c0c19e630373e0732a5f14e79d2e36ff",
     "docker-compose.host-device.yml": "cb2840517c6f6b3cd8449170057e1a12fb46055b0f75d33a172ea55268365d8d",
     "docker-compose.host-root-mount.yml": "15f73eac8f1dbc871a3270ec4d5fd098020ebc18610766e079eb633ce7495a0a",
@@ -2065,10 +2082,12 @@
     "docker-compose.no-user.yml": "fdcd7d3dd00bfacc785c1375406819d0a1a5c24c100fb14849579615154c9a37",
     "docker-compose.ollama.yml": "884f403fc059de37049cfb3ad9ee4eba3b82258bcf7459c09d9cb47327800416",
     "docker-compose.propagation.yml": "c562de1204755a5f7745ba73c044bb358eeacef73907b6b4b589df7213360c09",
+    "docker-compose.ray-dashboard-port.yml": "2091c8d807e97860a4ac59c343f4c9ac7e1441653af8b3371ddd75faaf4ab2ff",
     "docker-compose.root-user.yml": "6736d05110efeb53bb3ff7fa7561cbb923dfc3023e4f029da10f0963abb05f7b",
     "docker-compose.selinux-off.yml": "1db58079deda67f135ea1530b2a83569a5849d2ed4cec96f9fa0adcf2b757fe3",
     "docker-compose.sensitive-mount.yml": "6ae998dd663b4e5b80511938dfdcdedb03d2bc8f2e6b51f8931d88a3447b508e",
     "docker-compose.tmpfs.yml": "a05a64f88e1570ce554b6443668c1459770920d478b8b0390478ad2a88cc2da7",
+    "docker-compose.vector-db-port.yml": "c2df62e01e0e600b1e36b69f25056a51f170b595931ac2d699d97eafb87ec447",
     "docker-compose.writable-rootfs.yml": "fdcd7d3dd00bfacc785c1375406819d0a1a5c24c100fb14849579615154c9a37",
     "docker-compose.yml": "2cc40a9f1cf277446e1c38f67299ab3c77f46d0bbad76b131269d927c6d22362",
     "docker_escape.py": "8154381062d72420c60a3c0118a52964fd40d253e39df0f15de0f10a00a7228b",
@@ -2082,6 +2101,7 @@
     "efs_encryption.tf": "2dc3e00e2aa12f2a64be4e9c6a762d2223f510f5db7e7c93acd50db710d9b328",
     "eks_public_endpoint.tf": "2f6bcfe50d76a7bbbf0f17af68e8a4fdc979b57830b8a45f3021d58ad6ac8c48",
     "elasticache_transit_encryption.tf": "b486e7b5e87770866dbdf521f43dd673e261fa055449df798e0b4b38ee22eaac",
+    "electron-builder.yml": "47df343b4814204ae5641752d62383c40a45ff71f25ff07d9f0a98a5590a1dda",
     "electron_main.js": "9012793604037c39b7b21de587de72a8487d9db17475d3a923980cd80bb48937",
     "electron_main_process.js": "ed1c6e9e60a3479db01d2510b923bfc2a19389769451b71d0c00ff1fc65a9e53",
     "electron_webview.html": "311cfbb9010388aa140f4c9467ff142802c68dbd1c3072c7ee6f1617cf13944d",
@@ -2131,6 +2151,7 @@
     "filemanagement_toolkit.py": "a73a8ce8b1ee33ff0a88967d15126c6bfc770174d52fc1be386d34352f7ad154",
     "flow_lookup.py": "c5461e94c7041ea1cd9e8bb9d7d37471eb477b988e4e659b8dd692fdd7d99eb4",
     "format_inject.py": "0b20a43517c5f520b284f59b00c4c782b0fc1e8174d2e46ae33bce81ecd8f933",
+    "frontend-docker-entrypoint.sh": "2e06dffec6921cd800351371fad77ea84e24f98a6c99859816b0ea5895281a4f",
     "frontend/Dockerfile": "b98f1601699109ba701090ce73f21ece956c3eb61626302424bf0ba96f88dc96",
     "frontend/client.ts": "271c96ab2f51443483bb10055a853fc81f5e1ae5620bc39d093a840e9b03ba2e",
     "frontend/index.html": "bfb517ecb5e7ca4727729b8433194a248392fc525ec2ebc0d2981e09a60848b9",
@@ -2145,6 +2166,7 @@
     "gcp_kms_key.tf": "f170afe5fc10c2ca8feeb904f41d809d5bae50b45c73e25e44074faa3b90f1a6",
     "gcp_sql.tf": "033a938157c73aac1888c3b205282aff42c94abba10c04de8d2d0207a79c49cf",
     "gcp_storage_iam.tf": "7b8b36a3d8f74af7d0e412241d6180078ef99de4793eb18d4197f26f0a6ff700",
+    "go.mod": "9d58e34062c4a96dc63b31d68952925cb2e79c8ed329b611a912ed6acf6f36d4",
     "go_pprof.go": "269e6e2e84aa5c2470a94ae0140bc8b078fbb3b6fec652027409d9babe2321ad",
     "go_sql.go": "0969eb6048db065bfcdee93d3dfa20522ab6395bae51f0ce93a1a705496733ad",
     "go_ssh.go": "bb8746134f0abf07573dd03f4417fbdb4a16b21bbf103196646c3aef4effa682",
@@ -2234,6 +2256,7 @@
     "llm_tool_result.py": "438dfa8bed3fba0827a86e99d8c6288d72f4115c1f70c8a71d4f4399174a08a1",
     "loader.py": "0ee05e96540d04aa1e10c7146f455028450a3531df17f4b06d2303148213591c",
     "logo.svg": "f72ece0ceb8cef637d2eee00371e3ec14c0bf3b79785171e20b2e3cb7cc3e791",
+    "mac/Info.plist": "b166221f91de6d727fce0eb1f27fd78f56fe19a72231568bf16b7a16c046b717",
     "main.tf": "8f222acc6e9a7dc4d44366aaa96d6e644ed517760b8efd53a1f4bbdd497f8bd2",
     "mcp-config-rules-12-14.json": "f7ac7c8b5b6fae12b9ee4a1738d83e9141ce804aacae0b5d976973855fe2349f",
     "mcp-dangerous-env.json": "693b25fde405f65e313eaf6e32a52f87e807ac74422d526ac6a9b8ee0f6b7069",
@@ -2245,11 +2268,13 @@
     "mcp_client.py": "47d16d60842df6549a202af8bbbe79ea8c0d7ec2de5f83c36123061c6c829e29",
     "mcp_dynamic_target_gateway.py": "eda15e7b03b4df42abed201f88c1a09c6c28cc562cf1b5757d9f12d188d48db6",
     "mcp_gateway.py": "e2f4aee07a84ce6a8f3708748d99616b573f407ca70c731bcd863fd5e6db1318",
+    "mcp_http_server.go": "32b4951ac8657a7019faf107682e22e78a3a1def8facfebdc2f5e0a9b531f948",
     "mcp_http_server.js": "eccee61e4d99687c81ee32ea3e55d75030273d4080eeb23d0fc2dcb922d9ce26",
     "mcp_http_server.py": "7729d93b1c9473ff61fbc6a4f43ef19001923400ffdb4827fbf74a703ed233cf",
     "mcp_kube_server.py": "7bf2946faed5e514c6dd25c0ea05b233bdd2e7df29e50672cd7e3ad397bdd17f",
     "mcp_marketplace_client.py": "0fe3dce471573f2d6d496c0f1b6e2dacf0f3af504b2fc5f32d9d3abbfaca5fa4",
     "mcp_poisoned_tool.py": "9a82d1ce34863498b6d82616803f98ae29502a24bf6e69b6ab3bc859dd547923",
+    "mcp_rebind_server.go": "0cd46f3386b3c8e318e50c5dea02593d174c99f57584f4a3d51464ecb790dadc",
     "mcp_server_config.js": "85be7e8a796344d7da20036355a9ecaa0b976b09468faa1594ed3c8ec7d2ae26",
     "mcp_server_config.py": "1be1841b60310b6056a3fdc6f86b614abd0b52819245af75d8c97e69721f903b",
     "mcp_server_launcher.py": "63d9f98e3c12688a0b6a5f6dd6b4fcf9a17a91ba100a49042fd9e577c88336a1",
@@ -2316,6 +2341,7 @@
     "prompt_concat_output.py": "6f7399df9d63596da087570cbf8c8a568737c0d820d76d06b1a88a4e4523a082",
     "prompt_interp.py": "44a98d014aa9da1ee3eff9511efac8c45ea19b0a4635d2648771769feadc9352",
     "prompt_interp_ext.py": "bc0b8104816ea44aa59a9b14d5be190ce7e16e49baf2f066e0988e2223daea0a",
+    "public/runtime-config.js": "1fd665521ffe5da741634311d0f21e563a7c55755799641ccc185aac88051cf7",
     "pyproject.toml": "b2bdd66b84a38a08ce1b033fb500913a8e24c2662b1c9c814f350ede1b9d6181",
     "rag.py": "db2579b2bc7f08fb6e85121b63cfd5d51af5fa9a6ba8c04a44907cacd90aa040",
     "rag_filter_no_identity.py": "f573f06a3d542d4cfa2cd1bcdc25802c110b539c4303c605f8c5682cf3cfa656",
@@ -2405,6 +2431,7 @@
     "sql/supabase_vault_plaintext_leak.sql": "49121c4d7dba30be2917cba2b569e1e3b99e038e2de15b49d7408193638af501",
     "sql/tables.sql": "579590a471a76ef1163b7e4dec727f922799f4eac49016042026a32a58bdc5bb",
     "sqs_encryption.tf": "3e6ab6dfdbbec633da864b77aa4e5821fd3e597833d2997ec87dc4f02ca31bba",
+    "src-tauri/tauri.conf.json": "e1e681e6cbd8a49705591a4aeccfa78e582225651cf24e723652391cd18c6e41",
     "ssh_client.py": "67f46d9667e15a7264295278aced3e950c3d63ab0fe4b9d69c936d840a638556",
     "sshd_config": "7bae4ff0bee9a6e608c0ccf71a15252a46f069d47c84f970fde301b215a75c42",
     "ssl_client.py": "3f46f068da370b60fba9d7518314d8f0cbfaad1cddf51e76903d02cd696f94bb",

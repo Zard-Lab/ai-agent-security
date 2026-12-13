@@ -26,7 +26,7 @@ no code scanner can confirm. We are honest about that rather than pretending to 
 
 ---
 
-_Snapshot: registry v0.24.0, 622 items, 543 guards. Stack-agnostic full-registry view. A live, stack-specific version
+_Snapshot: registry v0.24.1, 623 items, 544 guards. Stack-agnostic full-registry view. A live, stack-specific version
 regenerates itself via `agentsec coverage --format dashboard` (the curated full-registry narrative below is
 kept by hand for its "manual by nature" annotations)._
 
@@ -48,7 +48,7 @@ Section                                       auto  rev  man  tot   coverage
 §6c Container & Network                          70   17    2   89   [########..]  79%
 §6d VPS Hardening (deploy-time only)              4    3    2    9   [####......]  44%
 §7 Database Security                             49   43    3   95   [#####.....]  52%
-§8 Application Code                              43    6    0   49   [#########.]  88%
+§8 Application Code                              44    6    0   50   [#########.]  88%
 §9 Payments (Stripe)                              6    4    0   10   [######....]  60%
 §10 Logging & Monitoring                          5    1    7   13   [####......]  38%
 §11 Testing & Verification                        1    1    7    9   [#.........]  11%
@@ -57,13 +57,13 @@ Section                                       auto  rev  man  tot   coverage
 §14 Governance & Lifecycle (NIST AI RMF / CISA)   0    1    5    6   [..........]   0%  (manual by nature)
 ```
 
-**Total automatic coverage: 376 of 622 checks (60%)** — plus 167 partial (review-assist) and 79 manual.
+**Total automatic coverage: 377 of 623 checks (61%)** — plus 167 partial (review-assist) and 79 manual.
 The strongest automatic areas remain CI/CD (96%), general input safety (79%), and application code (88%);
 the pre-deploy checklist, recurring-schedule, and governance sections stay manual by nature (operations/
 process, not code a scanner can see).
 
 _History: v0.9.0 baseline (54/197, 27%) → Phase 1 gap-fill sprint (100 guards: 74/67/113 of 248 items) → <!-- stale-ok -->
-this snapshot (543 guards: 376/167/79 of 622 items, 60%). Run `agentsec coverage` for the current
+this snapshot (544 guards: 377/167/79 of 623 items, 61%). Run `agentsec coverage` for the current
 per-section breakdown at any time — this file is a periodic hand-refresh, not a live view._
 
 _Engineering note: `agentsec coverage --format dashboard` renders a live, stack-specific dashboard
