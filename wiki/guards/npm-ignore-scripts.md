@@ -2,7 +2,7 @@
 type: Guard
 title: "npm-ignore-scripts"
 description: "npm install scripts not blocked (missing ignore-scripts=true)."
-timestamp: "2026-10-15T14:15:54Z"
+timestamp: "2026-12-10T12:00:00Z"
 guard_id: "npm-ignore-scripts"
 checklist_section: ["5"]
 standards: ["CIS:2.2", "OWASP:A06", "OWASP:A08"]
@@ -38,20 +38,24 @@ see #423), and no `NPM_CONFIG_IGNORE_SCRIPTS` env-var equivalent is found either
 environment-variable form" below) — i.e. NONE of `.npmrc`, `.env`/`.env.*`, or
 any Compose file shows the setting enabled.
 
-It also scans CI workflow files for `npm install` or `npm ci` invocations that lack the
-`--ignore-scripts` flag, using the pattern:
+It also scans CI workflow files for `npm install` or `npm ci` invocations that do not block
+lifecycle scripts: either no `--ignore-scripts` flag at all, or a flag that turns scripts on
+(see "The flag's value" below). It works in two steps. First it captures each command's
+**span**, everything passed to that command:
 
 ```regex
-\bnpm\s+(?:install|ci)\b(?!(?:[^\n;|&#"']|["'](?=--ignore-scripts)|"[^"\n]*"|'[^'\n]*'|(?<=\S)#)*--ignore-scripts)
+\bnpm\s+(?:install|ci)\b((?:"[^"\n]*"|'[^'\n]*'|["'](?=--(?:no-)?ignore-scripts)|[^\n;|&#"']|(?<=\S)#)*)
 ```
 
-This is a negative lookahead: it matches `npm install` or `npm ci` only when `--ignore-scripts`
-is actually passed **to that command**. The `\b` word boundary prevents matching `npminstall` (a
-hypothetical binary name), and `\s+` absorbs any whitespace between `npm` and the subcommand.
+Then it splits the span into shell words and reads the ignore-scripts flags the way npm does.
+The `\b` word boundary prevents matching `npminstall` or the `npm` inside `pnpm install`, and
+`\s+` absorbs any whitespace between `npm` and the subcommand. Until #1083 the span was a
+negative lookahead ending in a bare `--ignore-scripts`, so any occurrence of the flag's text
+exempted the command, including `--ignore-scripts=false`.
 
 ### The exemption boundary (#533)
 
-The lookahead span stops at a shell separator (`;`, `|`, `&`) and at a comment `#`. Only a flag
+The span stops at a shell separator (`;`, `|`, `&`) and at a comment `#`. Only a flag
 inside that span exempts the command. Without the boundary the span ran to end of line, so text
 that never executes — or that belongs to a *later* command — silenced a genuinely unprotected
 install:
@@ -81,8 +85,64 @@ registry URL gets quoted precisely *because* it contains `&`:
 | `npm install "--ignore-scripts"` | silent — quoting the flag does not stop it being passed |
 | `npm install && echo "--ignore-scripts"` | **fires** — the quoted flag belongs to `echo` |
 
-`["'](?=--ignore-scripts)` is the single narrow way *into* a quoted span, which is what keeps the
-third row silent without making the fourth one silent too.
+`["'](?=--(?:no-)?ignore-scripts)` is the single narrow way *into* a quoted span, which is what
+keeps the third row silent without making the fourth one silent too.
+
+### The flag's value (#1083)
+
+Measured on npm 11.19.0, with a package whose `preinstall` prints a marker:
+
+| on the command | scripts |
+|---|---|
+| `--ignore-scripts`, `--ignore-scripts=true`, `--ignore-scripts true` | blocked |
+| `--ignore-scripts=false`, `--ignore-scripts false`, any quoting of `false` | **run** |
+| `--no-ignore-scripts` | **run** |
+| `--ignore-scripts=0`, `=null`, `=FALSE`, `=` (empty), ` FALSE` | blocked: npm takes only a literal `true`/`false` as the value, so the flag stays true and the value is installed as a package name |
+| `--ignore-scripts --ignore-scripts=false` | **run**: the last flag wins |
+| `--ignore-scripts=false --ignore-scripts` | blocked |
+| `--ignore-scripts=false` with `ignore-scripts=true` in `.npmrc`, or with `NPM_CONFIG_IGNORE_SCRIPTS=true` | **run**: the command-line flag overrides both |
+| `--ignore-scripts -- --ignore-scripts=false` | blocked: after a bare `--` every word is a package spec, not a flag (npm then fails on the "package" name) |
+
+The guard reads each command's span the same way:
+- The span is split into shell words. Adjacent quoted and unquoted pieces form one word, and
+  quotes are removed, so `"--ignore-scripts=false"` is the flag but `" --ignore-scripts=true "`
+  (one argument with spaces) is not.
+- The **last** ignore-scripts flag decides. Words after a bare `--` are not flags.
+- Each command ends up in one of three states: protected, explicitly enabled, or no flag (npm's
+  configured default applies).
+
+An explicitly enabled install always fires: no `.npmrc` or env-var setting can protect it, so the
+workflow file's env-var exemption below does not apply to it. That install gets its own message
+and remediation, and the no-flag message is unchanged so existing baseline fingerprints still match.
+
+An enable is judged on the line with its `#` comment stripped, so a comment that only mentions
+one (`# never npm ci --ignore-scripts=false`) stays silent, as it did before #1083. The no-flag
+state still reads the raw line (the false-positive row below). An enable inside a quoted string
+fires, because `bash -c "npm install --ignore-scripts=false"` runs it and a static read cannot
+tell that from an `echo` of the same text.
+
+**A deliberate per-package enable still fires at HIGH.** `--ignore-scripts=false <pkg>` is the
+documented way to let one package run its build step, and it does run that package's scripts in
+CI, with the job's secrets. Once reviewed, mark it with the line pragma (below).
+
+A second `npm install` with no separator before it is an *argument* of the first command
+(`npm install --ignore-scripts npm install` installs packages named `npm` and `install`, scripts
+blocked), so the first command's flags govern it. The lookahead form judged it as its own command
+and fired on that protected install.
+
+**Quote pairing (#1083).** The span tries a *paired* quote before the lone-quote entry. The
+lookahead form had them the other way round, so the closing quote of `"--ignore-scripts"` could be
+re-read as an opening one and the pairing went out of step: `npm ci "--ignore-scripts" && npm
+install "sharp" --ignore-scripts` swallowed the `&&` and lost the second install's own flag. That
+order was forced by the lookahead's tail. Making the quotes ambiguous in a pattern that can fail
+*after* the loop backtracks catastrophically (7.4 s at 18 quote pairs). The captured span has no
+tail, so it cannot fail and never backtracks into the loop. Measured linear: 38 ms at 16,000
+quote pairs.
+
+A 200k-line differential fuzz against the old lookahead found 9,487 lines that fire only now (the
+widening) and 517 that fired only before. All 517 are the argument shape above: a second
+`npm install`/`npm ci` keyword inside a command whose last flag blocks scripts. Each of those old
+findings was a false positive.
 
 ### Backslash continuations (#539)
 
@@ -171,8 +231,9 @@ matched against two independent sink groups:
    `NPM_CONFIG_IGNORE_SCRIPTS=true npm install` shell assignment on the run line itself.
 
 Both are deliberately **file-scoped, not job/step-scoped** — a per-job `env:` block is read
-as protecting every `npm install`/`npm ci` line in the same workflow *file*, including a
-sibling job that doesn't actually inherit it. This is the same coarse-grained trade-off the
+as protecting every `npm install`/`npm ci` line in the same workflow *file* that passes no
+ignore-scripts flag, including a sibling job that doesn't actually inherit it. It never covers
+an install that turns scripts on with the flag, because that flag overrides the env var (#1083). This is the same coarse-grained trade-off the
 guard already makes for `.npmrc` (repo-wide, not per-route): true job/step resolution would
 need to parse the YAML structure, not just search its text.
 
@@ -216,9 +277,11 @@ elevates the impact to potential full pipeline compromise.
 | Scenario | Guard behavior | Recommended action |
 |---|---|---|
 | `.npmrc` exists with `ignore-scripts=true` | Silent — no finding | None needed |
-| `npm install --ignore-scripts` in CI | Silent — regex lookahead prevents match | None needed |
+| `npm install --ignore-scripts` in CI | Silent — the last flag on the command blocks scripts | None needed |
 | `npm install` in a comment or doc string in a YAML step | May fire (regex is not YAML-aware) | Suppress with `# security: allow-npm-scripts` on that line |
 | `npm install \` with `--ignore-scripts` on a continuation line | Silent: continuations are joined (#539) | None needed |
+| `echo "npm install --ignore-scripts=false"`, a quoted mention of an enable | Fires HIGH: indistinguishable from `bash -c` running it (#1272 review) | Suppress with `# security: allow-npm-scripts` on that line |
+| A deliberate `npm install --ignore-scripts=false <pkg>` for one package's build step | Fires HIGH: that install runs the package's scripts with the job's secrets (#1083) | Review it, then mark the line with `# security: allow-npm-scripts` |
 | Project uses pnpm/yarn exclusively, `.npmrc` is pnpm-specific | May fire for `.npmrc` missing `ignore-scripts=true` | Add `ignore-scripts=true` to `.npmrc` (safe for pnpm too) or suppress |
 | `package.json` at root is not a runnable Node project (e.g. a monorepo workspace manifest only) | May fire | Add `ignore-scripts=true` to root `.npmrc`; the setting is harmless |
 
@@ -275,6 +338,21 @@ elevates the impact to potential full pipeline compromise.
 | `test_npm_ignore_scripts_ci_backslash_continuation_flag_silent` | False positive closed (#539): a flag on a continuation line, including a third line and CRLF, protects the install |
 | `test_npm_ignore_scripts_ci_backslash_continuation_without_flag_fires` | True positive (#539): a continued install with no flag of its own still fires, at the command's first line |
 | `test_npm_ignore_scripts_ci_continuation_keeps_separator_semantics` | The join composes with the #533/#540 lookahead: a git-ref `#` and a quoted `&` stay in the span; a commented flag still does not count |
+| `test_npm_ignore_scripts_ci_explicit_false_fires` | True positive (#1083): `--ignore-scripts=false`, `--ignore-scripts false` and `--no-ignore-scripts` fire |
+| `test_npm_ignore_scripts_ci_quoted_false_fires` | True positive (#1083): every quoting of `false` the shell strips still fires |
+| `test_npm_ignore_scripts_ci_last_flag_wins` | Both directions (#1083): a later enable beats an earlier block and fires; a later block beats an earlier enable and stays silent |
+| `test_npm_ignore_scripts_ci_explicit_false_on_either_command_fires` | True positive (#1083): flags are read per command, so a protected install beside an enabled one does not cover it |
+| `test_npm_ignore_scripts_ci_values_npm_reads_as_true_stay_silent` | FP bait (#1083): `=0`, `=null`, `=FALSE`, `=`, ` true`, and `false`-prefixed package names leave scripts blocked |
+| `test_npm_ignore_scripts_ci_flag_inside_a_quoted_argument_is_not_a_flag` | Both directions (#1083): a space-padded quoted argument is not the flag, and a quoted `=false` inside another argument is not an enable |
+| `test_npm_ignore_scripts_ci_backslash_continued_false_fires` | True positive (#1083): an enable on a continuation line fires at the command's first line |
+| `test_npm_ignore_scripts_ci_explicit_false_beats_workflow_env` | Both directions (#1083): the workflow env var does not cover an explicit enable, and still covers a plain install in the same file |
+| `test_npm_ignore_scripts_ci_pragma_silences_explicit_false` | Rule 4 (#1083): the line pragma still opts a deliberate enable out, including under a workflow env var |
+| `test_npm_ignore_scripts_ci_explicit_enable_says_so` | Artifact (#1083): the enable gets its own message and no `.npmrc` alternative; the no-flag message is byte-identical |
+| `test_npm_ignore_scripts_ci_quote_pairing_stays_in_step` | Both directions (#1083): paired quotes are read first, so a quoted flag's closing quote cannot swallow a later flag or a `&&` |
+| `test_npm_ignore_scripts_ci_install_keyword_as_an_argument_is_not_a_command` | Both directions (#1083): a keyword that is an argument of a protected command stays silent; a real second command after `&&` or `;` still fires |
+| `test_npm_ignore_scripts_ci_comment_mentioning_an_enable_stays_silent` | Both directions (#1272 review): a `#` comment mentioning an enable stays silent; a real enable with a trailing comment, in a `run: \|` block, or under `bash -c` still fires |
+| `test_npm_ignore_scripts_ci_end_of_options_marker` | Both directions (#1272 review): a flag-shaped word after `--` is a package spec; a flag before the marker still counts |
+| `test_npm_ignore_scripts_ci_flag_evaluation_is_linear` | Linear growth of the word evaluation on 4000 to 32000 repeated flags and quoted arguments |
 
 # Citations
 

@@ -948,3 +948,256 @@ def test_go_401_with_a_raw_string_message_still_credits(tmp_path: Path) -> None:
     # The 401 form whose message is a raw string: only the message is blanked, the status stays.
     mw = "package mw\n\nfunc deny(w http.ResponseWriter) {\n\thttp.Error(w, `no token (missing)`, http.StatusUnauthorized)\n}\n"
     assert _run_go(tmp_path, {"main.go": _GO_MCPGO_SERVER, "mw/deny.go": mw}) == []
+
+
+# --- Rust (rmcp) ----------------------------------------------------------------------------------
+
+_RUST_STREAMABLE_SERVER = (
+    "use rmcp::transport::streamable_http_server::{StreamableHttpService, session::local::LocalSessionManager};\n"
+    "\n"
+    "#[tokio::main]\n"
+    "async fn main() -> anyhow::Result<()> {\n"
+    "    let service = StreamableHttpService::new(\n"
+    "        || Ok(Counter::new()),\n"
+    "        LocalSessionManager::default().into(),\n"
+    "        Default::default(),\n"
+    "    );\n"
+    "    let router = axum::Router::new().nest_service(\"/mcp\", service);\n"
+    "    let listener = tokio::net::TcpListener::bind(\"0.0.0.0:8000\").await?;\n"
+    "    axum::serve(listener, router).await?;\n"
+    "    Ok(())\n"
+    "}\n"
+)
+
+
+def _run_rust(root: Path, files: dict[str, str]) -> list[Finding]:
+    for name, body in files.items():
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+    return McpTransportNoAuthGuard().run(root, mkprofile(root, features={"rust", "mcp-rust"}))
+
+
+def _rust_rules(findings: list[Finding]) -> list[str]:
+    return [f.rule for f in findings if f.rule == "mcp-transport-no-auth/rust-http-transport-unauthenticated"]
+
+
+def test_applies_on_mcp_rust_alone() -> None:
+    assert McpTransportNoAuthGuard().applies(mkprofile(Path("."), features={"rust", "mcp-rust"}))
+    assert not McpTransportNoAuthGuard().applies(mkprofile(Path("."), features={"rust"}))
+
+
+def test_rust_flags_streamable_http_on_every_interface(tmp_path: Path) -> None:
+    out = _run_rust(tmp_path, {"src/main.rs": _RUST_STREAMABLE_SERVER})
+    assert _rust_rules(out) == ["mcp-transport-no-auth/rust-http-transport-unauthenticated"]
+    assert out[0].severity == "critical" and out[0].location.replace("\\", "/") == "src/main.rs:5"
+
+
+def test_rust_flags_sse_server(tmp_path: Path) -> None:
+    body = (
+        "use rmcp::transport::sse_server::SseServer;\n\n"
+        "async fn run(addr: std::net::SocketAddr) -> anyhow::Result<()> {\n"
+        "    let ct = SseServer::serve(addr).await?.with_service(Counter::new);\n"
+        "    Ok(())\n}\n"
+    )
+    assert _rust_rules(_run_rust(tmp_path, {"src/main.rs": body}))
+
+
+def test_rust_flags_sse_server_new(tmp_path: Path) -> None:
+    # #1294 review M2: the documented SSE entry hands back a router the app mounts itself.
+    body = (
+        "use rmcp::transport::sse_server::{SseServer, SseServerConfig};\n\n"
+        "async fn run() -> anyhow::Result<()> {\n"
+        "    let config = SseServerConfig {\n"
+        "        bind: \"0.0.0.0:8000\".parse()?,\n"
+        "        sse_path: \"/sse\".to_string(),\n"
+        "        post_path: \"/message\".to_string(),\n"
+        "        ct: Default::default(),\n"
+        "        sse_keep_alive: None,\n"
+        "    };\n"
+        "    let (sse_server, router) = SseServer::new(config);\n"
+        "    let listener = tokio::net::TcpListener::bind(sse_server.config.bind).await?;\n"
+        "    axum::serve(listener, router).await?;\n"
+        "    Ok(())\n}\n"
+    )
+    out = _run_rust(tmp_path / "live", {"src/main.rs": body})
+    assert _rust_rules(out) and out[0].location.replace("\\", "/") == "src/main.rs:11"
+    quiet = body.replace("    let (sse_server, router) = SseServer::new(config);\n",
+                         '    // let (s, r) = SseServer::new(config);\n    log("SseServer::new(config)");\n')
+    assert _rust_rules(_run_rust(tmp_path / "quiet", {"src/main.rs": quiet})) == []
+
+
+def test_rust_auth_wired_across_three_files(tmp_path: Path) -> None:
+    # #1294 review L5: the transport, the router assembly and the auth layer each in their own module,
+    # the layer applied through a function. The credit is repo-wide, so the auth module clears it, and
+    # the same app without it fires at the transport's own file.
+    routes = (
+        "use rmcp::transport::streamable_http_server::StreamableHttpService;\n\n"
+        "pub fn mcp_service() -> StreamableHttpService<Counter> {\n"
+        "    StreamableHttpService::new(|| Ok(Counter::new()), Default::default(), Default::default())\n"
+        "}\n"
+    )
+    main = (
+        "mod auth;\nmod routes;\n\n"
+        "#[tokio::main]\nasync fn main() -> anyhow::Result<()> {\n"
+        "    let app = auth::protect(axum::Router::new().nest_service(\"/mcp\", routes::mcp_service()));\n"
+        "    let listener = tokio::net::TcpListener::bind(\"0.0.0.0:8000\").await?;\n"
+        "    axum::serve(listener, app).await?;\n    Ok(())\n}\n"
+    )
+    auth = (
+        "pub fn protect(r: axum::Router) -> axum::Router {\n"
+        "    r.layer(axum::middleware::from_fn(check))\n}\n\n"
+        "async fn check(req: Request, next: Next) -> Result<Response, StatusCode> {\n"
+        "    if !req.headers().contains_key(AUTHORIZATION) { return Err(StatusCode::UNAUTHORIZED); }\n"
+        "    Ok(next.run(req).await)\n}\n"
+    )
+    files = {"src/routes.rs": routes, "src/main.rs": main, "src/auth.rs": auth}
+    assert _run_rust(tmp_path / "authed", files) == []
+    bare_auth = "pub fn protect(r: axum::Router) -> axum::Router {\n    r\n}\n"
+    out = _run_rust(tmp_path / "open", {**files, "src/auth.rs": bare_auth})
+    assert _rust_rules(out) and out[0].location.replace("\\", "/") == "src/routes.rs:4"
+
+
+@pytest.mark.parametrize("bind", [
+    '"127.0.0.1:8000"', '"localhost:8000"', '"[::1]:8000"', '("127.0.0.1", 8000)',
+    'format!("127.0.0.1:{}", port)', 'format!("localhost:{port}")',
+    "SocketAddr::from((Ipv4Addr::LOCALHOST, 8000))", "SocketAddr::from(([127, 0, 0, 1], 8000))",
+])
+def test_rust_loopback_bind_exempts(tmp_path: Path, bind: str) -> None:
+    body = _RUST_STREAMABLE_SERVER.replace('"0.0.0.0:8000"', bind)
+    assert _run_rust(tmp_path, {"src/main.rs": body}) == []
+
+
+def test_rust_loopback_in_an_mcp_path_file_exempts(tmp_path: Path) -> None:
+    # The CLI keeps the listen address apart from the server code, in a file on an `mcp` path.
+    server = _RUST_STREAMABLE_SERVER.replace('"0.0.0.0:8000"', "addr")
+    cli = 'pub const DEFAULT_ADDR: &str = "127.0.0.1:8000";\n'
+    assert _run_rust(tmp_path, {"src/server.rs": server, "src/mcp/config.rs": cli}) == []
+
+
+def test_rust_loopback_only_in_a_comment_does_not_exempt(tmp_path: Path) -> None:
+    body = _RUST_STREAMABLE_SERVER.replace(
+        "    let listener", '    // bind "127.0.0.1:8000" in production\n    let listener'
+    )
+    assert _rust_rules(_run_rust(tmp_path, {"src/main.rs": body}))
+
+
+@pytest.mark.parametrize("auth", [
+    "let token = req.headers().get(header::AUTHORIZATION);",
+    "let token = parts.headers.get(http::header::AUTHORIZATION);",
+    'let key = req.headers().get("x-api-key");',
+    'let key = req.headers().get("Authorization");',
+    "return Err(StatusCode::UNAUTHORIZED);",
+    "None => (StatusCode::UNAUTHORIZED, \"missing token\").into_response(),",
+    "let layer = ValidateRequestHeaderLayer::bearer(&token);",
+    "async fn h(TypedHeader(auth): TypedHeader<Authorization<Bearer>>) {}",
+    # #1294 review M1: spellings an authenticated server uses that did not credit before.
+    "let layer = AsyncRequireAuthorizationLayer::new(MyAuth);",
+    # A presence check credits through the 401 it answers with, not through `contains_key` itself.
+    "if !req.headers().contains_key(AUTHORIZATION) { return Err(StatusCode::UNAUTHORIZED); }",
+    "let token = req.headers().get(hyper::header::AUTHORIZATION);",
+    "let token = req.headers().get(&AUTHORIZATION);",
+    "let token = req.headers().get(AUTHORIZATION.as_str());",
+    "async fn h(TypedHeader(auth): TypedHeader<Authorization::<Bearer>>) {}",
+])
+def test_rust_inbound_auth_anywhere_credits(tmp_path: Path, auth: str) -> None:
+    mw = f"pub fn check() {{\n    {auth}\n}}\n"
+    assert _run_rust(tmp_path, {"src/main.rs": _RUST_STREAMABLE_SERVER, "src/auth.rs": mw}) == []
+
+
+@pytest.mark.parametrize("outbound", [
+    # An HTTP client reading the response of an API the app calls: not the server checking a caller.
+    "match resp.status() { reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => bail(), _ => {} }",
+    "if resp.status() == StatusCode::UNAUTHORIZED { refresh().await; }",
+    "match resp.status() { StatusCode::UNAUTHORIZED => refresh(), _ => {} }",
+    'let req = client.get(url).header("Authorization", format!("Bearer {key}"));',
+    "let req = client.get(url).bearer_auth(&key);",
+    # The widened header arms (#1294 review M1) must still not credit a client.
+    "let mut h = HeaderMap::new(); h.insert(AUTHORIZATION, v); let r = client.get(url).headers(h);",
+    "let echoed = resp.headers().get(reqwest::header::AUTHORIZATION);",
+    'let t = body["authorization"].as_str();',
+    # #1294 review round 2: a client's presence check before its own insert, and index reads of a
+    # response or of a JSON map named `headers`, must not credit.
+    "if !h.contains_key(AUTHORIZATION) { h.insert(AUTHORIZATION, key); }",
+    "if !h.contains_key(hyper::header::AUTHORIZATION) { h.insert(hyper::header::AUTHORIZATION, key); }",
+    'let echoed = &resp.headers()["authorization"];',
+    'let headers = json!({"authorization": key}); let v = &headers["authorization"];',
+    "let r = client.get(url).header(hyper::header::AUTHORIZATION, v);",
+])
+def test_rust_outbound_auth_does_not_credit(tmp_path: Path, outbound: str) -> None:
+    client = f"pub async fn call() {{\n    {outbound}\n}}\n"
+    assert _rust_rules(_run_rust(tmp_path, {"src/main.rs": _RUST_STREAMABLE_SERVER, "src/client.rs": client}))
+
+
+def test_rust_auth_only_in_a_comment_or_a_test_does_not_credit(tmp_path: Path) -> None:
+    files = {
+        "src/main.rs": _RUST_STREAMABLE_SERVER,
+        "src/todo.rs": "// TODO: check req.headers().get(header::AUTHORIZATION)\npub fn f() {}\n",
+        "tests/http.rs": "fn t() { assert_eq!(r.status(), StatusCode::UNAUTHORIZED); let _ = h.get(header::AUTHORIZATION); }\n",
+        "src/api_test.rs": "fn t() { let _ = req.headers().get(header::AUTHORIZATION); }\n",
+    }
+    assert _rust_rules(_run_rust(tmp_path, files))
+
+
+def test_rust_transport_only_in_a_doc_comment_or_string_is_silent(tmp_path: Path) -> None:
+    body = (
+        "/// Mount `StreamableHttpService::new(..)` on your router.\n"
+        'pub const HELP: &str = "use SseServer::serve(addr) for SSE";\n'
+        'fn bind() { let _ = TcpListener::bind("0.0.0.0:9000"); }\n'
+    )
+    assert _run_rust(tmp_path, {"src/lib.rs": body}) == []
+
+
+def test_rust_transport_in_an_example_is_not_anchored(tmp_path: Path) -> None:
+    assert _run_rust(tmp_path, {"examples/server.rs": _RUST_STREAMABLE_SERVER}) == []
+
+
+def test_rust_pragma_silences_the_file(tmp_path: Path) -> None:
+    body = "// security: allow-mcp-transport-no-auth (behind the gateway's mTLS)\n" + _RUST_STREAMABLE_SERVER
+    assert _run_rust(tmp_path, {"src/main.rs": body}) == []
+
+
+def test_rust_pragma_inside_a_string_does_not_silence(tmp_path: Path) -> None:
+    body = 'const NOTE: &str = "// security: allow-mcp-transport-no-auth";\n' + _RUST_STREAMABLE_SERVER
+    assert _rust_rules(_run_rust(tmp_path, {"src/main.rs": body}))
+
+
+def test_rust_rule_needs_the_mcp_rust_feature(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text(_RUST_STREAMABLE_SERVER, encoding="utf-8")
+    out = McpTransportNoAuthGuard().run(tmp_path, mkprofile(tmp_path, features={"rust", "mcp-go"}))
+    assert _rust_rules(out) == []
+
+
+@pytest.mark.parametrize("ctor", [
+    "StreamableHttpService::<Counter, LocalSessionManager>::new(",
+    "StreamableHttpService::<_, Arc<LocalSessionManager>>::new(",
+    "rmcp::transport::StreamableHttpService::new(",
+])
+def test_rust_turbofish_and_qualified_constructors_fire(tmp_path: Path, ctor: str) -> None:
+    body = _RUST_STREAMABLE_SERVER.replace("StreamableHttpService::new(", ctor)
+    assert _rust_rules(_run_rust(tmp_path, {"src/main.rs": body}))
+
+
+def test_rust_inbound_auth_scan_is_linear_on_hostile_whitespace() -> None:
+    # #1294 review round 2: `\(\s*&?\s*` (two adjacent `\s*` around an optional `&`) measured
+    # quadratic on a long run of spaces after `.get(`; `\(\s*(?:&\s*)?` is linear.
+    from agentsec.guards.mcp_transport_no_auth import RUST_INBOUND_AUTH
+
+    assert_growth(
+        lambda n: RUST_INBOUND_AUTH.search(".get(" + " " * n + "x"),
+        [4000, 8000, 16000, 32000],
+        expected="linear",
+    )
+
+
+def test_rust_transport_scan_is_linear_on_hostile_generics(tmp_path: Path) -> None:
+    # An unclosed turbofish at every one of n start positions: each attempt is bounded by the
+    # generic arm's {1,200}, so the scan stays linear in n.
+    from agentsec.guards.mcp_transport_no_auth import _RUST_HTTP_TRANSPORT
+
+    assert_growth(
+        lambda n: _RUST_HTTP_TRANSPORT.search("StreamableHttpService::<a<b, " * n),
+        [20000, 40000, 80000, 160000],
+        expected="linear",
+    )

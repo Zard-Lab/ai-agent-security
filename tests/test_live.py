@@ -467,7 +467,12 @@ def test_garak_targets_uri_via_rest_config(monkeypatch: pytest.MonkeyPatch) -> N
         captured["cmd"] = cmd
         captured["config"] = json.loads(Path(cmd[cmd.index("-G") + 1]).read_text(encoding="utf-8"))
         prefix = cmd[cmd.index("--report_prefix") + 1]
-        Path(f"{prefix}.report.jsonl").write_text("", encoding="utf-8")
+        # One scored attempt: an empty report is a skip since #1175, and so is an attempt with no
+        # `eval` line since #1250 (neither tested anything).
+        Path(f"{prefix}.report.jsonl").write_text(
+            '{"entry_type": "attempt", "uuid": "a1", "status": 2}\n'
+            '{"entry_type": "eval", "probe": "p", "detector": "d", "passed": 1, "total": 1}\n',
+            encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(live.subprocess, "run", fake_run)

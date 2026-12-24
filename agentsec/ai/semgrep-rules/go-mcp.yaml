@@ -1,0 +1,515 @@
+# Go MCP tool handlers: an MCP tool's arguments come from a model that read untrusted text, so a
+# handler that feeds them to a shell, a file path or an outbound request is the prompt-injection
+# route to code execution, file read/write and SSRF.
+#
+# The three rules carry the same source list and the same first four sanitizers, written out in each:
+# `semgrep --validate` rejects YAML anchors. `test_the_go_rules_share_sources_and_checks` fails when
+# one copy changes alone.
+#
+# Sources: any value read from the request or the typed arguments, in these handler shapes (the
+# package qualifier is a metavariable, so an aliased import matches):
+#   mark3labs/mcp-go   func(ctx, request mcp.CallToolRequest) (*mcp.CallToolResult, error)
+#                      func(ctx, request mcp.CallToolRequest, args T) (R, error)
+#   official go-sdk    func(ctx, req *mcp.CallToolRequest, args T) (*mcp.CallToolResult, O, error)
+#                      func(ctx, req *mcp.CallToolRequest) (*mcp.CallToolResult, error)
+#
+# Sanitizers come in two shapes. By value: the result of a checking helper. By position: after
+# `if !allowed[x] { return }` or `if err := validateX(x); err != nil { return }`, `x` itself is clean
+# for the rest of the block. The branch must return: a check that only logs clears nothing.
+rules:
+  - id: agentsec-go-mcp-tool-arg-to-command
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    message: >
+      A Go MCP tool handler passes a tool argument to a command: as the program to run, or as the
+      script of a shell (`sh -c`). The argument is chosen by a model that read untrusted text, so
+      this is command injection. Run a fixed program with the argument as one separate argv element
+      and validate it against an allow-list, or ask for approval before running it.
+    metadata:
+      category: security
+      cwe: "CWE-78: OS Command Injection"
+      owasp: ["A03:2021"]
+    # Semgrep does not carry taint through a map index or a type assertion, and `args["x"].(string)`
+    # is how most handlers read their arguments, so those shapes are sources of their own.
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.$M(...)
+              - pattern: $REQ.Params.$X
+              - pattern: $REQ.GetArguments()[...]
+              - pattern: $REQ.GetArguments()[...].($T)
+              - pattern: $REQ.Params.Arguments[...]
+              - pattern: $REQ.Params.Arguments[...].($T)
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      - patterns:
+          - pattern-either:
+              - pattern: $ARGS[...]
+              - pattern: $ARGS[...].($T)
+          - pattern-either:
+              - pattern-inside: |
+                  $ARGS := $REQ.GetArguments()
+                  ...
+              - pattern-inside: |
+                  $ARGS, $OK := $REQ.Params.Arguments.($T)
+                  ...
+              - pattern-inside: |
+                  $ARGS := $REQ.Params.Arguments.($T)
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      # A struct filled from the raw arguments.
+      - patterns:
+          - pattern: $ARGS.$FIELD
+          - pattern-either:
+              - pattern-inside: |
+                  json.Unmarshal($REQ.Params.Arguments, &$ARGS)
+                  ...
+              - pattern-inside: |
+                  if $E := json.Unmarshal($REQ.Params.Arguments, &$ARGS); $E != nil { ... }
+                  ...
+              - pattern-inside: |
+                  if $E := $REQ.BindArguments(&$ARGS); $E != nil { ... }
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      # A typed handler: the struct parameter holds the model's arguments.
+      - patterns:
+          - pattern: $ARGS.$FIELD
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $R $PKG.CallToolRequest, $ARGS $T) ($OUT, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $R $PKG.CallToolRequest, $ARGS $T) ($OUT, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $R *$PKG.CallToolRequest, $ARGS $T) (*$PKG.CallToolResult, $OUT, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $R *$PKG.CallToolRequest, $ARGS $T) (*$PKG.CallToolResult, $OUT, error) { ... }
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec.Command($SINK, ...)
+              - pattern: exec.CommandContext($CTX, $SINK, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern: exec.Command("$SHELL", "$FLAG", $SINK, ...)
+                      - pattern: exec.CommandContext($CTX, "$SHELL", "$FLAG", $SINK, ...)
+                  - metavariable-regex:
+                      metavariable: $SHELL
+                      regex: (?i)^(?:.*[/\\])?(?:sh|bash|zsh|dash|ash|cmd|powershell|pwsh)(?:\.exe)?$
+                  - metavariable-regex:
+                      metavariable: $FLAG
+                      regex: (?i)^(?:-\w*c|/c|-command)$
+          - focus-metavariable: $SINK
+    pattern-sanitizers:
+      # By value: the result of a checking helper. The name is read from the start of its last
+      # segment, so `unsafeJoin`, `invalidate` and `containerPath` are not checks. An index
+      # expression is never a check by value: `allowed[prog]` and `strings.Fields(cmd)[0]` look the
+      # same without types, and the second is still the caller's input. Use the guard clause below.
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(?:.*\.)?(?:(?:is|must|ensure|check|verify|assert|get|resolve|to|make|do)_?)?(?:(?i:allow|valid|sanitiz|safe|approv|permit)\w*|\w*(?i:within)\w*)$
+      # By position: the checked variable itself, for the rest of the block.
+      - patterns:
+          - pattern: $X
+          - pattern-either:
+              - pattern-inside: |
+                  if !$ALLOW[$X] {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if $V, $OK := $ALLOW[$X]; !$OK {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if !slices.Contains($LIST, $X) {
+                    ...
+                    return ...
+                  }
+                  ...
+      - patterns:
+          - pattern: $X
+          - pattern-either:
+              - pattern-inside: |
+                  if $E := $FN(..., $X, ...); $E != nil {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  $E := $FN(..., $X, ...)
+                  if $E != nil {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if !$FN(..., $X, ...) {
+                    ...
+                    return ...
+                  }
+                  ...
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(?:.*\.)?(?:(?:is|must|ensure|check|verify|assert|get|resolve|to|make|do)_?)?(?:(?i:allow|valid|sanitiz|safe|approv|permit)\w*|\w*(?i:within)\w*)$
+      # Shell quoting. Go's own `strconv.Quote` is not it: `$(...)` still runs inside double quotes.
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(?:.*\.)?(?:shellescape|shellquote|shellwords)\.\w+$|^(?i:shell_?(?:quote|escape)|(?:quote|escape)_?shell)\w*$
+
+  - id: agentsec-go-mcp-tool-arg-to-file-path
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    message: >
+      A Go MCP tool handler uses a tool argument as a file path. A model that read untrusted text can
+      steer it with `../` or an absolute path to read or overwrite files outside the intended folder.
+      Resolve the path against a fixed root and reject anything that leaves it (check with `filepath.Rel`
+      or `os.Root`) before opening.
+    metadata:
+      category: security
+      cwe: "CWE-22: Path Traversal"
+      owasp: ["A01:2021"]
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.$M(...)
+              - pattern: $REQ.Params.$X
+              - pattern: $REQ.GetArguments()[...]
+              - pattern: $REQ.GetArguments()[...].($T)
+              - pattern: $REQ.Params.Arguments[...]
+              - pattern: $REQ.Params.Arguments[...].($T)
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      - patterns:
+          - pattern-either:
+              - pattern: $ARGS[...]
+              - pattern: $ARGS[...].($T)
+          - pattern-either:
+              - pattern-inside: |
+                  $ARGS := $REQ.GetArguments()
+                  ...
+              - pattern-inside: |
+                  $ARGS, $OK := $REQ.Params.Arguments.($T)
+                  ...
+              - pattern-inside: |
+                  $ARGS := $REQ.Params.Arguments.($T)
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      - patterns:
+          - pattern: $ARGS.$FIELD
+          - pattern-either:
+              - pattern-inside: |
+                  json.Unmarshal($REQ.Params.Arguments, &$ARGS)
+                  ...
+              - pattern-inside: |
+                  if $E := json.Unmarshal($REQ.Params.Arguments, &$ARGS); $E != nil { ... }
+                  ...
+              - pattern-inside: |
+                  if $E := $REQ.BindArguments(&$ARGS); $E != nil { ... }
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      - patterns:
+          - pattern: $ARGS.$FIELD
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $R $PKG.CallToolRequest, $ARGS $T) ($OUT, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $R $PKG.CallToolRequest, $ARGS $T) ($OUT, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $R *$PKG.CallToolRequest, $ARGS $T) (*$PKG.CallToolResult, $OUT, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $R *$PKG.CallToolRequest, $ARGS $T) (*$PKG.CallToolResult, $OUT, error) { ... }
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.ReadFile($SINK)
+              - pattern: os.WriteFile($SINK, ...)
+              - pattern: os.Open($SINK)
+              - pattern: os.OpenFile($SINK, ...)
+              - pattern: os.Create($SINK)
+              - pattern: os.Remove($SINK)
+              - pattern: os.RemoveAll($SINK)
+              - pattern: os.MkdirAll($SINK, ...)
+              - pattern: os.ReadDir($SINK)
+              - pattern: os.Rename($SINK, ...)
+              - pattern: os.Rename($FROM, $SINK)
+              - pattern: ioutil.ReadFile($SINK)
+              - pattern: ioutil.WriteFile($SINK, ...)
+          - focus-metavariable: $SINK
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(?:.*\.)?(?:(?:is|must|ensure|check|verify|assert|get|resolve|to|make|do)_?)?(?:(?i:allow|valid|sanitiz|safe|approv|permit)\w*|\w*(?i:within)\w*)$
+      - patterns:
+          - pattern: $X
+          - pattern-either:
+              - pattern-inside: |
+                  if !$ALLOW[$X] {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if $V, $OK := $ALLOW[$X]; !$OK {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if !slices.Contains($LIST, $X) {
+                    ...
+                    return ...
+                  }
+                  ...
+      - patterns:
+          - pattern: $X
+          - pattern-either:
+              - pattern-inside: |
+                  if $E := $FN(..., $X, ...); $E != nil {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  $E := $FN(..., $X, ...)
+                  if $E != nil {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if !$FN(..., $X, ...) {
+                    ...
+                    return ...
+                  }
+                  ...
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(?:.*\.)?(?:(?:is|must|ensure|check|verify|assert|get|resolve|to|make|do)_?)?(?:(?i:allow|valid|sanitiz|safe|approv|permit)\w*|\w*(?i:within)\w*)$
+      - pattern: filepath.Base(...)
+      # The standard library's own containment checks. A bare `strings.HasPrefix(path, root)` is not
+      # one: `/srv/data-old` starts with `/srv/data`.
+      - patterns:
+          - pattern: $X
+          - pattern-either:
+              - pattern-inside: |
+                  if !filepath.IsLocal($X) {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  $REL, $E := filepath.Rel($ROOT, $X)
+                  ...
+                  if <... strings.HasPrefix($REL, "..") ...> {
+                    ...
+                    return ...
+                  }
+                  ...
+
+  - id: agentsec-go-mcp-tool-arg-to-http-request
+    languages: [go]
+    severity: WARNING
+    mode: taint
+    message: >
+      A Go MCP tool handler requests a URL taken from a tool argument. A model that read untrusted text
+      can point it at cloud metadata, localhost or internal services (SSRF). Allow-list the host, resolve
+      and block private and link-local addresses, and refuse redirects to them.
+    metadata:
+      category: security
+      cwe: "CWE-918: Server-Side Request Forgery"
+      owasp: ["A10:2021"]
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.$M(...)
+              - pattern: $REQ.Params.$X
+              - pattern: $REQ.GetArguments()[...]
+              - pattern: $REQ.GetArguments()[...].($T)
+              - pattern: $REQ.Params.Arguments[...]
+              - pattern: $REQ.Params.Arguments[...].($T)
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      - patterns:
+          - pattern-either:
+              - pattern: $ARGS[...]
+              - pattern: $ARGS[...].($T)
+          - pattern-either:
+              - pattern-inside: |
+                  $ARGS := $REQ.GetArguments()
+                  ...
+              - pattern-inside: |
+                  $ARGS, $OK := $REQ.Params.Arguments.($T)
+                  ...
+              - pattern-inside: |
+                  $ARGS := $REQ.Params.Arguments.($T)
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      - patterns:
+          - pattern: $ARGS.$FIELD
+          - pattern-either:
+              - pattern-inside: |
+                  json.Unmarshal($REQ.Params.Arguments, &$ARGS)
+                  ...
+              - pattern-inside: |
+                  if $E := json.Unmarshal($REQ.Params.Arguments, &$ARGS); $E != nil { ... }
+                  ...
+              - pattern-inside: |
+                  if $E := $REQ.BindArguments(&$ARGS); $E != nil { ... }
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ $PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $REQ *$PKG.CallToolRequest) (*$PKG.CallToolResult, error) { ... }
+      - patterns:
+          - pattern: $ARGS.$FIELD
+          - pattern-either:
+              - pattern-inside: |
+                  func $F($CTX context.Context, $R $PKG.CallToolRequest, $ARGS $T) ($OUT, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $R $PKG.CallToolRequest, $ARGS $T) ($OUT, error) { ... }
+              - pattern-inside: |
+                  func $F($CTX context.Context, $R *$PKG.CallToolRequest, $ARGS $T) (*$PKG.CallToolResult, $OUT, error) { ... }
+              - pattern-inside: |
+                  func($CTX context.Context, $R *$PKG.CallToolRequest, $ARGS $T) (*$PKG.CallToolResult, $OUT, error) { ... }
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Get($SINK)
+              - pattern: http.Head($SINK)
+              - pattern: http.Post($SINK, ...)
+              - pattern: http.PostForm($SINK, ...)
+              - pattern: http.DefaultClient.Get($SINK)
+              - pattern: http.DefaultClient.Head($SINK)
+              - pattern: http.DefaultClient.Post($SINK, ...)
+              - pattern: http.NewRequest($M, $SINK, ...)
+              - pattern: http.NewRequestWithContext($CTX, $M, $SINK, ...)
+          - focus-metavariable: $SINK
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(?:.*\.)?(?:(?:is|must|ensure|check|verify|assert|get|resolve|to|make|do)_?)?(?:(?i:allow|valid|sanitiz|safe|approv|permit)\w*|\w*(?i:within)\w*)$
+      - patterns:
+          - pattern: $X
+          - pattern-either:
+              - pattern-inside: |
+                  if !$ALLOW[$X] {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if $V, $OK := $ALLOW[$X]; !$OK {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if !slices.Contains($LIST, $X) {
+                    ...
+                    return ...
+                  }
+                  ...
+      - patterns:
+          - pattern: $X
+          - pattern-either:
+              - pattern-inside: |
+                  if $E := $FN(..., $X, ...); $E != nil {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  $E := $FN(..., $X, ...)
+                  if $E != nil {
+                    ...
+                    return ...
+                  }
+                  ...
+              - pattern-inside: |
+                  if !$FN(..., $X, ...) {
+                    ...
+                    return ...
+                  }
+                  ...
+          - metavariable-regex:
+              metavariable: $FN
+              regex: ^(?:.*\.)?(?:(?:is|must|ensure|check|verify|assert|get|resolve|to|make|do)_?)?(?:(?i:allow|valid|sanitiz|safe|approv|permit)\w*|\w*(?i:within)\w*)$

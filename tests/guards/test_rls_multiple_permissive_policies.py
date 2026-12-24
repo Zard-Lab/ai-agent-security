@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.rls_multiple_permissive_policies import RlsMultiplePermissivePoliciesGuard
+from tests._timing import (
+    NormalizedCostBudget,
+    assert_growth,
+    assert_normalized_cost,
+    calibration_seconds,
+    register_normalized,
+)
 from tests.guards._common import *  # noqa: F401,F403
 
 
@@ -110,18 +119,53 @@ def test_rlsmp_poisoned_policy_name_does_not_become_the_table(tmp_path: Path) ->
     assert "`notes`" in findings[0].message and "`orders`" not in findings[0].message
 
 
-def test_rls_multiple_hostile_headless_sql_is_linear(tmp_path: Path) -> None:
-    # Regression (issue #419): same `create\s+policy\b.*?;` O(n²) class as rls-permissive-policy;
-    # see iter_statement_spans. Actual ~0.01s; quadratic at this size takes minutes.
-    import time
+# Issue #419's property for this guard, as a growth class instead of a wall-clock ceiling (#1265
+# Part C). The test used to end on `assert time.monotonic() - start < 5.0` over 30000 heads. The
+# Windows CI host stalls a single test by 20-40x even when the Linux margin is healthy (the #1265
+# RCA), so no absolute ceiling is safe there; a growth ratio is load-independent within a run.
+#
+# Measured on an idle Linux box (2026-12-13, load under 1.0), sizes 4000/8000/16000/32000: ratios
+# 1.92-2.06 per 2x step over 11 runs, readings 23-210 ms, 1.2-2.8s for the test. The smallest size
+# is 4000 so the first reading is not a few milliseconds of noise (Part B's handler-fallback
+# lesson). With the old `create\s+policy\b.*?;` finditer back in place the readings were
+# 1.05/4.2/16.8s (ratios 3.9-4.05, quadratic, 3 of 3 runs); the top size is skipped by the probe's
+# 60s ceiling.
+#
+# The growth ratio is blind to a constant-factor slowdown, so that direction gets its own check
+# (CLAUDE.md Rule 1). Healthy 0.034-0.041 units per head over 11 idle runs; with the whole scan run
+# five times over, 0.191-0.195.
+_HEADLESS_COST = register_normalized(
+    NormalizedCostBudget(
+        name="rls-multiple-permissive-policies/cost-per-headless-create-policy",
+        units_per_item=0.14,
+        measured=0.041,
+        regression=0.193,
+        why="constant-factor slowdown in the CREATE POLICY statement scan",
+    )
+)
 
-    sql = tmp_path / "sql"
-    sql.mkdir()
-    (sql / "hostile.sql").write_text("create policy " * 30_000, encoding="utf-8")  # no `;` anywhere
-    start = time.monotonic()
-    findings = RlsMultiplePermissivePoliciesGuard().run(tmp_path, _sqlprof(tmp_path))
-    assert time.monotonic() - start < 5.0, "quadratic statement scan reintroduced"
-    assert findings == []
+
+@pytest.mark.slow
+def test_rls_multiple_hostile_headless_sql_is_linear(tmp_path: Path) -> None:
+    # Regression (issue #419): `create\s+policy\b.*?;` re-scanned to EOF from every head when no
+    # `;` exists, O(n^2) on hostile SQL; `iter_statement_spans` bails after one linear pass. A real
+    # policy pair sits ahead of the `;`-less tail, so the finding proves the file was parsed.
+    sizes = [4000, 8000, 16000, 32000]
+    roots: dict[int, Path] = {}
+    for n in sizes:
+        roots[n] = tmp_path / f"n{n}"
+        (roots[n] / "sql").mkdir(parents=True)
+        (roots[n] / "sql" / "hostile.sql").write_text(_PAIR + "create policy " * n, encoding="utf-8")
+    guard = RlsMultiplePermissivePoliciesGuard()
+    findings: dict[int, int] = {}
+
+    def scan(n: int) -> None:
+        findings[n] = len(guard.run(roots[n], _sqlprof(roots[n])))
+
+    calibration = calibration_seconds()
+    elapsed = assert_growth(scan, sizes, expected="linear")
+    assert findings[sizes[-1]] == 1, "the leading policy pair must still be reported"
+    assert_normalized_cost(elapsed[-1], sizes[-1], _HEADLESS_COST, calibration=calibration)
 
 
 # --- issue #500: comment blanking must not hide a live policy pair ------------------------------

@@ -258,6 +258,17 @@
       "cve": "CVE-2026-42559"
     },
     {
+      "package": "tauri",
+      "ecosystem": "cargo",
+      "fixed_in": [
+        "2.11.1"
+      ],
+      "affected_from": "2.0.0",
+      "severity": "medium",
+      "name": "Tauri — is_local_url() reads a remote URL as a trusted local origin on Windows and Android when an app protocol is registered (CVE-2026-42184, CVSS 4.0 6.1, GHSA-7gmj-67g7-phm9); Tauri 1.x is not affected",
+      "cve": "CVE-2026-42184"
+    },
+    {
       "package": "apollo-mcp-server",
       "ecosystem": "cargo",
       "fixed_in": [

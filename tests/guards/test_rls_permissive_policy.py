@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.rls_permissive_policy import RlsPermissivePolicyGuard
+from tests._timing import (
+    NormalizedCostBudget,
+    assert_growth,
+    assert_normalized_cost,
+    calibration_seconds,
+    register_normalized,
+)
 from tests.guards._common import *  # noqa: F401,F403
 
 
@@ -147,19 +156,57 @@ def test_rls_permissive_line_numbers_survive_a_poisoned_file(tmp_path: Path) -> 
     assert len(findings) == 1 and findings[0].location.endswith(":2")
 
 
+# Issue #419's property for this guard, as a growth class instead of a wall-clock ceiling (#1265
+# Part C). The test used to end on `assert time.monotonic() - start < 5.0` over 30000 heads, and
+# failed on the Windows CI host on healthy code: that host stalls a single test by 20-40x even when
+# the Linux margin is healthy (the #1265 RCA), so no absolute ceiling is safe there. A growth ratio
+# is load-independent within a run.
+#
+# Measured on an idle Linux box (2026-12-13, load under 1.0), sizes 4000/8000/16000/32000: ratios
+# 1.93-2.06 per 2x step over 11 runs, readings 23-220 ms, 1.2-1.5s for the test. The smallest size
+# is 4000 so the first reading is not a few milliseconds of noise (Part B's handler-fallback
+# lesson). With the old `create\s+policy\b.*?;` finditer back in place the readings were
+# 1.05/4.2/16.8s (ratios 3.82-4.02, quadratic, 3 of 3 runs); the top size is skipped by the probe's
+# 60s ceiling.
+#
+# The growth ratio is blind to a constant-factor slowdown, so that direction gets its own check
+# (CLAUDE.md Rule 1). Healthy 0.039-0.042 units per head over 11 idle runs; with the whole scan run
+# five times over, 0.200-0.208.
+_HEADLESS_COST = register_normalized(
+    NormalizedCostBudget(
+        name="rls-permissive-policy/cost-per-headless-create-policy",
+        units_per_item=0.15,
+        measured=0.042,
+        regression=0.204,
+        why="constant-factor slowdown in the CREATE POLICY statement scan",
+    )
+)
+
+
+@pytest.mark.slow
 def test_rls_permissive_hostile_headless_sql_is_linear(tmp_path: Path) -> None:
     # Regression (issue #419): the `create\s+policy\b.*?;` finditer re-scanned to EOF from every
-    # head when no `;` exists — O(n²) on hostile SQL. `iter_statement_spans` bails after one
-    # linear pass. Actual ~0.01s; the quadratic form at this size takes minutes.
-    import time
+    # head when no `;` exists, O(n^2) on hostile SQL. `iter_statement_spans` bails after one
+    # linear pass. A real always-true policy sits ahead of the `;`-less tail, so the finding proves
+    # the file was parsed.
+    sizes = [4000, 8000, 16000, 32000]
+    roots: dict[int, Path] = {}
+    for n in sizes:
+        roots[n] = tmp_path / f"n{n}"
+        (roots[n] / "sql").mkdir(parents=True)
+        (roots[n] / "sql" / "hostile.sql").write_text(
+            "CREATE POLICY p ON public.t USING (true);\n" + "create policy " * n, encoding="utf-8"
+        )
+    guard = RlsPermissivePolicyGuard()
+    findings: dict[int, int] = {}
 
-    sql = tmp_path / "sql"
-    sql.mkdir()
-    (sql / "hostile.sql").write_text("create policy " * 30_000, encoding="utf-8")  # no `;` anywhere
-    start = time.monotonic()
-    findings = RlsPermissivePolicyGuard().run(tmp_path, _sqlprof(tmp_path))
-    assert time.monotonic() - start < 5.0, "quadratic statement scan reintroduced"
-    assert findings == []
+    def scan(n: int) -> None:
+        findings[n] = len(guard.run(roots[n], _sqlprof(roots[n])))
+
+    calibration = calibration_seconds()
+    elapsed = assert_growth(scan, sizes, expected="linear")
+    assert findings[sizes[-1]] == 1, "the leading always-true policy must still be reported"
+    assert_normalized_cost(elapsed[-1], sizes[-1], _HEADLESS_COST, calibration=calibration)
 
 
 def test_rls_permissive_dollar_quoted_prose_does_not_hide_a_real_policy(tmp_path: Path) -> None:

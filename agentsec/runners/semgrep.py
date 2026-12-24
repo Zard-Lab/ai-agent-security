@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,19 @@ _LOCAL_CONFIGS = [str(SEMGREP_RULES_DIR)]
 # they are a Tier-1 advisory fetch — added only at network tier >= 1 (issue #421).
 _REGISTRY_CONFIGS = ["p/python", "p/owasp-top-ten", "p/secrets"]
 
+_OWASP_2021 = re.compile(r"\bA(0[1-9]|10):2021\b")
+
+
+def _standards(metadata: Any) -> list[str]:
+    """`OWASP:A0N` tags from a rule's own `metadata.owasp`, a string or a list of them.
+
+    Only the 2021 edition is read: our ids are 2021's, and the numbers move between editions (SSRF is
+    A10 in 2021). A rule that names none keeps `OWASP:A03`, the tag every result used to carry."""
+    owasp = metadata.get("owasp") if isinstance(metadata, dict) else None
+    entries = owasp if isinstance(owasp, list) else [owasp]
+    found = [f"OWASP:A{m.group(1)}" for e in entries if isinstance(e, str) for m in _OWASP_2021.finditer(e)]
+    return list(dict.fromkeys(found)) or ["OWASP:A03"]
+
 
 class SemgrepRunner(Runner):
     id = "semgrep"
@@ -36,7 +50,8 @@ class SemgrepRunner(Runner):
     executes_repo_code = False
 
     def applies(self, profile: StackProfile) -> bool:
-        return "python" in profile.features
+        # `mcp-go` brings the Go tool-handler rules in `go-mcp.yaml` (command, path, SSRF).
+        return "python" in profile.features or "mcp-go" in profile.features
 
     def coverage_note(self, profile: StackProfile) -> str | None:
         """Tier 0 runs the local pack ONLY — disclose the rules that are NOT loaded (#434).
@@ -57,7 +72,15 @@ class SemgrepRunner(Runner):
         )
 
     def invoke(self, root: Path, profile: StackProfile) -> str:
-        targets = [str(p) for p in profile.python_paths()] or [str(root)]
+        # A Go MCP server is scanned from the root: its sources are not under the python dirs.
+        # `vendor/` is excluded by name: semgrep's own default does it, but a repo that ships a
+        # `.semgrepignore` replaces those defaults, and `DEFAULT_EXCLUDE_DIRS` does not list it.
+        excludes = semgrep_exclude_args()
+        if "mcp-go" in profile.features:
+            targets = [str(root)]
+            excludes += ["--exclude", "vendor"]
+        else:
+            targets = [str(p) for p in profile.python_paths()] or [str(root)]
         # Tier 0 (offline default): the pinned on-disk pack only — no network. The remote
         # registry packs join at tier >= 1 (a disclosed advisory fetch), so the Tier-0
         # "offline" promise actually holds and a deterministic/baseline run stays hermetic (#421).
@@ -77,7 +100,7 @@ class SemgrepRunner(Runner):
             # the `DEFAULT_EXCLUDE_DIRS` floor the guards enforce (#860). NB: the form is the bare
             # dir name, NOT bandit's `*/name/*` glob — see `semgrep_exclude_args`.
             ["semgrep", "--json", "--quiet", "--error", "--disable-version-check", "--metrics=off",
-             *semgrep_exclude_args(), *cfg, *targets],
+             *excludes, *cfg, *targets],
             cwd=root,
         )
         # semgrep exit codes: 0 = clean, 1 = findings (via --error), >= 2 = a fatal error
@@ -120,7 +143,7 @@ class SemgrepRunner(Runner):
                     location=loc,
                     message=str(extra.get("message") or "")[:200],
                     rule=rule,
-                    standards=["OWASP:A03"],
+                    standards=_standards(extra.get("metadata")),
                 )
             )
         # The scanner's OWN error array — files it could not parse, rules it could not

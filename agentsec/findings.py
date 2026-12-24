@@ -595,14 +595,25 @@ def _area(check_id: str) -> str:
     return _AREA_LEGACY.get(check_id) or _NONREGISTRY_AREA.get(check_id, FALLBACK_AREA)
 
 
-def to_human_summary(findings: list[Finding]) -> str:
+def to_human_summary(findings: list[Finding], not_run: list[str] | None = None) -> str:
     """Render a plain-English summary for a non-technical reader (the vibe view).
 
     No file paths, rule ids, or code — just what is wrong, why it matters, and how
     to fix it, grouped by app area, with a ship-readiness verdict and a top-3.
     A pure function over the same `Finding` list `to_markdown` uses (no second scan).
+
+    `not_run` names requested checks that did not happen (a skipped live scanner, an ingested
+    report that tested nothing). When it is non-empty the summary never opens with the
+    all-clear, and a warning sits right under the verdict (#1250 M2).
     """
+    warning = (
+        f"⚠ Some requested checks did not run, so this is not an all-clear: {', '.join(not_run)}. "
+        "The technical detail below says why."
+    ) if not_run else ""
     if not findings:
+        if warning:
+            return (f"# Security check: incomplete ⚠\n\n{warning}\n\n"
+                    "The checks that did run found nothing.\n")
         return "# Security check — all clear ✅\n\nNothing needs fixing right now.\n"
     ordered = sort_findings(findings)
     # The verdict, tally and top-3 are computed over LIVE findings only: a superseded (historical)
@@ -630,6 +641,8 @@ def to_human_summary(findings: list[Finding]) -> str:
     if n_hist:
         tally += f"; {n_hist} governed by the schema dump, not counted"
     lines = [f"# Security check — {len(live)} issue(s) found", "", verdict, "", f"_({tally})_", ""]
+    if warning:
+        lines += [warning, ""]
 
     # Fix these first: the top 3 by exploitability (severity x confidence x reachability),
     # not just severity — so a proven bug in product code beats a surfacing or test-only one.
@@ -719,6 +732,22 @@ _GUARD_BUDGET_NOTIFICATION_DESCRIPTOR: dict[str, Any] = {
     },
 }
 
+# The reportingDescriptor for a live scanner (`agentsec live`) that was requested but did not
+# run, or ran zero tests (#1175). Level `error`, like the budget descriptor: the scanner's checks
+# did not happen at all, and a consumer must be able to key on that without string-matching.
+LIVE_SKIPPED_NOTIFICATION_ID = "agentsec/live-scanner-skipped"
+_LIVE_SKIPPED_NOTIFICATION_DESCRIPTOR: dict[str, Any] = {
+    "id": LIVE_SKIPPED_NOTIFICATION_ID,
+    "name": "LiveScannerSkipped",
+    "shortDescription": {"text": "A requested live scanner did not run"},
+    "fullDescription": {
+        "text": (
+            "The named live scanner was requested but did not run, or ran zero tests. None of "
+            "its checks happened for this scan, so absence of its findings is not a pass."
+        )
+    },
+}
+
 # The reportingDescriptor backing every coverage notice we emit as a SARIF notification.
 # One descriptor (rather than none) so consumers can group/filter the disclosure by a stable id.
 COVERAGE_NOTIFICATION_ID = "agentsec/coverage-disclosure"
@@ -743,6 +772,7 @@ def to_sarif(
     *,
     notifications: list[str] | None = None,
     budget_exceeded: list[str] | None = None,
+    live_skipped: list[tuple[str, str]] | None = None,
     uri_prefix: str = "",
 ) -> dict[str, Any]:
     """Render findings as a SARIF 2.1.0 log (GitHub code-scanning ingestible).
@@ -770,6 +800,11 @@ def to_sarif(
     is harder than a disclosure (those checks did not complete at all; the CLI gate fails on
     it unconditionally). The aggregate line also arrives via `notifications` (it is part of
     `coverage_notices()`), deliberately: a consumer reading either channel still learns of it.
+
+    `live_skipped` (#1175) carries the (scanner, reason) pairs of live scanners that were
+    requested but did not run or ran zero tests, one `error`-level notification each under
+    `LIVE_SKIPPED_NOTIFICATION_ID`, with the same aggregate-line-in-`notifications` redundancy.
+    The reason can quote a scanner's stderr, so it is neutralized like finding text.
 
     Every field, including `locations[].physicalLocation.artifactLocation.uri`, is rendered from a
     `sanitize_finding()` copy — this is the machine-readable, pipe-out-to-a-downstream-tool path
@@ -832,7 +867,7 @@ def to_sarif(
         "rules": list(rules.values()),
     }
     run: dict[str, Any] = {"tool": {"driver": driver}, "results": results}
-    if notifications or budget_exceeded:
+    if notifications or budget_exceeded or live_skipped:
         descriptors: list[dict[str, Any]] = []
         tool_notes: list[dict[str, Any]] = []
         if notifications:
@@ -862,6 +897,20 @@ def to_sarif(
                 }
                 for gid in budget_exceeded
             )
+        if live_skipped:
+            descriptors.append(_LIVE_SKIPPED_NOTIFICATION_DESCRIPTOR)
+            tool_notes.extend(
+                {
+                    "descriptor": {"id": LIVE_SKIPPED_NOTIFICATION_ID},
+                    "level": "error",
+                    "message": {
+                        "text": neutralize_delivery_markers(
+                            f"Live scanner '{name}' did not run: {reason}"
+                        )
+                    },
+                }
+                for name, reason in live_skipped
+            )
         run["invocations"] = [
             {
                 # True: the tool completed. A coverage gap is a disclosure, not a failed run —
@@ -883,10 +932,11 @@ def to_sarif(
 
 
 def to_sarif_json(findings: list[Finding], *, notifications: list[str] | None = None,
-                  budget_exceeded: list[str] | None = None, uri_prefix: str = "") -> str:
+                  budget_exceeded: list[str] | None = None,
+                  live_skipped: list[tuple[str, str]] | None = None, uri_prefix: str = "") -> str:
     return json.dumps(
         to_sarif(findings, notifications=notifications, budget_exceeded=budget_exceeded,
-                 uri_prefix=uri_prefix),
+                 live_skipped=live_skipped, uri_prefix=uri_prefix),
         indent=2,
     )
 

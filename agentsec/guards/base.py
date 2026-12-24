@@ -80,6 +80,7 @@ Text & call-site scanning
 
 Comment & string blanking
   strip_go_comments                Blank Go `//` and `/* */` comments, and optionally string content...
+  strip_rust_comments              Blank Rust `//` and `/* */` comments, and optionally string content...
   strip_php_heredocs               Blank PHP heredoc/nowdoc BODIES (`<<<EOT ... EOT` / `<<<'EOT' ... EOT`)...
   strip_php_comments               Blank PHP `//`, `#`, and `/* */` comments, preserving layout...
   strip_java_comments              Blank Java `//` and `/* */` comments, preserving layout...
@@ -3238,6 +3239,121 @@ def _blank_line_keep_terminator(line: str) -> str:
     return " " * len(line)
 
 
+# The openers the Rust scanner stops at. A raw string's `r` must start the token, so an identifier that
+# ends in `r` does not open one, and `r#type` (a raw identifier) has no quote after its `#`.
+_RUST_TOKEN = re.compile(r"""//|/\*|(?<![A-Za-z0-9_])[bc]?r(?P<hashes>#*)"|"|'""")
+_RUST_BLOCK_EDGE = re.compile(r"/\*|\*/")
+_RUST_STRING_REST = re.compile(r'(?:[^"\\]|\\.)*+"', re.S)
+# A char or byte literal: one character, or one escape, closed on the spot. Anything else after a `'` is
+# a lifetime (`&'a str`) or a loop label (`'outer:`), which never closes.
+_RUST_CHAR = re.compile(r"'(?:\\(?:u\{[0-9A-Fa-f_]{1,8}\}|x[0-9A-Fa-f]{2}|[^\n])|[^'\\\n])'")
+
+
+def _rust_block_comment_end(text: str, start: int) -> int:
+    """The offset past the `*/` that closes the `/*` at `start`, counting nested comments; -1 if none."""
+    depth = 0
+    for m in _RUST_BLOCK_EDGE.finditer(text, start):
+        depth += 1 if m.group() == "/*" else -1
+        if depth == 0:
+            return m.end()
+    return -1
+
+
+def strip_rust_comments(text: str, *, strings: Literal["keep", "raw", "all"] = "keep") -> str:
+    """Blank Rust `//` and `/* */` comments, and optionally string content, preserving layout.
+    String/char/raw-string-aware, so a `//` or `/*` inside a literal is not mistaken for a comment, and
+    a lifetime (`&'a str`) or a loop label is not mistaken for an open char literal.
+
+    `strings` works as in `strip_go_comments`: `"all"` blanks the content of every literal, `"raw"` only
+    that of raw strings, the default `"keep"` none. The delimiters always stay.
+
+    What differs from Go (Rust Reference, "Comments" and "Tokens"):
+
+    - Block comments NEST: `/* a /* b */ c */` is one comment.
+    - A `"..."` string may span lines. `b"..."` and `c"..."` are the same string with a prefix.
+    - A raw string is `r"..."` or `r#"..."#` with any number of `#`, closed only by a quote followed by
+      as many. `br` and `cr` are the same. There are no escapes inside.
+    - `'` opens a char literal only when one character or one escape and a closing `'` follow.
+
+    Malformed text is capped the way the other scanners cap it. An unterminated string or raw string is
+    left as code, not read as a string to the end of the file. An unterminated `/*` is code too; one
+    whose nesting never balances ends at the first `*/`.
+
+    Doc comments (`///`, `//!`, `/** */`) are comments, code examples included. Every blanked character
+    becomes one space and every `str.splitlines()` boundary is kept, so offsets map back to the source."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    kept = 0  # everything before this offset is already in `out`
+    # Each is set by the first search that reaches the end of the text without a closer. A later one
+    # could only repeat that search, so each costs one pass at most and the scan stays linear. The one
+    # exception is a raw-string closer, cached per `#` count: a file of K openers with K DISTINCT counts
+    # costs K passes, and K is at most about sqrt(2n), so O(n^1.5) in the worst case (measured 0.27s on
+    # a hostile 0.7 MB file). Bounded, and no real source has thousands of distinct `#` counts.
+    block_absent = nesting_broken = string_absent = False
+    raw_absent: set[str] = set()
+
+    def blank(start: int, end: int) -> None:
+        nonlocal kept
+        out.append(text[kept:start])
+        out.append("".join(c if c in _JS_LINE_BOUNDARIES else " " for c in text[start:end]))
+        kept = end
+
+    while i < n:
+        m = _RUST_TOKEN.search(text, i)
+        if m is None:
+            break
+        start, token = m.start(), m.group()
+        i = m.end()
+        if token == "//":  # nosec B105 (a comment/string token, not a password)
+            end = text.find("\n", start)
+            end = n if end < 0 else end
+            blank(start, end)
+            i = end
+        elif token == "/*":  # nosec B105 (a comment/string token, not a password)
+            if block_absent:
+                continue
+            end = -1 if nesting_broken else _rust_block_comment_end(text, start)
+            if end < 0:
+                nesting_broken = True
+                close = text.find("*/", i)
+                if close < 0:
+                    block_absent = True
+                    continue
+                end = close + 2
+            blank(start, end)
+            i = end
+        elif token == '"':  # nosec B105 (a comment/string token, not a password)
+            if string_absent:
+                continue
+            rest = _RUST_STRING_REST.match(text, i)
+            if rest is None:
+                string_absent = True
+                continue
+            if strings == "all":
+                blank(i, rest.end() - 1)
+            i = rest.end()
+        elif token == "'":  # nosec B105 (a comment/string token, not a password)
+            char = _RUST_CHAR.match(text, start)
+            if char is None:
+                continue
+            if strings == "all":
+                blank(i, char.end() - 1)
+            i = char.end()
+        else:
+            closer = '"' + m.group("hashes")
+            if closer in raw_absent:
+                continue
+            close = text.find(closer, i)
+            if close < 0:
+                raw_absent.add(closer)
+                continue
+            if strings != "keep":
+                blank(i, close)
+            i = close + len(closer)
+    out.append(text[kept:])
+    return "".join(out)
+
+
 def strip_php_heredocs(text: str) -> str:
     r"""Blank PHP heredoc/nowdoc BODIES (`<<<EOT ... EOT` / `<<<'EOT' ... EOT`) to spaces, preserving
     layout exactly like `strip_php_comments` — same invariant, so callers can compose the two (this
@@ -4123,7 +4239,7 @@ def js_in_identifier_literal(code: str, mask: str, pos: int) -> bool:
 # this module already has (the `strip_*`/`blank_*` helpers above) or, for Python, the `tokenize`
 # pass `open_redirect.py` pioneered — deliberately no new lexer, so a pragma is recognised in
 # exactly the comments the detection side already knows how to skip (issue #424).
-CommentDialect = Literal["python", "js", "sql", "yaml", "hash", "hcl", "go", "php", "java", "ruby"]
+CommentDialect = Literal["python", "js", "sql", "yaml", "hash", "hcl", "go", "php", "java", "ruby", "rust"]
 
 
 def _comment_only(text: str, blanked: str) -> str:
@@ -4356,6 +4472,7 @@ _COMMENT_VIEWS: dict[str, Callable[[str], str]] = {
     "hash": lambda text: _hash_comment_view(text, yaml=False),
     "hcl": _hcl_comment_view,
     "go": lambda text: _comment_only(text, strip_go_comments(text)),
+    "rust": lambda text: _comment_only(text, strip_rust_comments(text)),
     "php": _php_comment_view,
     "java": lambda text: _comment_only(text, strip_java_comments(text)),
     "ruby": lambda text: _comment_only(text, strip_ruby_comments(text)),
@@ -4407,7 +4524,7 @@ def comment_view(text: str, dialect: CommentDialect) -> str:
       requirements / Dockerfile. More view: shell heredocs and TOML triple-quoted strings.
     * `hcl` — `blank_block_comments` plus string-aware `#`/`//` per line; attribute heredoc bodies
       are skipped. More view: a heredoc that is not an attribute value (`jsonencode(<<EOF`).
-    * `go`, `java`, `ruby`, `php` — the respective `strip_*_comments`; PHP heredoc bodies are
+    * `go`, `java`, `ruby`, `rust`, `php` — the respective `strip_*_comments`; PHP heredoc bodies are
       blanked first. More view: a Java text block, a Ruby `%w[]`/heredoc, PHP's HTML mode.
 
     Never raises on any input; a dialect name outside `CommentDialect` is a programming error and
@@ -4461,6 +4578,7 @@ _DIALECT_BY_SUFFIX: dict[str, CommentDialect] = {
     ".yml": "yaml", ".yaml": "yaml",
     ".tf": "hcl", ".hcl": "hcl", ".tfvars": "hcl",
     ".go": "go", ".php": "php", ".java": "java", ".kt": "java", ".rb": "ruby",
+    ".rs": "rust",
     ".toml": "hash", ".ini": "hash", ".cfg": "hash", ".conf": "hash", ".env": "hash", ".sh": "hash",
     ".bash": "hash", ".zsh": "hash", ".dockerfile": "hash", ".properties": "hash",
 }
@@ -4473,7 +4591,7 @@ def comment_dialect_for(path: str | Path) -> CommentDialect | None:
     """The `comment_view` dialect a file's grammar is read under, from its NAME — for the guards
     that iterate several file types through one pragma check site. `.py` → `python`; the JS/TS
     family → `js`; `.sql`; `.yml`/`.yaml` → `yaml` (block scalars are content); `.tf`/`.hcl` →
-    `hcl`; `.go`/`.php`/`.java`/`.rb`; and the `#`-comment configs — `.toml`, `.ini`, `.cfg`,
+    `hcl`; `.go`/`.php`/`.java`/`.rb`/`.rs`; and the `#`-comment configs — `.toml`, `.ini`, `.cfg`,
     `.conf`, `.env*`, shell, `Dockerfile*`/`*.dockerfile`, `requirements*.txt`, `.npmrc` — →
     `hash`. None for a grammar with no comment dialect here (`.json`, `.md`, a generic `.txt`, a
     key or certificate), which `pragma_present` reads as "match the raw text": today's behaviour
@@ -4484,9 +4602,8 @@ def comment_dialect_for(path: str | Path) -> CommentDialect | None:
     only for a name the table cannot: `dockerfile_generator.py` is Python and `.environment.py` is
     Python, not `hash`: under `hash` a `#` line inside their docstrings would read as a comment,
     the very false negative the view exists to close (#990 review, H1). `.kt` reads as `java`,
-    whose comment, string and char-literal grammar it shares. `.rs` is deliberately None: a Rust
-    lifetime (`'a`) would open a phantom char literal in that lexer and hide a same-line `//`
-    pragma (the less-view direction), so Rust stays a raw match until it has a dialect."""
+    whose comment, string and char-literal grammar it shares. `.rs` has its own dialect, since a Rust
+    lifetime (`'a`) would open a phantom char literal in that lexer and hide a same-line `//` pragma."""
     name = Path(path).name.lower()
     suffix = Path(path).suffix.lower()
     known = _DIALECT_BY_SUFFIX.get(suffix)

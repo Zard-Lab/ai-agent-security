@@ -15,8 +15,9 @@ runtime exploitation; installation alone is sufficient to:
 The mitigation is simple and almost never breaks legitimate packages: set
 `ignore-scripts=true` in `.npmrc` at the repo root. This suppresses all lifecycle
 script execution during `npm install`. Projects that genuinely need a package's build
-step can whitelist it with `--ignore-scripts=false` on a per-install basis, keeping
-the default safe.
+step can enable it with `--ignore-scripts=false` on a per-install basis, keeping
+the default safe. That install does run scripts, so in a CI workflow it is still reported
+(#1083); the line pragma below records the decision.
 
 This guard also scans CI workflow files for `npm install` without `--ignore-scripts`,
 because a CI environment that does not pass the flag skips the `.npmrc` setting when
@@ -27,7 +28,11 @@ the flag is missing from npm@<6.x, and more importantly, CI is the highest-value
 
   **`missing-ignore-scripts`** (HIGH): A `package.json` exists but `.npmrc` either does
   not exist or does not contain `ignore-scripts=true`. Also fires for each CI workflow
-  line that invokes `npm install` without the `--ignore-scripts` flag.
+  line that invokes `npm install` without the `--ignore-scripts` flag, or that turns scripts
+  back on with it: npm reads only a literal `false` (`--ignore-scripts=false`,
+  `--ignore-scripts false`, quoted or not) or `--no-ignore-scripts` as an enable, the last such
+  flag on the command wins, and that CLI flag overrides both `.npmrc` and the environment
+  variable below (measured on npm 11.19, #1083).
 
 **Why HIGH?** Supply-chain attacks via npm lifecycle scripts are active and well-documented
 (event-stream, node-ipc, colors/faker, xz-utils-style implants). They are particularly
@@ -119,11 +124,13 @@ _NPM_CONFIG_ENV_TRUE = re.compile(
     re.IGNORECASE,
 )
 
-# Detects `npm install` (with optional flags before/after) but NOT `npm install --ignore-scripts`.
-# Also catches `npm ci` without `--ignore-scripts` (same risk surface).
+# The command span of each `npm install` / `npm ci`: everything passed to THAT command, so only a
+# flag actually given to it can protect it. What it says is decided afterwards, from the span's
+# shell words (`_flag_events`). Before #1083 this was a negative lookahead ending in a bare
+# `--ignore-scripts`, so the prefix of `--ignore-scripts=false` exempted the one install that is
+# guaranteed to run lifecycle scripts. The span itself is unchanged from that design:
 #
-# The exemption lookahead is bounded, because only a flag actually passed to THIS command may
-# claim it (#533). Unbounded, it ran to end of line, so `npm install  # TODO: add
+# It is bounded (#533). Unbounded, it ran to end of line, so `npm install  # TODO: add
 # --ignore-scripts` and `npm install && npm ci --ignore-scripts` both went silent while the
 # first install stayed genuinely unprotected — a mention read as a directive.
 #
@@ -138,20 +145,71 @@ _NPM_CONFIG_ENV_TRUE = re.compile(
 # Separators are only separators OUTSIDE quotes, so a quoted span is opaque to the scan (#540
 # review, H1). A registry URL gets quoted precisely BECAUSE it contains `&`, and treating that
 # `&` as a hard stop made `npm install --registry "https://r.example/?a=1&b=2" --ignore-scripts`
-# — a protected install — report HIGH. The `["'](?=--ignore-scripts)` alternative is the one
-# narrow way into a quoted span, so a quoted flag (`npm install "--ignore-scripts"`) is still
+# — a protected install — report HIGH. The `["'](?=--(?:no-)?ignore-scripts)` alternative is the
+# one narrow way into a quoted span, so a quoted flag (`npm install "--ignore-scripts"`) is still
 # seen; a LATER command's quoted flag is still not, because its separator stops the span first.
 #
-# DO NOT make the quotes ambiguous (matchable both as an opaque span and as an ordinary
-# character) to buy the last edge case. That variant scores one point higher and backtracks
-# catastrophically: 7.4 SECONDS on a failing match at 18 quote pairs, growing exponentially.
-# Workflow files are attacker-influenceable input here, and pytest-timeout cannot preempt a
-# C-level regex loop (see the pyproject.toml caveat). This form stays linear: 0.39 ms at 1000
-# quote pairs. Measured 22/22 on the 14 shapes plus 8 adversarial additions.
-_NPM_INSTALL_NO_FLAG = re.compile(
+# A PAIRED quote is tried before that lone-quote entry (#1083). In the other order, which the
+# lookahead form used, the closing quote of `"--ignore-scripts"` was re-read as an opening one
+# and the pairing went out of step: `npm ci "--ignore-scripts" && npm install "sharp"
+# --ignore-scripts` swallowed the `&&` and lost the second install's flag. The order is safe
+# here because nothing follows the loop: a capture with no tail never fails, so it never
+# backtracks into the loop. The lookahead form DID have a tail (`--ignore-scripts`), and the
+# warning that applied to it still applies to any future tail: do NOT make the quotes ambiguous
+# in a pattern that can fail after the loop. That variant backtracked catastrophically, 7.4
+# SECONDS at 18 quote pairs and growing exponentially, and pytest-timeout cannot preempt a
+# C-level regex loop (see the pyproject.toml caveat). This form measured linear: 38 ms at 16000
+# quote pairs, 58 ms on 288 KB of lone-quoted flags (#1083, 4x input -> ~4x time).
+_NPM_INSTALL_SPAN = re.compile(
     r"\bnpm\s+(?:install|ci)\b"
-    r"(?!(?:[^\n;|&#\"']|[\"'](?=--ignore-scripts)|\"[^\"\n]*\"|'[^'\n]*'|(?<=\S)#)*--ignore-scripts)",
+    r"((?:\"[^\"\n]*\"|'[^'\n]*'|[\"'](?=--(?:no-)?ignore-scripts)|[^\n;|&#\"']|(?<=\S)#)*)",
 )
+# One shell word: adjacent quoted/unquoted pieces with no whitespace between (a lone unclosed
+# quote is its own word). The alternatives start with disjoint characters, so this is linear.
+# Reading flags out of the raw span text instead would take `" --ignore-scripts=true "`, one
+# quoted argument, for the flag.
+_SHELL_WORD = re.compile(r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s"'])+|["']""")
+_QUOTED = re.compile(r""""([^"\n]*)"|'([^'\n]*)'""")
+
+
+def _dequote(word: str) -> str:
+    return _QUOTED.sub(lambda m: m.group(1) if m.group(1) is not None else m.group(2), word)
+
+
+def _flag_events(span: str) -> list[bool]:
+    """Scripts-blocked, in order, for each ignore-scripts flag npm would read in `span`.
+
+    Measured on npm 11.19: a boolean flag takes only a literal `true`/`false` as its value
+    (`=0`, `=null`, `=FALSE` leave it true and install a package named by the value), the
+    space form consumes a following `true`/`false` word, the LAST flag wins, and nothing after a
+    bare `--` is a flag."""
+    words = [_dequote(m.group(0)) for m in _SHELL_WORD.finditer(span)]
+    if "--" in words:  # end of options: npm reads every later word as a package spec (measured)
+        words = words[: words.index("--")]
+    out: list[bool] = []
+    for i, w in enumerate(words):
+        if w == "--no-ignore-scripts":
+            out.append(False)
+        elif w == "--ignore-scripts":
+            out.append(words[i + 1] != "false" if i + 1 < len(words) else True)
+        elif w.startswith("--ignore-scripts="):
+            out.append(w != "--ignore-scripts=false")
+    return out
+
+
+def _install_states(line: str) -> list[bool | None]:
+    """Per `npm install`/`npm ci` on the line: True if its last ignore-scripts flag blocks
+    scripts, False if it explicitly runs them, None if it passes none (config default).
+
+    A second `npm install` inside a span is an ARGUMENT of the first command, not a command
+    (`npm install --ignore-scripts npm install` installs packages named `npm` and `install`, with
+    scripts blocked), so it is not judged on its own. The lookahead form did judge it, and fired
+    on a protected install (#1083)."""
+    states: list[bool | None] = []
+    for m in _NPM_INSTALL_SPAN.finditer(line):
+        events = _flag_events(m.group(1))
+        states.append(events[-1] if events else None)
+    return states
 
 
 class NpmIgnoreScriptsGuard(Guard):
@@ -230,7 +288,9 @@ class NpmIgnoreScriptsGuard(Guard):
                             "This suppresses all lifecycle scripts by default. If a specific "
                             "package genuinely needs its build step (e.g. native addons), "
                             "run `npm install --ignore-scripts=false <pkg>` for that package "
-                            "only, keeping the default safe. Suppress this check in `.npmrc` "
+                            "only, keeping the default safe (in a CI workflow that install is "
+                            "still reported; mark it with `# security: allow-npm-scripts` on its "
+                            "line once reviewed). Suppress this check in `.npmrc` "
                             "by adding `# security: allow-npm-scripts` only after confirming "
                             "the risk is accepted."
                         ),
@@ -274,36 +334,67 @@ class NpmIgnoreScriptsGuard(Guard):
             # job/step-scope resolution (a per-job env var reads as protecting a sibling job's
             # unrelated install too), the same file-wide trade-off this guard already makes
             # for `.npmrc` — see the module docstring's "environment-variable form" section.
+            # It covers an install that passes no flag (state None) and never one that turns
+            # scripts on (state False): the CLI flag beats the env var (#1083, measured).
             wf_env_protected = bool(_NPM_CONFIG_ENV_TRUE.search(strip_hash_comments(text)))
             for lineno, line in enumerate(lines, 1):
-                if wf_env_protected or lineno in pragma_lines or lineno in pragma_above:
+                if lineno in pragma_lines or lineno in pragma_above:
                     continue
-                if _NPM_INSTALL_NO_FLAG.search(line):
-                    out.append(
-                        Finding(
-                            check_id=self.id,
-                            severity="high",
-                            title="CI workflow runs npm install without --ignore-scripts",
-                            location=f"{rel(root, wf)}:{lineno}",
-                            message=(
-                                "`npm install` (or `npm ci`) in this CI step does not pass "
-                                "`--ignore-scripts`. CI environments hold production secrets "
-                                "and produce trusted artifacts — a lifecycle script from a "
-                                "compromised dependency can exfiltrate those secrets or tamper "
-                                "with build outputs before they reach production."
-                            ),
-                            remediation=(
-                                "Add `--ignore-scripts` to the `npm install` / `npm ci` call:\n\n"
-                                "    npm ci --ignore-scripts\n\n"
-                                "Alternatively, set `ignore-scripts=true` in `.npmrc` at the "
-                                "repo root (applies to all npm invocations). Suppress this "
-                                "install with `# security: allow-npm-scripts` as a comment on "
-                                "the same line, or on a comment line directly above it, only "
-                                "after confirming the risk is accepted."
-                            ),
-                            rule="npm-ignore-scripts/missing-ignore-scripts",
-                            standards=list(_STANDARDS),
-                        )
-                    )
+                states = _install_states(line)
+                # An enable is judged on the comment-stripped line: `# never npm ci
+                # --ignore-scripts=false` runs nothing, and the lookahead form let it through
+                # (#1272 review, M1). The no-flag state keeps reading the raw line, as before.
+                if False in states and False in _install_states(strip_hash_comments(line)):
+                    out.append(self._ci_finding(root, wf, lineno, explicit=True))
+                elif None in states and not wf_env_protected:
+                    out.append(self._ci_finding(root, wf, lineno, explicit=False))
 
         return out
+
+    def _ci_finding(self, root: Path, wf: Path, lineno: int, *, explicit: bool) -> Finding:
+        """The CI-line finding. An explicit enable gets its own message: the no-flag text would
+        tell the user the flag is missing when it is present and set to run scripts, and its
+        `.npmrc` alternative does not help, because the CLI flag overrides `.npmrc` (#1083). The
+        no-flag message is unchanged, so its fingerprints (which hash the message head) are too."""
+        if explicit:
+            message = (
+                "`npm install` (or `npm ci`) in this CI step turns lifecycle scripts ON "
+                "(`--ignore-scripts=false`, `--ignore-scripts false` or `--no-ignore-scripts` as "
+                "the command's last such flag). That overrides `ignore-scripts=true` in `.npmrc` "
+                "and `NPM_CONFIG_IGNORE_SCRIPTS`, so every dependency's install scripts run with "
+                "this job's secrets."
+            )
+            remediation = (
+                "Drop the enable, or pass `--ignore-scripts` as the last flag:\n\n"
+                "    npm ci --ignore-scripts\n\n"
+                "If one package genuinely needs its build step, keep the enable on an install of "
+                "that package only and mark the line with `# security: allow-npm-scripts` (on the "
+                "same line, or on a comment line directly above it) once the risk is accepted."
+            )
+        else:
+            message = (
+                "`npm install` (or `npm ci`) in this CI step does not pass "
+                "`--ignore-scripts`. CI environments hold production secrets "
+                "and produce trusted artifacts — a lifecycle script from a "
+                "compromised dependency can exfiltrate those secrets or tamper "
+                "with build outputs before they reach production."
+            )
+            remediation = (
+                "Add `--ignore-scripts` to the `npm install` / `npm ci` call:\n\n"
+                "    npm ci --ignore-scripts\n\n"
+                "Alternatively, set `ignore-scripts=true` in `.npmrc` at the "
+                "repo root (applies to all npm invocations). Suppress this "
+                "install with `# security: allow-npm-scripts` as a comment on "
+                "the same line, or on a comment line directly above it, only "
+                "after confirming the risk is accepted."
+            )
+        return Finding(
+            check_id=self.id,
+            severity="high",
+            title="CI workflow runs npm install without --ignore-scripts",
+            location=f"{rel(root, wf)}:{lineno}",
+            message=message,
+            remediation=remediation,
+            rule="npm-ignore-scripts/missing-ignore-scripts",
+            standards=list(_STANDARDS),
+        )

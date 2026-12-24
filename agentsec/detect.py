@@ -423,6 +423,36 @@ def _go_mod_requires_mcp_sdk(text: str) -> bool:
     return False
 
 
+# A Cargo.toml dependency on rmcp, the official Rust MCP SDK. Read one table at a time by
+# `_cargo_toml_declares_rmcp`: a key `rmcp` (or a renamed key whose `package = "rmcp"`) inside a
+# `[dependencies]`, `[workspace.dependencies]` or `[target.<cfg>.dependencies]` table, or a
+# `[dependencies.rmcp]`-style table header. `[dev-dependencies]` and `[build-dependencies]` do not
+# count: a test or a build script talking MCP is not the shipped server. The crate's own repo
+# declares `name = "rmcp"` under `[package]`, which is not a dependency table, so it stays out.
+_CARGO_TABLE = re.compile(r"^[ \t]*\[([^\[\]\n]*)\][ \t]*(?:#.*)?$")
+_CARGO_DEP_TABLE = re.compile(r"^(?:workspace\.|target\.(?:'[^']*'|\"[^\"]*\"|[^.\s]+)\.)?dependencies$")
+_CARGO_DEP_SUBTABLE = re.compile(
+    r"^(?:workspace\.|target\.(?:'[^']*'|\"[^\"]*\"|[^.\s]+)\.)?dependencies\.(?:rmcp|\"rmcp\")$"
+)
+_CARGO_RMCP_KEY = re.compile(r"^\s*(?:rmcp|\"rmcp\")\s*(?:\.\s*workspace\s*)?=")
+_CARGO_RMCP_RENAMED = re.compile(r"^\s*[\w-]+\s*=\s*\{[^}#]*\bpackage\s*=\s*\"rmcp\"")
+
+
+def _cargo_toml_declares_rmcp(text: str) -> bool:
+    """True if Cargo.toml `text` declares a normal (not dev or build) dependency on `rmcp`."""
+    table = ""
+    for line in text.splitlines():
+        m = _CARGO_TABLE.match(line)
+        if m:
+            table = m.group(1).replace(" ", "")
+            if _CARGO_DEP_SUBTABLE.match(table):
+                return True
+            continue
+        if _CARGO_DEP_TABLE.match(table) and (_CARGO_RMCP_KEY.match(line) or _CARGO_RMCP_RENAMED.match(line)):
+            return True
+    return False
+
+
 _MAX_PY_SCAN = 200  # cap the import-scan so detection stays fast on big repos
 _MAX_SH_SCAN = 200  # cap the provisioning-script (*.sh) content scan (mirrors _MAX_PY_SCAN)
 _MAX_YAML_SCAN = 200  # cap the YAML content scan (K8s-manifest + Ansible playbook-shape; mirrors _MAX_SH_SCAN)
@@ -1145,6 +1175,12 @@ def detect(root: Path) -> StackProfile:
         f.name == "go.mod" and _owned_file(f) and _go_mod_requires_mcp_sdk(_read(f))
         for f in files
     )
+    # Rust MCP servers (rmcp), by the same rule as Go: a Cargo.toml this repo owns, never folded into
+    # `mcp`, which selects guards that read only Python or JS/TS.
+    _has_mcp_rust = "rust" in prof.languages and any(
+        f.name == "Cargo.toml" and _owned_file(f) and _cargo_toml_declares_rmcp(_read(f))
+        for f in files
+    )
 
     # --- host-hardening config files (sshd / ufw / fail2ban / unbound / auto-updates / cloud-init) ---
     # Turns on the `host-config` feature so the host-hardening guard family runs. Matched by name,
@@ -1305,6 +1341,8 @@ def detect(root: Path) -> StackProfile:
         feats.add("mcp")
     if _has_mcp_go:
         feats.add("mcp-go")
+    if _has_mcp_rust:
+        feats.add("mcp-rust")
     if _has_redis:
         feats.add("redis")
     if _has_host_config:

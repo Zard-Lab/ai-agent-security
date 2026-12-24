@@ -2,7 +2,7 @@
 type: Guard
 title: "mcp-transport-no-auth"
 description: "MCP server exposes an HTTP/SSE/Streamable-HTTP transport with no authentication."
-timestamp: "2026-10-20T00:00:00Z"
+timestamp: "2026-12-23T00:00:00Z"
 guard_id: "mcp-transport-no-auth"
 checklist_section: ["4"]
 standards: ["OWASP:A01", "OWASP:A07", "OWASP-ASI:ASI04"]
@@ -66,7 +66,7 @@ the question — `.run(transport="sse", ...)` works identically whether or not a
 ## Detection design
 
 1. **`applies()` gate:** `"mcp" in profile.features`, plus any of python/javascript/typescript;
-   or `"mcp-go" in profile.features` on its own (the Go branch, section below).
+   or `"mcp-go"` / `"mcp-rust"` in profile.features on its own (the Go and Rust branches, sections below).
    Originally Python-only (the official Python SDK / FastMCP idiom); (sentrymcp's
    `MCPA-AUTH-NOAUTH-JS-001`, fetched and read in full) widened this to also cover JS/TS source
    (see Known bypasses for the still-uncovered config/Dockerfile-launched variant of this class).
@@ -121,7 +121,8 @@ the question — `.run(transport="sse", ...)` works identically whether or not a
 6. **Severity/standards:** `critical`, `["OWASP:A01", "OWASP:A07", "OWASP-ASI:ASI04"]`. Rule ids:
    `mcp-transport-no-auth/http-transport-unauthenticated` (Python),
    `mcp-transport-no-auth/js-http-transport-unauthenticated` (JS/TS),
-   `mcp-transport-no-auth/go-http-transport-unauthenticated` (Go).
+   `mcp-transport-no-auth/go-http-transport-unauthenticated` (Go),
+   `mcp-transport-no-auth/rust-http-transport-unauthenticated` (Rust).
 
 ## Go
 
@@ -184,6 +185,64 @@ calibration changes came from these runs: inbound-only credit (the shared auth w
 11 first-sample repos through their outbound API keys), the loopback credit on an `mcp` path
 (slackdump) and on a bind-setting default anywhere (khi), and an app's own `RequireBearer(` wrapper
 or 401 error helper (family-tab).
+
+## Rust
+
+`detect.py` turns on an `mcp-rust` feature when an owned `Cargo.toml` declares a normal dependency on
+`rmcp`, the official Rust MCP SDK: a `rmcp` key (or `rmcp.workspace = true`, or a renamed key whose
+`package = "rmcp"`) in `[dependencies]`, `[workspace.dependencies]` or a `[target.<cfg>.dependencies]`
+table, or a `[dependencies.rmcp]` table. `[dev-dependencies]` and `[build-dependencies]` do not count,
+nor does the crate's own `[package] name = "rmcp"`, a longer crate name (`rmcp-macros`) or a vendored
+manifest. Like `mcp-go`, it never turns on `mcp`, and it needs Rust source in the repo.
+
+The Rust rule fires CRITICAL when all three hold:
+
+1. A product `.rs` file starts an rmcp network transport in live code: `StreamableHttpService::new(`
+   (a turbofish with one level of nested generics counts), `SseServer::serve(`,
+   `SseServer::serve_with_config(` or `SseServer::new(` (the documented SSE entry, which hands back
+   a router the app mounts itself). Comments and string content are blanked first
+   (`strip_rust_comments(..., strings="all")`), so a doc comment or a log line naming the constructor
+   is not a transport.
+2. That file has no loopback listen address: `"127.0.0.1:8000"`, `"localhost:8000"`, `"[::1]:8000"`,
+   a `format!("127.0.0.1:{}", port)` template, a bare `"127.0.0.1"` for a `(host, port)` pair,
+   `Ipv4Addr::LOCALHOST` / `Ipv6Addr::LOCALHOST`, or `[127, 0, 0, 1]`. A loopback address in any
+   Rust file on an `mcp` path also counts (a CLI keeps its default host there).
+3. No non-test Rust file in the repo checks an inbound credential: reading the header off a request
+   (`.get(header::AUTHORIZATION)` under any module path but `reqwest::`, `.get(&AUTHORIZATION)`,
+   `.get("authorization")`, `.get("x-api-key")`), tower-http's `ValidateRequestHeaderLayer` /
+   `RequireAuthorizationLayer` / `AsyncRequireAuthorizationLayer`, an axum
+   `TypedHeader<Authorization<Bearer>>` extractor (turbofish too), or a 401 the server answers with. The 401 is the
+   one marker an HTTP client also spells, so it does not count from `reqwest::StatusCode`, in a
+   `==`/`!=` comparison or as a match-arm pattern (`StatusCode::UNAUTHORIZED =>`, `... | ...`).
+   `.contains_key(AUTHORIZATION)` and a `headers["authorization"]` index do not count either: a client
+   spells both (a presence check before inserting its own credential, a response or JSON map read),
+   and a server that rejects a missing header answers 401, which counts on its own.
+
+Cargo's own `tests/`, `benches/` and `examples/` targets and `*_test.rs` / `tests.rs` modules are not
+read for the credit. Pragma: `// security: allow-mcp-transport-no-auth` (`dialect="rust"`, a comment
+only; a pragma inside a string does not count).
+
+**Real-world check (2026-12-23).** 24 public Rust repos that call `StreamableHttpService::new` in
+non-example code (a GitHub code search), all of which turn on `mcp-rust`. 10 findings in 9 repos, 9
+real by shape and 1 false positive that was fixed before this landed:
+
+| Repo | Verdict |
+|---|---|
+| cachix/devenv | real: HTTP mode binds `0.0.0.0:{port}`, no inbound auth |
+| lee-to/hlv | real: SSE mode binds `0.0.0.0`, no auth |
+| arriqaaq/ilm | real shape, low impact: the MCP router is mounted on a public `0.0.0.0` web app serving read-only data |
+| pauloremoli/logana | real: binds `[0, 0, 0, 0]` |
+| sxhxliang/arp | real: binds `0.0.0.0:{port}` |
+| Muvon/octocode, suatkocar/codegraph | real: HTTP mode on a user-given address (the docs' example is `0.0.0.0`), no auth |
+| eva-ics/eva4 | real by shape: the listen address comes from config, and the code says it keeps a "trusted-network transport policy" with host checks off |
+| kuochenfu/ai-hil-mcp | real by shape: the address comes from an env var (its doc example is loopback), no auth |
+| ronanyeah/elm-mcp | false positive, fixed: binds `format!("127.0.0.1:{}", port)`, now read as loopback |
+
+Silent and correct across the rest, e.g. greenbone openvas-mcp, trustify-mcp, markdownfs, sven,
+chroma and deadlock-api check a credential; dbcooper, julie, magpie, goose and open-ontologies bind
+loopback; tfmcp keeps its `"127.0.0.1"` default in `src/mcp/transport.rs`. One calibration change came
+from these runs besides the `format!` template: the 401 credit skips `reqwest::` and match-arm
+patterns, after `reqwest::StatusCode::UNAUTHORIZED | FORBIDDEN =>` in an API client credited a repo.
 
 ## When NOT to flag
 
@@ -262,6 +321,21 @@ guard cannot see — a reverse proxy enforcing auth, a private VPC with no other
 | `test_go_real_transport_on_a_line_with_a_string_still_fires` / `test_go_real_transport_after_a_string_mention_still_fires` | the string blanking does not hide a live call that shares a line with a string, or follows a string mention, and the finding anchors on the call's line |
 | `test_go_auth_text_in_a_raw_string_does_not_credit` | an auth check spelled inside a raw-string document does not credit (#1264 review M2) |
 | `test_go_real_header_read_beside_a_raw_string_still_credits` / `test_go_401_with_a_raw_string_message_still_credits` | FP-bait: a real header read, and a 401 answered with a raw-string message, still credit |
+| `test_applies_on_mcp_rust_alone` / `test_rust_rule_needs_the_mcp_rust_feature` | Rust: `mcp-rust` alone selects the guard; Rust code in a repo without it is not read as a server |
+| `test_rust_flags_streamable_http_on_every_interface` / `test_rust_flags_sse_server` | Rust: `StreamableHttpService::new` on `0.0.0.0` and `SseServer::serve` fire at the constructor line |
+| `test_rust_flags_sse_server_new` | `SseServer::new(config)` fires at its line; the same call in a comment or a string is silent |
+| `test_rust_auth_wired_across_three_files` | transport, router assembly and an auth layer applied through a function in three modules: credited; without the auth module it fires at the transport's file |
+| `test_rust_turbofish_and_qualified_constructors_fire` | a turbofish (nested generics too) and a path-qualified constructor still fire |
+| `test_rust_loopback_bind_exempts` / `test_rust_loopback_in_an_mcp_path_file_exempts` | FP-bait: every loopback form, a `format!` template (elm-mcp's shape), and a default host on an `mcp` path (tfmcp's shape) |
+| `test_rust_loopback_only_in_a_comment_does_not_exempt` | a loopback address in a comment does not exempt |
+| `test_rust_inbound_auth_anywhere_credits` | FP-bait: header reads under any path, `&AUTHORIZATION`, `.as_str()`, a presence check that answers 401, a returned 401, `ValidateRequestHeaderLayer`, `AsyncRequireAuthorizationLayer`, a `TypedHeader<Authorization<Bearer>>` extractor (turbofish too) |
+| `test_rust_outbound_auth_does_not_credit` | a reqwest 401 match arm (the calibration finding), a 401 comparison or pattern, an outbound Bearer header, a `reqwest::header::AUTHORIZATION` read, a client's `contains_key` before its own insert, and `["authorization"]` index reads of a response, a JSON body or a `json!` map named `headers` do not credit |
+| `test_rust_inbound_auth_scan_is_linear_on_hostile_whitespace` | the header arm stays linear on a long run of spaces after `.get(` |
+| `test_rust_auth_only_in_a_comment_or_a_test_does_not_credit` | auth in a comment, under `tests/`, or in a `*_test.rs` file does not credit |
+| `test_rust_transport_only_in_a_doc_comment_or_string_is_silent` / `test_rust_transport_in_an_example_is_not_anchored` | FP-bait: a constructor named only in a doc comment or a string, and a server under `examples/` |
+| `test_rust_pragma_silences_the_file` / `test_rust_pragma_inside_a_string_does_not_silence` | the `//` pragma works as a comment only |
+| `test_rust_transport_scan_is_linear_on_hostile_generics` | the bounded generic arm stays linear on an unclosed turbofish at every position |
+| `test_detect_mcp_rust_from_cargo_toml` / `test_detect_mcp_rust_ignores_a_vendored_cargo_toml` / `test_detect_mcp_rust_needs_rust_source` (`tests/test_detect.py`) | the `mcp-rust` feature: dependencies, workspace, target and renamed tables fire; dev and build dependencies, the crate's own manifest, a longer crate name and a comment do not; a vendored Cargo.toml or a repo with no `.rs` file does not count |
 | `test_detect_mcp_go_from_go_mod` / `test_detect_mcp_go_ignores_a_vendored_go_mod` (`tests/test_detect.py`) | the `mcp-go` feature from go.mod: block, one-line and commented requires fire, and a require after another directive's block closes; indirect, comment, replace, a longer path, the SDK's own module and a module listed in an `exclude`/`replace`/`retract` block do not; a vendored go.mod does not count |
 
 ## Known bypasses
@@ -313,7 +387,22 @@ guard cannot see — a reverse proxy enforcing auth, a private VPC with no other
   false positive; the pragma is the answer).
 - **Go: library code.** A package that builds an MCP handler for its callers to mount (no listener
   of its own) is read as a server and flagged (LumeWeb/mcpplane in the calibration).
-- **Rust (rmcp) is not covered yet.** It needs a Rust comment/string dialect first.
+- **Rust: the auth credit is repo-wide, as for Go.** One inbound check anywhere silences every rmcp
+  transport in the repo (shuttle-examples in the calibration: a JWT example credits the MCP example
+  next to it).
+- **Rust: a renamed import.** `use rmcp::transport::StreamableHttpService as Svc; Svc::new(..)` is not
+  read as a transport.
+- **Rust: the reqwest exclusion is by name.** A renamed import (`use reqwest as rq;` then
+  `rq::header::AUTHORIZATION`), another client crate's response read, or a user type with an
+  `AUTHORIZATION` constant credits like a server's header read.
+- **Rust: an address from config or the environment** is read as every interface (eva4, ai-hil-mcp in
+  the calibration). The pragma is the answer when the deployment keeps it on loopback.
+- **Rust: any loopback literal in the transport's file exempts it**, not only the one the server binds.
+  A `"localhost:3000"` CORS origin or a `"127.0.0.1:6379"` Redis address next to a
+  `TcpListener::bind("0.0.0.0:8000")` silences the rule, as it does for Go.
+- **Rust: two renamed-dependency shapes are not detected.** A `[dependencies.mcp]` table with
+  `package = "rmcp"` on its own line, and a multi-line inline table (`mcp = { version = "1",` then
+  `package = "rmcp" }` on the next line), do not turn on `mcp-rust`; the one-line inline table does.
 
 ## What this guard does NOT prove
 

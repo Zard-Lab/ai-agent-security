@@ -101,6 +101,9 @@ _STRING_CASES: list[tuple[str, CommentDialect, str]] = [
     ("go string", "go", f'var d = "// {_P}"\n'),
     ("go raw string", "go", f"var d = `// {_P}`\n"),
     ("java string", "java", f'String d = "// {_P}";\n'),
+    ("rust string", "rust", f'let d = "// {_P}";\n'),
+    ("rust multi-line string", "rust", f'let d = "a\n// {_P}\n";\n'),
+    ("rust raw string", "rust", f'let d = r#"say "hi" // {_P}"#;\n'),
     ("ruby string", "ruby", f'd = "# {_P}"\n'),
     ("ruby interpolated string", "ruby", f'd = "#{{x}} # {_P}"\n'),
     ("php string", "php", f"<?php\n$d = '# {_P}';\n"),
@@ -171,6 +174,10 @@ _COMMENT_CASES: list[tuple[str, CommentDialect, str, int]] = [
     ("go // comment", "go", f"// {_P}\n", 1),
     ("go /* */ comment", "go", f"/* {_P} */\n", 1),
     ("java // comment", "java", f"int x = 1; // {_P}\n", 1),
+    ("rust // comment", "rust", f"let x = 1; // {_P}\n", 1),
+    ("rust comment after a lifetime", "rust", f"fn f<'a>(x: &'a str) {{}} // {_P}\n", 1),
+    ("rust comment after a quote char", "rust", f"let q = '\"'; // {_P}\n", 1),
+    ("rust nested block comment", "rust", f"/* a /* b */ {_P} */\n", 1),
     ("java /* */ comment", "java", f"/* {_P} */\n", 1),
     ("ruby # comment", "ruby", f"x = 1 # {_P}\n", 1),
     ("ruby =begin block", "ruby", f"=begin\n{_P}\n=end\n", 2),
@@ -359,9 +366,9 @@ def test_hash_comment_start_is_the_decision_strip_hash_comments_truncates_at(lin
         # docstrings would have read as a comment).
         ("dockerfile_generator.py", "python"), ("dockerfile_test.go", "go"), ("DockerfileUtils.js", "js"),
         (".environment.py", "python"),
-        # #990 review M1: Kotlin shares Java's comment grammar; Rust is deliberately unmapped (a
-        # lifetime `'a` would open a phantom char literal in the Java lexer and hide a `//` pragma).
-        ("Main.kt", "java"), ("lib.rs", None),
+        # #990 review M1: Kotlin shares Java's comment grammar. Rust does not (a lifetime `'a` would
+        # open a phantom char literal in the Java lexer and hide a `//` pragma), so it has its own.
+        ("Main.kt", "java"), ("lib.rs", "rust"),
     ],
 )
 def test_comment_dialect_for_maps_the_file_name(path: str, dialect: CommentDialect | None) -> None:

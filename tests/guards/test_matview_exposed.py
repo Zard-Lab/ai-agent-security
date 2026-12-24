@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+import pytest
+
+from agentsec.findings import Finding
 from agentsec.guards.matview_exposed import MatviewExposedGuard
+from tests._timing import (
+    NormalizedCostBudget,
+    assert_growth,
+    assert_normalized_cost,
+    calibration_seconds,
+    register_normalized,
+)
 from tests.guards._common import *  # noqa: F401,F403
 
 
-def _run(tmp_path: Path, sql: str) -> list:
+def _run(tmp_path: Path, sql: str) -> list[Finding]:
     sql_dir = tmp_path / "sql"
     sql_dir.mkdir(exist_ok=True)
     (sql_dir / "p.sql").write_text(sql, encoding="utf-8")
@@ -104,23 +114,57 @@ def test_matview_exposed_skips_examples_dir(tmp_path: Path) -> None:
     assert MatviewExposedGuard().run(tmp_path, _supabase_prof(tmp_path, sql_dir="sql")) == []
 
 
+# Issue #419's property for this guard, as a growth class instead of a wall-clock ceiling (#1265
+# Part C). The test used to end on `assert time.monotonic() - start < 8.0` over 30000 heads. The
+# Windows CI host stalls a single test by 20-40x even when the Linux margin is healthy (the #1265
+# RCA), so no absolute ceiling is safe there; a growth ratio is load-independent within a run.
+#
+# Measured on an idle Linux box (2026-12-13, load under 1.0), sizes 1250/2500/5000/10000: ratios
+# 1.89-2.11 per 2x step over 11 runs, readings 20-176 ms, 1.0-1.2s for the test. With
+# `iter_bounded_matches` resuming after a `;`-less head instead of stopping (so every later head
+# searches to EOF), the readings were 0.30/1.17/4.6/18.4s (ratios 3.86-4.01, quadratic, 3 of 3
+# runs). Larger sizes would push that mutant past the probe's 60s ceiling; smaller ones would leave
+# the first healthy reading at a few milliseconds.
+#
+# The growth ratio is blind to a constant-factor slowdown, so that direction gets its own check
+# (CLAUDE.md Rule 1). Healthy 0.077-0.109 units per head over 11 idle runs; with the whole scan run
+# five times over, 0.523-0.534.
+_HEADLESS_COST = register_normalized(
+    NormalizedCostBudget(
+        name="matview-exposed/cost-per-headless-alter-matview",
+        units_per_item=0.38,
+        measured=0.109,
+        regression=0.531,
+        why="constant-factor slowdown in the ALTER MATERIALIZED VIEW scan",
+    )
+)
+
+
+@pytest.mark.slow
 def test_matview_exposed_hostile_headless_sql_is_linear(tmp_path: Path) -> None:
     # Same DoS class as pg_rls_no_policy.py (issue #419): an ALTER-MATVIEW head with no
-    # terminating `;` must not re-scan the tail per occurrence.
-    import time
+    # terminating `;` must not re-scan the tail per occurrence. A real unmitigated public
+    # matview sits ahead of the tail, so the finding proves both passes read the file.
+    sizes = [1250, 2500, 5000, 10000]
+    roots: dict[int, Path] = {}
+    for n in sizes:
+        roots[n] = tmp_path / f"n{n}"
+        (roots[n] / "sql").mkdir(parents=True)
+        (roots[n] / "sql" / "hostile.sql").write_text(
+            "CREATE MATERIALIZED VIEW public.order_totals AS SELECT 1;\n"
+            + "alter materialized view " * n,  # no SET SCHEMA/`;`
+            encoding="utf-8",
+        )
+    guard = MatviewExposedGuard()
+    findings: dict[int, int] = {}
 
-    sql_dir = tmp_path / "sql"
-    sql_dir.mkdir()
-    (sql_dir / "hostile.sql").write_text(
-        "alter materialized view " * 30_000, encoding="utf-8"  # no SET SCHEMA/`;`
-    )
-    start = time.monotonic()
-    findings = MatviewExposedGuard().run(tmp_path, _supabase_prof(tmp_path, sql_dir="sql"))
-    # 8.0s ceiling over a ~0.5s healthy run (measured, >10x headroom, tests/test_timing_budgets.py's
-    # gate) — the quadratic regression this guards against takes minutes at this input size, not
-    # single-digit seconds, so this stays exactly as discriminating (2026-08-25).
-    assert time.monotonic() - start < 8.0, "quadratic ALTER MATVIEW scan reintroduced"
-    assert findings == []
+    def scan(n: int) -> None:
+        findings[n] = len(guard.run(roots[n], _supabase_prof(roots[n], sql_dir="sql")))
+
+    calibration = calibration_seconds()
+    elapsed = assert_growth(scan, sizes, expected="linear")
+    assert findings[sizes[-1]] == 1, "the leading public matview must still be reported"
+    assert_normalized_cost(elapsed[-1], sizes[-1], _HEADLESS_COST, calibration=calibration)
 
 
 # ── #1096: a REVOKE from ONE Data API role is not a mitigation ───────────────────────────────

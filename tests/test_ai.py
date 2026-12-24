@@ -1,7 +1,7 @@
 """Tests for the AI layer: lethal-trifecta analyzer + the custom Semgrep pack."""
 from __future__ import annotations
 
-import shutil
+import json
 import subprocess
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from agentsec.ai import SEMGREP_RULES_DIR
 from agentsec.ai.lethal_trifecta import assess, to_findings, to_scaffold
 from agentsec.guards.lethal_trifecta_guard import LethalTrifectaGuard
 
+from ._semgrep import semgrep_or_skip
 from .conftest import mkprofile
 
 
@@ -160,18 +161,75 @@ def test_semgrep_rules_wellformed() -> None:
         for rule in doc["rules"]:
             assert rule["id"] and rule["id"] not in seen_ids
             seen_ids.add(rule["id"])
-            assert rule["languages"] == ["python"]
+            assert rule["languages"] in (["python"], ["go"])
             assert rule["severity"] in {"ERROR", "WARNING", "INFO"}
             assert rule["message"].strip()
-            assert "patterns" in rule or "pattern" in rule or "pattern-either" in rule
+            assert "patterns" in rule or "pattern" in rule or "pattern-either" in rule or "pattern-sources" in rule
+
+
+# One line per rule in the pack, each a shape that rule must flag. A rule that fails to load, or
+# no longer matches its own headline shape, leaves its id out of the result set.
+_PACK_SAMPLE = (
+    "import jwt, requests, eval_input\n"
+    "jwt.decode(tok, verify=False)\n"
+    "cur.execute(f\"SELECT * FROM t WHERE id = {uid}\")\n"
+    "chain = PALChain(llm)\n"
+    "requests.get(url, verify=False)\n"
+    "eval(eval_input.text)\n"
+)
+
+
+def _scan(semgrep: str, config: Path, target: Path) -> tuple[int, dict[str, object]]:
+    # `semgrep scan` with a local config and these two flags runs offline. `--validate` does not:
+    # it fetches the p/semgrep-rule-lints pack from semgrep.dev whatever the flags say (CI review
+    # of this change, reproduced under `unshare -rn`), so a semgrep.dev outage would fail the gate.
+    r = subprocess.run(  # noqa: S603
+        [semgrep, "scan", "--metrics=off", "--disable-version-check", "--json", "--quiet",
+         "--config", str(config), str(target)],
+        capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    try:
+        out = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        out = {"errors": [r.stderr]}
+    return r.returncode, out
 
 
 @pytest.mark.slow
-def test_semgrep_validate_if_installed() -> None:
-    if shutil.which("semgrep") is None:
-        pytest.skip("semgrep not installed — rule pack validated structurally above")
-    r = subprocess.run(  # noqa: S603
-        ["semgrep", "--validate", "--config", str(SEMGREP_RULES_DIR)],
-        capture_output=True, text=True, check=False,
+def test_semgrep_loads_and_fires_every_rule_in_the_pack(tmp_path: Path) -> None:
+    # Skips without semgrep (the pack is checked structurally above); the Linux CI leg installs it
+    # and requires it, see tests/_semgrep.py.
+    semgrep = semgrep_or_skip()
+    (tmp_path / "sample.py").write_text(_PACK_SAMPLE, encoding="utf-8")
+    rc, out = _scan(semgrep, SEMGREP_RULES_DIR, tmp_path)
+    assert rc == 0 and out.get("errors") == [], out.get("errors")
+    # The scan loads every pack in the directory, so `errors == []` above covers the non-Python
+    # packs too, but only a Python rule can fire on a .py sample. The Go pack's rules are proven
+    # to fire by tests/test_semgrep_go_mcp.py against its own fixtures.
+    ids = {
+        rule["id"]
+        for f in SEMGREP_RULES_DIR.glob("*.yaml")
+        for rule in yaml.safe_load(f.read_text(encoding="utf-8"))["rules"]
+        if "python" in rule["languages"]
+    }
+    assert ids, "no Python rules in the pack"
+    results = out.get("results")
+    assert isinstance(results, list)
+    fired = {str(res["check_id"]).rsplit(".", 1)[-1] for res in results}
+    assert fired == ids, f"rules that did not fire on their sample line: {sorted(ids - fired)}"
+
+
+@pytest.mark.slow
+def test_semgrep_scan_rejects_a_broken_rule(tmp_path: Path) -> None:
+    # The check above is only worth having if a pack semgrep cannot load makes it fail.
+    semgrep = semgrep_or_skip()
+    (tmp_path / "rules").mkdir()
+    (tmp_path / "rules" / "r.yaml").write_text(
+        'rules:\n  - id: broken\n    message: m\n    severity: WARNING\n'
+        '    languages: [python]\n    pattern: "foo(("\n',
+        encoding="utf-8",
     )
-    assert r.returncode == 0, r.stderr
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    rc, out = _scan(semgrep, tmp_path / "rules", tmp_path / "src")
+    assert rc != 0 and out.get("errors"), (rc, out)

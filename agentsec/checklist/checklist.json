@@ -1,6 +1,6 @@
 {
-  "version": "0.24.1",
-  "released": "2026-12-12",
+  "version": "0.24.2",
+  "released": "2026-12-23",
   "owasp_edition": "2021",
   "items": [
     {
@@ -9070,6 +9070,25 @@
       ],
       "verified_by": "tests/guards/test_electron_security_misconfig.py::test_electron_security_misconfig_flags_all_dangerous_flags",
       "cwe": "CWE-1188"
+    },
+    {
+      "id": "6a-tauri-capability-overgrant",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "A Tauri app's capabilities do not hand its webview a shell, every file, every host, or a remote origin without limit",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05"
+      ],
+      "applies_when": [
+        "tauri"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "tauri-capability-overgrant"
+      ],
+      "verified_by": "tests/guards/test_tauri_capability_overgrant.py::test_an_argument_validator_counts_as_any_arguments",
+      "cwe": "CWE-250"
     },
     {
       "id": "8-buffer-noassert",

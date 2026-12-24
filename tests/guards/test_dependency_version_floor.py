@@ -1751,3 +1751,15 @@ def test_version_floor_fires_on_non_canonical_dockerfile_name_end_to_end(tmp_pat
     assert findings[0].rule == "dependency-version-floor/docker-base-image-below-floor"
     assert findings[0].location == "Dockerfile.prod"
     assert "CVE-2026-109618" in findings[0].title
+
+
+def test_version_floor_flags_tauri_2_before_2_11_1_and_not_tauri_1(tmp_path: Path) -> None:
+    # Tauri is_local_url() origin confusion (CVE-2026-42184): 2.0.0 to 2.11.0, fixed 2.11.1.
+    for version, fires in (("2.11.0", True), ("2.0.0", True), ("2.11.1", False), ("1.8.1", False)):
+        root = tmp_path / version
+        root.mkdir()
+        (root / "Cargo.lock").write_text(f'[[package]]\nname = "tauri"\nversion = "{version}"\n', encoding="utf-8")
+        findings = DependencyVersionFloorGuard().run(root, _rustprof(root))
+        assert bool(findings) is fires, version
+        if fires:
+            assert findings[0].severity == "medium" and "CVE-2026-42184" in findings[0].title

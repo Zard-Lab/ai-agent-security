@@ -93,6 +93,7 @@ from .base import (
     rel,
     strip_go_comments,
     strip_js_comments,
+    strip_rust_comments,
 )
 
 # A bare string, not a `#`-anchored regex: `pragma_present`'s `comment_view` already confines the
@@ -246,6 +247,72 @@ def go_inbound_auth_present(text: str) -> bool:
     return GO_INBOUND_AUTH.search(strip_go_comments(text, strings="raw")) is not None
 
 
+# Rust MCP server network transports (`mcp-rust` feature, from an owned Cargo.toml naming `rmcp`).
+# rmcp's Streamable HTTP server is a tower service, `StreamableHttpService::new(...)`, that the app
+# mounts on an axum router; the older SSE server is `SseServer::serve(addr)`,
+# `SseServer::serve_with_config(..)`, or `SseServer::new(config)`, which hands back the server and an
+# axum router the app mounts itself (the documented entry for most rmcp releases). A turbofish (`StreamableHttpService::<S, M>::new`, one level of
+# nested generics) counts. Matched on live code only (comments and string content
+# blanked), so a doc comment or a log line naming the constructor is not a transport.
+_RUST_HTTP_TRANSPORT = re.compile(
+    r"\b(?:StreamableHttpService\s*(?:::\s*<(?:[^<>\n]|<[^<>\n]*>){1,200}>\s*)?::\s*new"
+    r"|SseServer\s*::\s*(?:serve(?:_with_config)?|new))\s*\("
+)
+# A loopback listen address in the transport's own file, or in a Rust file on an `mcp` path: a
+# `"127.0.0.1:8080"` / `"localhost:8080"` / `"[::1]:8080"` literal (or a `format!("127.0.0.1:{}", port)`
+# template, measured on a calibration repo), a bare `"127.0.0.1"` handed to
+# a `(host, port)` pair, `Ipv4Addr::LOCALHOST` / `Ipv6Addr::LOCALHOST`, or `[127, 0, 0, 1]`.
+# `"0.0.0.0:8080"`, or an address taken from a flag or the environment, is not.
+_RUST_LOOPBACK_ADDR = re.compile(
+    r"\"(?:127\.0\.0\.1|localhost|\[::1\])(?::[\d{]|\")"
+    r"|\bIpv[46]Addr\s*::\s*LOCALHOST\b"
+    r"|\[\s*127\s*,\s*0\s*,\s*0\s*,\s*1\s*\]"
+)
+# Inbound auth, the server side only, as for Go: reading the credential header off a request
+# (`.get(header::AUTHORIZATION)` under any module path but reqwest's, `.get(&AUTHORIZATION)`,
+# `.get("authorization")`, `.get("x-api-key")`). Not `.contains_key(AUTHORIZATION)` and not a
+# `headers["authorization"]` index: a client spells both too (a "don't overwrite the caller's
+# credential" check before its own insert, a response or JSON map read), and a server that rejects a
+# missing header answers 401, which credits on its own (#1294 review round 2).
+# Also tower-http's `ValidateRequestHeaderLayer` / `RequireAuthorizationLayer` /
+# `AsyncRequireAuthorizationLayer`, an axum `TypedHeader<Authorization<Bearer>>` extractor (turbofish
+# too), or a 401 the server answers with. The 401 is the one marker an HTTP client also spells,
+# so it does not count from reqwest (`reqwest::StatusCode::UNAUTHORIZED`), in a comparison
+# (`status == StatusCode::UNAUTHORIZED`) or as a match-arm pattern (`StatusCode::UNAUTHORIZED =>`,
+# `StatusCode::UNAUTHORIZED | ...`): those read a response from an API the app calls (measured: one
+# such arm credited a calibration repo).
+RUST_INBOUND_AUTH = re.compile(
+    r"\.get\(\s*(?:&\s*)?(?!reqwest\s*::)(?:\w+\s*::\s*){0,4}AUTHORIZATION\b"
+    r"(?:\s*\.\s*as_str\(\s*\))?\s*\)"
+    r"|\.get\(\s*\"(?i:authorization|x-api-key|x-auth-token|api-key)\"\s*\)"
+    r"|\b(?:ValidateRequestHeaderLayer|(?:Async)?RequireAuthorizationLayer)\b"
+    r"|\bAuthorization\s*(?:::\s*)?<\s*Bearer\s*>"
+    r"|(?<!reqwest::)(?<![=!]=\s)(?<![=!]=)\bStatusCode\s*::\s*UNAUTHORIZED\b(?!\s*(?:=>|\||if\b|[=!]=))"
+)
+_RUST_TEST_FILE = re.compile(r"(?:^|/)(?:tests|benches|examples)/|(?:^|/)[^/]*_test\.rs$|(?:^|/)tests?\.rs$")
+
+
+def _rust_files(root: Path) -> list[tuple[str, str]]:
+    """Every non-test `.rs` file as `(rel path, text)`. Product and non-product paths alike (rule 4:
+    a skip scopes where a finding anchors, not what counts as a mitigation); Cargo's own test,
+    bench and example targets and `*_test.rs` / `tests.rs` modules are left out, as code there
+    that checks a header or binds loopback is not the server doing so."""
+    out: list[tuple[str, str]] = []
+    for f in iter_files(root, (".rs",)):
+        r = rel(root, f)
+        if not _RUST_TEST_FILE.search(r.replace("\\", "/")):
+            out.append((r, read(f)))
+    return out
+
+
+def rust_inbound_auth_present(text: str) -> bool:
+    """True if Rust source `text` checks an inbound credential (`RUST_INBOUND_AUTH`) in live code.
+    Comments and raw-string content are blanked first; ordinary strings are kept, since the header
+    form needs its `"authorization"` argument (auth text inside a log string still credits, an
+    accepted gap, as for Go)."""
+    return RUST_INBOUND_AUTH.search(strip_rust_comments(text, strings="raw")) is not None
+
+
 def _start(m: re.Match[str]) -> int:
     return m.start()
 
@@ -334,16 +401,29 @@ class McpTransportNoAuthGuard(Guard):
                 '\thttpServer.Start(":8080")\n'
                 "}\n"
             ),
+            # mcp_http_server.rs: rmcp's StreamableHttpService bound on 0.0.0.0, and the Cargo.toml
+            # that turns `mcp-rust` on. The auth credit is repo-wide too, so no other plant's .rs
+            # file may check an inbound credential.
+            "Cargo.toml": '[package]\nname = "canary"\nversion = "0.1.0"\n\n[dependencies]\nrmcp = "0.8"\n',
+            "mcp_http_server.rs": (
+                "use rmcp::transport::streamable_http_server::StreamableHttpService;\n\n"
+                "async fn serve() {\n"
+                "    let service = StreamableHttpService::new(|| Ok(Canary), Default::default(), Default::default());\n"
+                '    let listener = tokio::net::TcpListener::bind("0.0.0.0:8000").await.unwrap();\n'
+                "    axum::serve(listener, axum::Router::new().nest_service(\"/mcp\", service)).await.unwrap();\n"
+                "}\n"
+            ),
         },
         expects=frozenset({
             "mcp-transport-no-auth/http-transport-unauthenticated",
             "mcp-transport-no-auth/js-http-transport-unauthenticated",
             "mcp-transport-no-auth/go-http-transport-unauthenticated",
+            "mcp-transport-no-auth/rust-http-transport-unauthenticated",
         }),
     )
 
     def applies(self, profile: StackProfile) -> bool:
-        if "mcp-go" in profile.features:
+        if {"mcp-go", "mcp-rust"} & profile.features:
             return True
         if "mcp" not in profile.features:
             return False
@@ -448,7 +528,56 @@ class McpTransportNoAuthGuard(Guard):
                     ))
         if "mcp-go" in profile.features:
             out.extend(self._go_findings(root, profile))
+        if "mcp-rust" in profile.features:
+            out.extend(self._rust_findings(root, profile))
         return out
+
+    def _rust_findings(self, root: Path, profile: StackProfile) -> list[Finding]:
+        """Rust MCP servers (rmcp): a network transport in a product file with no loopback listen
+        address, in a repo where no non-test Rust file checks an inbound credential. A loopback
+        address in a Rust file on an `mcp` path also counts, as for Go."""
+        rs_files = [(r, t, strip_rust_comments(t)) for r, t in _rust_files(root)]
+        candidates: list[tuple[str, int]] = []
+        for r, text, code in rs_files:
+            if is_nonproduct_path(r, profile.archive_segments):
+                continue
+            transport = _RUST_HTTP_TRANSPORT.search(strip_rust_comments(text, strings="all"))
+            if not transport or _RUST_LOOPBACK_ADDR.search(code):
+                continue
+            if pragma_present(_PRAGMA, text, dialect="rust"):
+                continue
+            candidates.append((r, code.count("\n", 0, transport.start()) + 1))
+        if not candidates:
+            return []
+        for r, text, code in rs_files:
+            if rust_inbound_auth_present(text):
+                return []
+            if _GO_MCP_PATH.search(r.replace("\\", "/")) and _RUST_LOOPBACK_ADDR.search(code):
+                return []
+        return [
+            Finding(
+                check_id=self.id,
+                severity="critical",
+                title="MCP server exposes an HTTP/SSE transport with no authentication",
+                location=f"{r}:{lineno}",
+                message=(
+                    "This Rust file serves MCP over HTTP with rmcp (`StreamableHttpService::new` or "
+                    "an `SseServer`) with no loopback listen address in the file, and no Rust file "
+                    "in the repo checks an inbound credential. rmcp ships no authentication of its own, "
+                    "so anyone who can reach the port can call every tool with the server's own "
+                    "credentials."
+                ),
+                remediation=(
+                    "Put authentication in front of the MCP service: an axum middleware that checks the "
+                    "`Authorization` header and answers `StatusCode::UNAUTHORIZED`, or tower-http's "
+                    "`ValidateRequestHeaderLayer`. If the server is meant to be local only, bind "
+                    "`127.0.0.1:<port>` (or `Ipv4Addr::LOCALHOST`), not `0.0.0.0:<port>`."
+                ),
+                rule="mcp-transport-no-auth/rust-http-transport-unauthenticated",
+                standards=["OWASP:A01", "OWASP:A07", "OWASP-ASI:ASI04"],
+            )
+            for r, lineno in candidates
+        ]
 
     def _go_findings(self, root: Path, profile: StackProfile) -> list[Finding]:
         """Go MCP servers: an SDK network transport in a product file with no loopback listen

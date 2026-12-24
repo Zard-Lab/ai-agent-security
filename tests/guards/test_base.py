@@ -27,6 +27,7 @@ import random
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -102,6 +103,7 @@ from agentsec.guards.base import (
     strip_python_line_comment,
     strip_python_strings,
     strip_ruby_comments,
+    strip_rust_comments,
     strip_sql_comments,
 )
 from agentsec.guards.dom_xss_sinks import DomXssSinksGuard
@@ -7334,3 +7336,122 @@ def test_top_level_attribute_text_reads_a_one_line_resources_own_attribute() -> 
         "encrypted = true",
         "b {",
     ]
+
+
+# ----------------------------------------------------------------------------------------------------
+# strip_rust_comments
+# ----------------------------------------------------------------------------------------------------
+
+def test_strip_rust_comments_blanks_line_doc_and_block_comments_preserving_layout() -> None:
+    src = "//! crate\nlet a = 1; // tail\n/// doc\n/* x\n y */ let b = 2;\n"
+    out = strip_rust_comments(src)
+    assert out == "         \nlet a = 1;        \n       \n    \n      let b = 2;\n"
+
+
+def test_strip_rust_comments_block_comments_nest() -> None:
+    src = "a /* 1 /* 2 */ still */ b\n"
+    assert strip_rust_comments(src) == "a " + " " * 22 + "b\n"
+
+
+@pytest.mark.parametrize("literal", [
+    '"http://x"', r'"a\"// b"', r'"\\"', 'b"// x"', 'c"/* x"', '"two\n// lines"',
+    'r"C:\\"', 'r#"a "// b" c"#', 'br##"x"# // y"##', 'cr"/*"',
+    "'\"'", r"'\''", r"'\\'", r"'\u{1F600}'", r"b'\x2f'", "'/'",
+])
+def test_strip_rust_comments_leaves_every_literal_form_and_finds_the_comment_after_it(literal: str) -> None:
+    src = f"let x = {literal}; // gone\nlet y = 2;\n"
+    assert strip_rust_comments(src) == f"let x = {literal};        \nlet y = 2;\n"
+
+
+@pytest.mark.parametrize("code", [
+    "fn f<'a>(x: &'a str, y: &'static str) -> &'a str { x }",
+    "'outer: loop { break 'outer; }",
+    "impl<'a, 'b: 'a> T<'a> for U<'b> {}",
+    "let r#type = 1;",
+    "let var = 1; let bar = var;",
+])
+def test_strip_rust_comments_lifetimes_labels_and_raw_identifiers_open_nothing(code: str) -> None:
+    src = f'{code} // gone "quoted"\nlet k = "kept";\n'
+    for strings in ("keep", "all"):
+        out = strip_rust_comments(src, strings=strings)
+        assert out.startswith(code + " ") and "gone" not in out
+        assert ('"kept"' in out) == (strings == "keep")
+
+
+def test_strip_rust_comments_strings_modes_blank_content_and_keep_delimiters() -> None:
+    src = "f(\"ab\", r#\"cd\"#, 'e')\n"
+    assert strip_rust_comments(src) == src
+    assert strip_rust_comments(src, strings="raw") == "f(\"ab\", r#\"  \"#, 'e')\n"
+    assert strip_rust_comments(src, strings="all") == "f(\"  \", r#\"  \"#, ' ')\n"
+
+
+@pytest.mark.parametrize("opener", ['"', 'r"', 'r#"', "/*"])
+def test_strip_rust_comments_an_unclosed_opener_does_not_swallow_the_file(opener: str) -> None:
+    src = f"let a = {opener} b;\n// gone\nlet c = 1;\n"
+    out = strip_rust_comments(src, strings="all")
+    assert "gone" not in out and "let c = 1;" in out
+
+
+def test_strip_rust_comments_unbalanced_nesting_ends_at_the_first_close() -> None:
+    assert strip_rust_comments("/* /* a */ let b = 1;\n") == " " * 11 + "let b = 1;\n"
+
+
+@pytest.mark.parametrize("unit", ["/*x", "/*/* */", '\\"', 'r#"', 'r"#', "'a ", "/* */", '"', 'r"', 'br##"'])
+def test_strip_rust_comments_searches_the_tail_once_per_opener_kind(
+    unit: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scan stays linear on unclosed input. Counted, not timed: a timing bound flakes on a busy
+    runner, while a repeated failed search shows up as one extra search per opener. Every tail search
+    is counted (the nested-comment walk, the string-rest match, and the `str.find` for a raw-string or
+    `*/` closer), and the count of failed ones must not grow with the input: deleting any of the
+    `*_absent` caches makes it grow with the number of openers."""
+    import agentsec.guards.base as base
+
+    failed = 0
+    real_end = base._rust_block_comment_end
+    real_rest = base._RUST_STRING_REST
+
+    def counting_end(text: str, start: int) -> int:
+        nonlocal failed
+        end = real_end(text, start)
+        failed += end < 0
+        return end
+
+    class _CountingRest:
+        def match(self, text: str, pos: int) -> re.Match[str] | None:
+            nonlocal failed
+            m = real_rest.match(text, pos)
+            failed += m is None
+            return m
+
+    class _CountingText(str):
+        def find(self, sub: str, *args: Any) -> int:  # type: ignore[override]
+            nonlocal failed
+            at = str.find(self, sub, *args)
+            failed += at < 0
+            return at
+
+    monkeypatch.setattr(base, "_rust_block_comment_end", counting_end)
+    monkeypatch.setattr(base, "_RUST_STRING_REST", _CountingRest())
+    counts = []
+    for reps in (1000, 2000):
+        failed = 0
+        src = unit * reps
+        out = strip_rust_comments(_CountingText(src), strings="all")
+        assert len(out) == len(src)
+        counts.append(failed)
+    assert counts[0] == counts[1] <= 2, counts
+
+
+def test_strip_rust_comments_invariants_hold_under_fuzz() -> None:
+    import random
+
+    rng = random.Random(4321)
+    alphabet = ["/", "*", "'", '"', "\\", "#", "r", "b", "a", " ", "\n", "\r", "\x0b", "\x85", "'a", 'r#"', '"#', "//"]
+    for _ in range(4000):
+        s = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 60)))
+        for strings in ("keep", "raw", "all"):
+            out = strip_rust_comments(s, strings=strings)
+            assert len(out) == len(s)
+            assert len(out.splitlines()) == len(s.splitlines())
+            assert all(o in (" ", c) for o, c in zip(out, s, strict=True))

@@ -2758,3 +2758,46 @@ def test_a_plain_plist_and_no_tauri_file_do_not_add_the_desktop_features(tmp_pat
     (tmp_path / "notes.md").write_text("tauri.conf.json is where the updater lives\n", encoding="utf-8")
     feats = detect(tmp_path).features
     assert "tauri" not in feats and "sparkle" not in feats
+
+
+_RS_MAIN = "fn main() {}\n"
+
+
+@pytest.mark.parametrize(("cargo", "fires"), [
+    ('[package]\nname = "x"\n\n[dependencies]\nrmcp = { version = "0.8", features = ["server"] }\n', True),
+    ('[dependencies.rmcp]\nversion = "0.8"\nfeatures = ["transport-streamable-http-server"]\n', True),
+    ('[workspace.dependencies]\nrmcp = "0.8"\n', True),
+    ("[target.'cfg(unix)'.dependencies]\nrmcp = \"0.8\"\n", True),
+    ("[dependencies]\nrmcp.workspace = true\n", True),
+    ('[dependencies]\nmcp = { package = "rmcp", version = "0.8" }\n', True),
+    # FP-bait: test and build-script dependencies, the crate's own manifest, a longer crate name,
+    # a commented-out line.
+    ('[dev-dependencies]\nrmcp = "0.8"\n', False),
+    ('[build-dependencies]\nrmcp = "0.8"\n', False),
+    ('[dev-dependencies.rmcp]\nversion = "0.8"\n', False),
+    ('[package]\nname = "rmcp"\nversion = "0.8.0"\n', False),
+    ('[dependencies]\nrmcp-macros = "0.8"\n', False),
+    ('[dependencies]\n# rmcp = "0.8"\n', False),
+])
+def test_detect_mcp_rust_from_cargo_toml(tmp_path: Path, cargo: str, fires: bool) -> None:
+    (tmp_path / "Cargo.toml").write_text(cargo, encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text(_RS_MAIN, encoding="utf-8")
+    feats = detect(tmp_path).features
+    assert ("mcp-rust" in feats) is fires
+    # Never `mcp`: that feature selects guards that read only Python or JS/TS.
+    assert "mcp" not in feats
+
+
+def test_detect_mcp_rust_ignores_a_vendored_cargo_toml(tmp_path: Path) -> None:
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "x"\n', encoding="utf-8")
+    (tmp_path / "main.rs").write_text(_RS_MAIN, encoding="utf-8")
+    dep = tmp_path / "vendor" / "lib"
+    dep.mkdir(parents=True)
+    (dep / "Cargo.toml").write_text('[dependencies]\nrmcp = "0.8"\n', encoding="utf-8")
+    assert "mcp-rust" not in detect(tmp_path).features
+
+
+def test_detect_mcp_rust_needs_rust_source(tmp_path: Path) -> None:
+    (tmp_path / "Cargo.toml").write_text('[dependencies]\nrmcp = "0.8"\n', encoding="utf-8")
+    assert "mcp-rust" not in detect(tmp_path).features

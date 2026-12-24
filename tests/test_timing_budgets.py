@@ -31,10 +31,14 @@ import pytest
 import tests.guards.test_base  # noqa: F401
 import tests.guards.test_docker_latest_base_tag  # noqa: F401
 import tests.guards.test_llm_json_output_unvalidated  # noqa: F401
+import tests.guards.test_matview_exposed  # noqa: F401
 import tests.guards.test_path_traversal  # noqa: F401
 import tests.guards.test_policy_exists_rls_disabled  # noqa: F401
 import tests.guards.test_policy_no_role_scope  # noqa: F401
+import tests.guards.test_public_table_rls  # noqa: F401
 import tests.guards.test_rls_auth_uid_unwrapped  # noqa: F401
+import tests.guards.test_rls_multiple_permissive_policies  # noqa: F401
+import tests.guards.test_rls_permissive_policy  # noqa: F401
 import tests.guards.test_rls_update_privileged_column  # noqa: F401
 import tests.guards.test_unsafe_deserialization  # noqa: F401
 import tests.test_regex_redos_safety  # noqa: F401
@@ -122,10 +126,11 @@ _GRANDFATHERED: dict[str, tuple[int, float]] = {
     # registering (2026-08-25); 3 of the 7 originally had a 5.0s/8.0s ceiling that measured under
     # MIN_HEADROOM (as low as ~7.5x) and were widened (still leaving minutes of margin below the
     # actual quadratic/O(n^2) regression each guards against — see each assertion's own comment).
+    # matview-exposed's one became an `assert_growth` check in #1265 Part C, so 4 entries and 6
+    # assertions remain of that set.
     "guards/test_rls_auth_uid_unwrapped.py": (2, 10.6),  # tightest of the 5, see comment above
     "guards/test_policy_no_role_scope.py": (1, 13.3),
     "guards/test_sensitive_columns.py": (2, 13.6),
-    "guards/test_matview_exposed.py": (1, 15.7),
     "guards/test_storage_no_rls.py": (1, 15.7),
     "guards/test_target_blank_noopener.py": (1, 14.7),
     "guards/test_policy_exists_rls_disabled.py": (1, 23.4),
@@ -136,7 +141,6 @@ _GRANDFATHERED: dict[str, tuple[int, float]] = {
     # main's Java support in alongside this branch's own PHP addition — verified against the
     # actual post-merge sweep, not assumed from either side's pre-merge count. -1 since (Batch 273):
     # the strip_js_comments unterminated-block test became two `assert_growth` checks.
-    "guards/test_public_table_rls.py": (1, 19.3),
     "guards/test_open_redirect.py": (3, 21.9),
     "guards/test_mcp_transport_no_auth.py": (1, 60.7),  # PR #915 review F1: the bounded `[^)]{0,2000}`
     # guard run measured 0.247s worst of 7 at n=128k against its own 15.0s ceiling (unbounded: 60.9s).
@@ -144,8 +148,6 @@ _GRANDFATHERED: dict[str, tuple[int, float]] = {
     # became an `assert_growth` check; its `(`-dense param measured 29.1x on linux but ~4.3x on the
     # self-hosted Windows leg (3.5s idle at n=32k) and failed there under load. The one left is the
     # module-binder blank-line run: 1.33-1.34s worst-of-5 at n=160k on that Windows host -> 11.2x.
-    "guards/test_rls_multiple_permissive_policies.py": (1, 35.5),
-    "guards/test_rls_permissive_policy.py": (1, 35.6),
     "test_walk.py": (2, 44.5),
     "guards/test_pg_rls_no_policy.py": (1, 62.0),
     "guards/test_request_model_extra_forbid.py": (1, 239.9),

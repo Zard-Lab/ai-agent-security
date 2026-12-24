@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from agentsec import __version__
-from agentsec.audit import REPO_CODE_SKIP_LABEL, AuditResult
+from agentsec.audit import INGEST_EMPTY_LABEL, LIVE_SKIP_LABEL, REPO_CODE_SKIP_LABEL, AuditResult
 from agentsec.audit import audit as run_audit
 from agentsec.console import force_utf8_stdio
 from agentsec.detect import StackProfile
@@ -34,6 +34,7 @@ from agentsec.findings import (
 from agentsec.guard_worker import DEFAULT_GUARD_BUDGET, default_guard_workers
 
 if TYPE_CHECKING:
+    from agentsec.live import LiveResult
     from agentsec.tooling import ToolSpec
 
 
@@ -1090,15 +1091,39 @@ def _cmd_fix(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
-def _ingest_findings(specs: list[str] | None) -> list[Finding]:
-    from agentsec.ingest import ingest_file
+def _ingest_findings(specs: list[str] | None, empty: list[str] | None = None) -> list[Finding]:
+    """The findings of every `--ingest KIND=PATH` report. When `empty` is given, each promptfoo
+    report that held zero test rows is appended to it as `promptfoo=PATH` (#1175), and one that
+    could not be read as `promptfoo=PATH (unreadable)` (#1250): zero rows and all-passed both
+    yield no findings, so only the count tells them apart."""
+    from agentsec.ingest import ingest_file, promptfoo_row_count
 
     out: list[Finding] = []
     for spec in specs or []:
         kind, _, p = spec.partition("=")
         if not p:
             raise SystemExit(f"--ingest expects KIND=PATH, got '{spec}'")
-        out.extend(ingest_file(kind.strip(), Path(p.strip())))
+        kind, path = kind.strip(), Path(p.strip())
+        found = ingest_file(kind, path)
+        out.extend(found)
+        # A test row's finding is `promptfoo`; `ingest:promptfoo` is ingest_file's info finding
+        # for a report it could not read, which tested nothing either (#1250 round 7 H1).
+        if empty is not None and kind == "promptfoo" and all(f.check_id != "promptfoo" for f in found):
+            # No row findings: every test passed, there were none, or the report is unreadable.
+            # ingest_file's own info finding already says it could not read the report, so it is
+            # not re-parsed: a report it caught (a RecursionError, say) would raise here instead.
+            unreadable = f"promptfoo={path} (unreadable)"
+            rows, entry = 0, unreadable
+            if not found:
+                try:
+                    rows = promptfoo_row_count(json.loads(path.read_text(encoding="utf-8")))
+                    entry = f"promptfoo={path}"
+                except Exception:  # noqa: BLE001 - only a race reaches this; never abort (#420)
+                    rows, entry = 0, unreadable  # fail closed: a report we cannot count tested nothing
+            if not rows:
+                empty.append(entry)
+                # stderr too, so a SARIF-mode CI log says it (#1250 L2).
+                print(f"agentsec: {INGEST_EMPTY_LABEL}: {entry}", file=sys.stderr)
     return out
 
 
@@ -1163,6 +1188,11 @@ def _meta_lines(result: AuditResult, extra_meta: list[str]) -> list[str]:
     # #1194: a present registry that could not be read applied no waivers, so the findings it
     # would have accepted are back above; without this line they read as new findings.
     meta.extend(f"_⚠ {note}_" for note in result.registry_notices())
+    if result.live_skipped:
+        # #1175: the per-scanner lines below say why; this one says it is not a pass.
+        meta.append(f"_⚠ {LIVE_SKIP_LABEL}:_ {', '.join(name for name, _ in result.live_skipped)}")
+    if result.ingest_empty:
+        meta.append(f"_⚠ {INGEST_EMPTY_LABEL}:_ {', '.join(result.ingest_empty)}")
     if result.guards_budget_exceeded:
         # #677: harder than every disclosure above — these guards were KILLED mid-run, so
         # their checks did not complete and the gate fails unconditionally (see _gate).
@@ -1316,12 +1346,14 @@ def _emit(result: AuditResult, args: argparse.Namespace, extra_meta: list[str],
 
     if args.format == "sarif":
         out = to_sarif_json(result.findings, notifications=notices,
-                            budget_exceeded=result.guards_budget_exceeded, uri_prefix=uri_prefix)
+                            budget_exceeded=result.guards_budget_exceeded,
+                            live_skipped=result.live_skipped, uri_prefix=uri_prefix)
     elif args.format == "summary":
         # plain-English view for non-technical readers, with the technical markdown
         # appended underneath so an engineer can still get file:line + rule.
+        not_run = [name for name, _ in result.live_skipped] + result.ingest_empty
         out = (
-            to_human_summary(result.findings)
+            to_human_summary(result.findings, not_run=not_run)
             + "\n---\n\n## Technical detail (file, line, rule)\n\n"
             + full
         )
@@ -1341,7 +1373,8 @@ def _emit(result: AuditResult, args: argparse.Namespace, extra_meta: list[str],
     if sarif_out and args.format != "sarif":
         Path(sarif_out).write_text(
             to_sarif_json(result.findings, notifications=notices,
-                          budget_exceeded=result.guards_budget_exceeded, uri_prefix=uri_prefix),
+                          budget_exceeded=result.guards_budget_exceeded,
+                          live_skipped=result.live_skipped, uri_prefix=uri_prefix),
             encoding="utf-8",
         )
         print(f"Wrote sarif report → {sarif_out}", file=sys.stderr)
@@ -1373,13 +1406,16 @@ def _emit(result: AuditResult, args: argparse.Namespace, extra_meta: list[str],
     _print_ci_summary(result.findings, args.fail_on, triggered, args.no_fail,
                       n_baselined=len(result.findings) - len(gated) - n_superseded,
                       n_superseded=n_superseded,
-                      n_budget_exceeded=len(result.guards_budget_exceeded))
+                      n_budget_exceeded=len(result.guards_budget_exceeded),
+                      live_skipped=[name for name, _ in result.live_skipped],
+                      ingest_empty=result.ingest_empty)
     return 1 if (triggered and not args.no_fail) else 0
 
 
 def _print_ci_summary(findings: list[Finding], fail_on: str, triggered: bool, no_fail: bool,
                       n_baselined: int = 0, n_budget_exceeded: int = 0,
-                      n_superseded: int = 0) -> None:
+                      n_superseded: int = 0, live_skipped: list[str] | None = None,
+                      ingest_empty: list[str] | None = None) -> None:
     """A single-line verdict on stderr for CI logs (survives `--out` redirection).
 
     The verdict reflects whether findings meet the gate — honest even under
@@ -1389,7 +1425,11 @@ def _print_ci_summary(findings: list[Finding], fail_on: str, triggered: bool, no
     here because it can FAIL a run whose finding tally alone reads as a pass. `n_superseded`
     (#800) is how many findings are superseded history — visible in the report, non-gating, and
     kept OUT of the severity tally here (like the markdown header's `0 live; …` split), so
-    `1 high … PASS` can never describe a superseded finding (#829 review)."""
+    `1 high … PASS` can never describe a superseded finding (#829 review). `live_skipped`
+    (#1175) names requested live scanners that did not run: the verdict is then prefixed
+    `INCOMPLETE:`, so a red-team run that tested nothing is never a bare PASS in the CI log.
+    `ingest_empty` names `--ingest promptfoo=PATH` reports that held zero test rows: the same
+    `INCOMPLETE:` prefix, matching their SARIF notice (#1250, Marconi's review)."""
     counts: dict[str, int] = {}
     for f in findings:
         if is_historical(f):
@@ -1403,9 +1443,15 @@ def _print_ci_summary(findings: list[Finding], fail_on: str, triggered: bool, no
         base_note += f", {n_superseded} superseded (non-gating)"
     if n_budget_exceeded:
         base_note += f", {n_budget_exceeded} guard(s) killed over time budget (scan PARTIAL)"
+    if live_skipped:
+        base_note += f", live scanner(s) that did not run: {', '.join(live_skipped)}"
+    if ingest_empty:
+        base_note += f", ingested report(s) with 0 test rows or unreadable: {', '.join(ingest_empty)}"
     verdict = "PASS"
     if triggered:
         verdict = "FAIL [--no-fail: exit 0]" if no_fail else "FAIL"
+    if live_skipped or ingest_empty:
+        verdict = f"INCOMPLETE: {verdict}"
     print(f"agentsec: {tally}{base_note} — {verdict} (gate ≥{fail_on})", file=sys.stderr)
 
 
@@ -1568,7 +1614,8 @@ def _baseline_error(args: argparse.Namespace) -> str | None:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
-    extra = _ingest_findings(args.ingest)
+    ingest_empty: list[str] = []
+    extra = _ingest_findings(args.ingest, ingest_empty)
     baseline = Path(args.baseline) if args.baseline else None
     repo = Path(args.path)
 
@@ -1641,6 +1688,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
                        kev=kev_on, epss=epss_on, network_tier=tier, deterministic=deterministic,
                        guard_budget=args.guard_budget, guard_workers=_guard_workers(args),
                        allow_repo_code=_allow_repo_code(args))
+    result.ingest_empty = ingest_empty
     if deterministic:
         print("deterministic mode: live-advisory scanners (node-audit, pip-audit, trivy, "
               "react-doctor) excluded for reproducibility; semgrep runs its local LLM/agent "
@@ -1733,6 +1781,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     repo = Path(args.path)
     triage_path = Path(args.triage_file) if args.triage_file else repo / "agentsec-triage.json"
 
+    ingest_empty: list[str] = []  # zero-row promptfoo reports; never filled under --from-snapshot
     if getattr(args, "from_snapshot", None):
         from agentsec.detect import detect
         # A selection flag that looks accepted but does nothing is Rule 3; say so once.
@@ -1766,7 +1815,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
         result = run_audit_for_report(
             repo,
             run_scanners=scanners_ran,
-            extra_findings=_ingest_findings(getattr(args, "ingest", None)),
+            extra_findings=_ingest_findings(getattr(args, "ingest", None), ingest_empty),
             network_tier=tier,
             deterministic=bool(getattr(args, "deterministic", False)),
             allow_repo_code=_allow_repo_code(args),
@@ -1813,6 +1862,9 @@ def _cmd_report(args: argparse.Namespace) -> int:
     run_date = date.today().isoformat()
     report = build_report(annotated, baseline_findings, run_date, manual_items=manual_items)
     md = report.to_markdown()
+    if ingest_empty:
+        # At the top, so the saved report cannot read as clean (#1250 L3).
+        md = f"> ⚠ {INGEST_EMPTY_LABEL}: {', '.join(ingest_empty)}\n\n" + md
 
     if getattr(args, "section", None):
         section = args.section
@@ -1917,13 +1969,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     prof = detect(repo)
     (out_dir / "detect.txt").write_text(_detect_text(prof), encoding="utf-8")
 
-    extra = _ingest_findings(args.ingest)
+    ingest_empty: list[str] = []
+    extra = _ingest_findings(args.ingest, ingest_empty)
     baseline = Path(args.baseline) if args.baseline else None
     # `scan` has no --guard-budget flag (the 'just run it' entrypoint stays flag-light);
     # it gets the default budget unconditionally — hostile-input protection on by default.
     result = run_audit(repo, run_scanners=not args.guards_only,
                        exceptions_path=baseline, extra_findings=extra,
                        guard_budget=DEFAULT_GUARD_BUDGET, guard_workers=default_guard_workers())
+    result.ingest_empty = ingest_empty
 
     meta = _meta_lines(result, [_registry_stamp()])
     (out_dir / "audit.md").write_text(_render_markdown(result, meta), encoding="utf-8")
@@ -2109,6 +2163,7 @@ def _cmd_live(args: argparse.Namespace) -> int:
     """Static audit + live scanners (ZAP / Splinter / Schemathesis / jwt_tool), one report."""
     from agentsec.live import (
         _load_schemathesis_skips,
+        redact_secrets,
         run_garak,
         run_jwt_tool,
         run_promptfoo,
@@ -2131,8 +2186,19 @@ def _cmd_live(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
-    extra = _ingest_findings(args.ingest)
+    ingest_empty: list[str] = []
+    extra = _ingest_findings(args.ingest, ingest_empty)
     live_meta: list[str] = [_registry_stamp()]
+    # Every requested scanner's result, so a skip reaches SARIF, the CI line and --require-live,
+    # not only the footer text below (#1175).
+    runs: list[LiveResult] = []
+
+    def track(r: LiveResult) -> None:
+        # One redactor for every scanner's reason before it reaches the footer, stderr or SARIF:
+        # a reason can quote a user-supplied URL or a tool's stderr (#1250 L1).
+        r.skip_reason = redact_secrets(r.skip_reason)
+        runs.append(r)
+
     if args.target_url:
         # The active API scan (and its OpenAPI-spec import) is intrusive; gate it on
         # locality. Passive baseline is left runnable anywhere.
@@ -2147,6 +2213,7 @@ def _cmd_live(args: argparse.Namespace) -> int:
                     network_host=args.zap_network_host, allow_remote=allow_target,
                     rules_tsv=args.zap_rules or "")
         extra += z.findings
+        track(z)
         mode = "active API scan" if args.zap_active else "baseline"
         live_meta.append(
             f"_ZAP DAST ({mode}, {args.target_url}):_ "
@@ -2162,6 +2229,7 @@ def _cmd_live(args: argparse.Namespace) -> int:
                          allow_fetch=not args.no_splinter_fetch, db_schemas=db_schemas,
                          allow_remote=allow_db)
         extra += s.findings
+        track(s)
         live_meta.append(
             f"_Splinter DB lint (schemas: {db_schemas}):_ "
             + (f"ran — {len(s.findings)} lint(s)" if s.ran else f"skipped ({s.skip_reason})")
@@ -2178,6 +2246,7 @@ def _cmd_live(args: argparse.Namespace) -> int:
             allow_remote=allow_st,
         )
         extra += sk.findings
+        track(sk)
         live_meta.append(
             f"_Schemathesis ({args.schemathesis_url}):_ "
             + (f"ran — {len(sk.findings)} finding(s)" if sk.ran else f"skipped ({sk.skip_reason})")
@@ -2189,6 +2258,7 @@ def _cmd_live(args: argparse.Namespace) -> int:
         )
         jt = run_jwt_tool(args.jwt_url, token=token, canary=args.jwt_canary or "", allow_remote=allow_jwt)
         extra += jt.findings
+        track(jt)
         live_meta.append(
             f"_jwt_tool ({args.jwt_url}):_ "
             + (f"ran — {len(jt.findings)} finding(s)" if jt.ran else f"skipped ({jt.skip_reason})")
@@ -2206,17 +2276,13 @@ def _cmd_live(args: argparse.Namespace) -> int:
             garak_kwargs["generations"] = args.garak_generations
         g = run_garak(args.garak_target, **garak_kwargs)
         extra += g.findings
-        live_meta.append(
-            f"_garak ({args.garak_target}):_ "
-            + (f"ran — {len(g.findings)} finding(s)" if g.ran else f"skipped ({g.skip_reason})")
-        )
+        track(g)
+        live_meta.append(f"_garak ({args.garak_target}):_ " + _live_status(g, "attempt"))
     if args.promptfoo_config:
         pf = run_promptfoo(args.promptfoo_config)
         extra += pf.findings
-        live_meta.append(
-            f"_promptfoo ({args.promptfoo_config}):_ "
-            + (f"ran — {len(pf.findings)} finding(s)" if pf.ran else f"skipped ({pf.skip_reason})")
-        )
+        track(pf)
+        live_meta.append(f"_promptfoo ({args.promptfoo_config}):_ " + _live_status(pf, "test"))
 
     baseline = Path(args.baseline) if args.baseline else None
     result = run_audit(Path(args.path), run_scanners=not args.guards_only,
@@ -2224,7 +2290,46 @@ def _cmd_live(args: argparse.Namespace) -> int:
                        skip_static=args.live_only, excludes=args.exclude,
                        guard_budget=args.guard_budget, guard_workers=_guard_workers(args),
                        allow_repo_code=_allow_repo_code(args))
-    return _emit(result, args, live_meta)
+    result.live_skipped = [(r.name, r.skip_reason) for r in runs if not r.ran]
+    result.ingest_empty = ingest_empty
+    # Each line also quotes the target the user passed (a URL can carry user info or a query key),
+    # and it reaches stderr below as well as the footer (#1250 round-2 L-A).
+    live_meta[1:] = [redact_secrets(line) for line in live_meta[1:]]
+    if args.format == "sarif":
+        # SARIF mode never prints the footer, so the per-scanner lines would reach no one. stderr,
+        # never stdout: stdout may be the SARIF document itself.
+        for line in live_meta[1:]:
+            print(line, file=sys.stderr)
+    rc = _emit(result, args, live_meta)
+    if args.require_live and not runs:
+        # A CI job that lost its scanner flag but kept --require-live ran nothing live (#1250 M1).
+        print("agentsec live: INCOMPLETE: --require-live set but no live scanner was requested",
+              file=sys.stderr)
+        return 2
+    if args.require_live and (result.live_skipped or result.ingest_empty):
+        # Opt-in strict mode (#1175): the "could not produce a result" family, exit 2 like
+        # scan-live-url's 0-probes case, so --no-fail (findings-only) does not suppress it. The
+        # report above is already written and names each skip. An ingested promptfoo report
+        # with zero test rows tested nothing either, so it counts too (#1250, Marconi's review).
+        parts: list[str] = []
+        if result.live_skipped:
+            parts.append(", ".join(name for name, _ in result.live_skipped) + " did not run")
+        if result.ingest_empty:
+            parts.append(", ".join(result.ingest_empty) + " tested nothing (0 test rows or unreadable)")
+        print(f"agentsec live: INCOMPLETE: {'; '.join(parts)} (--require-live)", file=sys.stderr)
+        return 2
+    return rc
+
+
+def _live_status(r: LiveResult, unit: str) -> str:
+    """A promptfoo/garak meta-line status: what ran and how much, or why it did not (#1175)."""
+    if not r.ran:
+        return f"skipped ({r.skip_reason})"
+    if r.executed is None:
+        status = f"ran: {len(r.findings)} finding(s)"
+    else:
+        status = f"ran: {r.executed} {unit}(s), {len(r.findings)} finding(s)"
+    return status + (f" ({r.note})" if r.note else "")
 
 
 def _cmd_scan_live_url(args: argparse.Namespace) -> int:
@@ -3176,6 +3281,13 @@ def main(argv: list[str] | None = None) -> int:
     p_live.add_argument(
         "--promptfoo-config", metavar="PATH", nargs="?", const="promptfooconfig.yaml",
         help="Run promptfoo against this config (bare flag defaults to ./promptfooconfig.yaml)",
+    )
+    p_live.add_argument(
+        "--require-live", action="store_true",
+        help="Exit 2 (INCOMPLETE) when any requested live scanner did not run or ran zero tests, "
+             "or an --ingest promptfoo=PATH report held zero test rows. "
+             "Not suppressed by --no-fail; the report is still written. Without it a skip is "
+             "disclosed (SARIF notification, CI line) but does not change the exit code.",
     )
     p_live.add_argument(
         "--live-only", "--skip-static", dest="live_only", action="store_true",

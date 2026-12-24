@@ -331,6 +331,46 @@ agentsec live . --schemathesis-url http://localhost:8001 \
 
 `--api-token TOKEN` is the shared bearer for the authenticated scanners. `live` accepts every `audit` flag.
 
+**A live scanner that did not run is never a silent pass.** A skipped scanner (tool or target missing, a
+remote target refused, no report written) and a promptfoo or garak run that executed zero tests (an empty
+suite, or a report shape agentsec does not recognise) are disclosed on every channel:
+
+- the footer names each scanner with its reason, plus one `Live scanners that did NOT run` line;
+- SARIF carries one `error`-level notification per scanner under the descriptor
+  `agentsec/live-scanner-skipped` (the run stays `executionSuccessful: true`, so the findings it did
+  produce are kept);
+- in `--format sarif` mode the per-scanner lines are printed to stderr, and the CI line reads
+  `INCOMPLETE: PASS` (or `INCOMPLETE: FAIL`);
+- `--format summary` never opens with the all-clear: it names the checks that did not run under the
+  verdict.
+
+For promptfoo and garak the reason includes the scanner's exit code, never its stderr: a tool's error
+output can carry a provider key in any shape, so run the tool by hand to see it. Every reason and every
+per-scanner line still quotes what you passed (a URL, a config path) and is redacted before it is shown
+anywhere. Exactly these shapes are replaced with `<redacted>`:
+
+- URL user info (`https://user:pass@host`) and every query-string value (`?key=...`, `&token=...`);
+- the value after `api_key`, `api-key` or `apikey`, `secret`, `password`, `passwd` or `token` when it is
+  joined by `=` or `:` (quoted or not, e.g. `x-api-key: ...`, `"api_key": "..."`), if it is at least 6
+  characters. The key word may sit anywhere in a longer name, with up to 40 word characters, `.` or `-`
+  after it (`OPENAI_API_KEY`, `AWS_SECRET_ACCESS_KEY`, `password1`, `token-value`, `secret.key`). Only
+  the value's first word is replaced, so in `password="pass phrase"` the rest stays, and a first word
+  under 6 characters is not replaced at all. Redaction errs on the side of hiding: a diagnostic such as
+  `max_tokens: 1000000` also loses its value;
+- the value after `Bearer`, `token` or `Authorization`, and after `Authorization: Basic`, when it is at
+  least 8 characters (`basic` on its own is left alone);
+- everything after `Cookie:` or `Set-Cookie:` (or a JSON `"Cookie":` key) to the end of the line, quotes
+  and any closing brackets included (in a one-line reason, the text after the header goes too);
+- keys with an `sk-`, `pk-` or `rk-` prefix (the prefix is kept).
+
+Anything else is shown as the tool printed it. A run that did execute shows its count, e.g.
+`ran: 12 test(s), 1 finding(s)`. By default a skip does not change the exit code. Pass `--require-live`
+to make it exit `2` (INCOMPLETE) after the report is written; `--no-fail` does not suppress that. It also
+exits `2` when no live scanner flag was passed at all, since then nothing live ran.
+`--ingest promptfoo=PATH` with a report that holds zero test rows, or that cannot be read, gets the same kind of notice (footer,
+SARIF, the `report` artifact, one stderr line and an `INCOMPLETE:` CI line). It changes the exit code only
+under `live --require-live`, which then exits `2` as for a skipped scanner.
+
 ZAP runs in a Docker container, so by default it reaches a host-published port as
 `http://host.docker.internal:PORT`. On **Linux**, pass `--zap-network-host` to run with `--network=host` —
 then `--target-url http://127.0.0.1:PORT` works directly. (No-op on Docker Desktop for macOS/Windows.)
@@ -350,7 +390,7 @@ agentsec trifecta .
 
 ## 8. `coverage` — checklist score card
 
-The machine-readable security checklist (623 items, versioned + sha-stamped into every report) rendered as
+The machine-readable security checklist (624 items, versioned + sha-stamped into every report) rendered as
 a per-section score card for your detected stack, plus your remaining manual to-do list.
 
 ```bash
@@ -886,7 +926,7 @@ does not see it. Tracked as issue #708.
 
 | command | exit 0 | non-zero |
 |---|---|---|
-| `audit` / `live` / `scan` | no findings at/above `--fail-on` (or `--no-fail`) | findings hit the gate → exit 1; `2` = the `--baseline` FILE is missing or unreadable (nothing was scanned) |
+| `audit` / `live` / `scan` | no findings at/above `--fail-on` (or `--no-fail`) | findings hit the gate → exit 1; `2` = the `--baseline` FILE is missing or unreadable (nothing was scanned), or `live --require-live` and one of: a requested live scanner did not run or ran zero tests, an `--ingest promptfoo=PATH` report held zero test rows or could not be read, or no live scanner was requested (not suppressed by `--no-fail`) |
 | `ci add` | installed (or dry-run) cleanly | `1` = file conflict / N-A for stack; `2` = unknown component |
 | `detect` / `trifecta` / `doctor` / `coverage` / `report-gap` / `ci list` / `ci show` | always informational (0) | — |
 
@@ -897,7 +937,17 @@ does not see it. Tracked as issue #708.
 - **A scanner shows as "not installed".** Install it (`agentsec doctor` lists how) or run `agentsec setup`;
   `agentsec audit` runs whichever are present. Use `--guards-only` for a fast, hermetic run.
 - **`live` skipped a scanner.** Its tool or target was missing — the footer says which. Install the tool or
-  pass the matching `--*-url`.
+  pass the matching `--*-url`. In SARIF mode the same lines go to stderr, and the SARIF holds an
+  `agentsec/live-scanner-skipped` notification per scanner. Add `--require-live` to fail CI (exit 2) on it.
+- **promptfoo or garak "ran 0 tests/attempts".** The report was written but tested nothing: an empty test
+  suite, a target that answered nothing, or a promptfoo report shape agentsec does not read. The reason
+  carries the tool's exit code but not its output; run the tool by hand with the same config to see it.
+- **garak "scored none of its N attempts".** garak generated attempts but wrote no scores for them, so
+  nothing was tested; usually the run stopped before its detectors ran (check the exit code in the
+  reason). It is a skip like the one above, and `--require-live` fails on it.
+- **garak "scored N of M attempts" in the ran line.** garak stopped part-way through scoring. The run
+  counts as ran, with the N attempts it scored; the rest were generated but never tested, so re-run it
+  to cover them. `--require-live` does not fail on this, since part of the run was tested.
 - **The footer lists Python files that could not be parsed.** If the message points at newer syntax (for
   example `except A, B:` or a `t"..."` string, both Python 3.14), run agentsec on that Python version. If
   it says `invalid escape sequence`, the file parses but your run promotes `SyntaxWarning` to an error

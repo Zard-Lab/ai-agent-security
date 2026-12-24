@@ -511,6 +511,7 @@
 * [system-prompt-exposure](system-prompt-exposure.md) - System prompt exposed via code-level pattern.
 * [system-prompt-leak](system-prompt-leak.md) - System prompt defined with no leak-filter on model output.
 * [target-blank-noopener](target-blank-noopener.md) - Anchor target="_blank" missing rel="noopener noreferrer".
+* [tauri-capability-overgrant](tauri-capability-overgrant.md) - A Tauri v2 app's capabilities hand its webview a shell, every file, every host or a remote origin without limit.
 * [terraform-hardcoded-secret-literal](terraform-hardcoded-secret-literal.md) - Hardcoded credential literal in a Terraform resource attribute.
 * [terraform-s3-cors-wildcard](terraform-s3-cors-wildcard.md) - S3 bucket CORS rule allows any origin to write.
 * [tls-verify-disabled](tls-verify-disabled.md) - Outbound HTTP client TLS certificate verification disabled.

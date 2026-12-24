@@ -105,6 +105,11 @@ SEED_REPOS: list[str] = [
     "https://github.com/keycloak/keycloak",         # Java — real production identity/auth server; LDAP,
                                                      # crypto, SAML/XML parsing, and deserialization surfaces
                                                      # are exactly what the 10 Java guards target
+    # Rust: no seed of this language existed, so a guard that reads Rust or Tauri files would ship with
+    # no real-world FP/gap signal, the same gap the Go and PHP/Ruby/Java entries above closed.
+    "https://github.com/0xMassi/webclaw",           # an rmcp MCP server over axum
+    "https://github.com/janhq/jan",                 # a Tauri v2 desktop AI client
+    "https://github.com/BloopAI/vibe-kanban",       # axum + sqlx + Tauri + rmcp in one agent app
 ]
 
 _GH_SEARCH_QUERIES = [

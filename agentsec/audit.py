@@ -43,6 +43,9 @@ _UNPARSED_SHOWN = 5  # files named in the #1001 notice; the rest are counted
 REPO_CODE_SKIP_LABEL = (
     "Scanners skipped (they run the scanned repo's own code; opt in with `--allow-repo-code`)"
 )
+# The #1175 wordings, shared by the report footer and SARIF the same way.
+LIVE_SKIP_LABEL = "Live scanners that did NOT run (their checks did not happen)"
+INGEST_EMPTY_LABEL = "Ingested promptfoo reports with 0 test rows or unreadable (nothing was tested)"
 
 
 @dataclass
@@ -113,6 +116,14 @@ class AuditResult:
     # Registries that loaded but held entries with neither `rule` nor `fingerprint`, as
     # (path, count). Those entries can never match, so they were ignored; this says so.
     registries_skipped_entries: list[tuple[str, int]] = field(default_factory=list)
+    # Live scanners (`agentsec live`) that were requested but did not run or ran zero tests, as
+    # (scanner, reason) pairs (#1175). Set by the CLI after `audit()` returns, since the live
+    # scanners run before it. A state channel, never a Finding, for the #677 reason: a Finding
+    # can be baselined or waived, and a skip must not be silenceable that way.
+    live_skipped: list[tuple[str, str]] = field(default_factory=list)
+    # `--ingest promptfoo=PATH` reports that parsed but held zero test rows, as the `KIND=PATH`
+    # spec (#1175). They tested nothing; without this they read exactly like an all-pass report.
+    ingest_empty: list[str] = field(default_factory=list)
 
     def unparsed_python_notice(self) -> tuple[str, str] | None:
         """The #1001 disclosure as (label, detail), or None when nothing needs disclosing.
@@ -173,6 +184,11 @@ class AuditResult:
         if (unparsed := self.unparsed_python_notice()) is not None:
             out.append(f"{unparsed[0]}: {unparsed[1]}")
         out.extend(self.registry_notices())
+        if self.live_skipped:
+            # The reasons travel in the per-scanner notifications (SARIF) and meta lines (footer).
+            out.append(LIVE_SKIP_LABEL + ": " + ", ".join(name for name, _ in self.live_skipped))
+        if self.ingest_empty:
+            out.append(INGEST_EMPTY_LABEL + ": " + ", ".join(self.ingest_empty))
         if self.guards_budget_exceeded:
             out.append(
                 "Guards killed over their time budget — their checks did NOT complete: "

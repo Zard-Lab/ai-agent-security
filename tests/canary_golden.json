@@ -1209,7 +1209,8 @@
     "mcp-transport-no-auth": [
       "mcp-transport-no-auth/go-http-transport-unauthenticated",
       "mcp-transport-no-auth/http-transport-unauthenticated",
-      "mcp-transport-no-auth/js-http-transport-unauthenticated"
+      "mcp-transport-no-auth/js-http-transport-unauthenticated",
+      "mcp-transport-no-auth/rust-http-transport-unauthenticated"
     ],
     "mcp-transport-session-unauth": [
       "mcp-transport-session-unauth/decorative-credential"
@@ -1756,6 +1757,12 @@
     "target-blank-noopener": [
       "target-blank-noopener/missing-rel-noopener"
     ],
+    "tauri-capability-overgrant": [
+      "tauri-capability-overgrant/fs-any-path",
+      "tauri-capability-overgrant/http-any-host",
+      "tauri-capability-overgrant/shell-any-command",
+      "tauri-capability-overgrant/weak-csp-with-system-access"
+    ],
     "terraform-hardcoded-secret-literal": [
       "terraform-hardcoded-secret-literal/attribute-literal",
       "terraform-hardcoded-secret-literal/locals-literal"
@@ -1888,6 +1895,7 @@
     ".vscode/tasks.json": "735277efc5a38010f958f0cf94f4163db4a4e8bae370dcd6e1fe9622360891ce",
     ".well-known/mcp/server-card.json": "6b06f374a16c8c2ee1a5f01739516aca3478e7154f4d85c7d873306be69581a2",
     "CLAUDE.md": "2fd45b539b160102c0eba6904dbc6e14d72af660b87352b0c35c156f5f84c4cc",
+    "Cargo.toml": "61b84e8496e1ab87a497d3a652bb0559761c535f5ab5ad58b6a529f9f2ef9da1",
     "CodeInject.php": "e1ad40c31727388867755a1c2ded3b70a689cbb1d48eec3dc1337f7ea0a10db9",
     "CommandInjection.php": "3d0789e313000e03bd8c92080d8162ff4d564fdc4f775e63b7d2e8b59b212f80",
     "CurlTls.php": "d7f6561848ac4d44d0852757504fde128ac1c71b34580e93e10b65ed15d7208f",
@@ -2271,6 +2279,7 @@
     "mcp_http_server.go": "32b4951ac8657a7019faf107682e22e78a3a1def8facfebdc2f5e0a9b531f948",
     "mcp_http_server.js": "eccee61e4d99687c81ee32ea3e55d75030273d4080eeb23d0fc2dcb922d9ce26",
     "mcp_http_server.py": "7729d93b1c9473ff61fbc6a4f43ef19001923400ffdb4827fbf74a703ed233cf",
+    "mcp_http_server.rs": "c32c8ba4413b4c72336ecc7a986e81b7ae167ff74feed44a1abee88686b684ef",
     "mcp_kube_server.py": "7bf2946faed5e514c6dd25c0ea05b233bdd2e7df29e50672cd7e3ad397bdd17f",
     "mcp_marketplace_client.py": "0fe3dce471573f2d6d496c0f1b6e2dacf0f3af504b2fc5f32d9d3abbfaca5fa4",
     "mcp_poisoned_tool.py": "9a82d1ce34863498b6d82616803f98ae29502a24bf6e69b6ab3bc859dd547923",
@@ -2431,6 +2440,7 @@
     "sql/supabase_vault_plaintext_leak.sql": "49121c4d7dba30be2917cba2b569e1e3b99e038e2de15b49d7408193638af501",
     "sql/tables.sql": "579590a471a76ef1163b7e4dec727f922799f4eac49016042026a32a58bdc5bb",
     "sqs_encryption.tf": "3e6ab6dfdbbec633da864b77aa4e5821fd3e597833d2997ec87dc4f02ca31bba",
+    "src-tauri/capabilities/default.json": "9d7bf8d6bb994d5ddb87a0fdd7262b6e322babb309c8dcbbda10c89ef90dc876",
     "src-tauri/tauri.conf.json": "e1e681e6cbd8a49705591a4aeccfa78e582225651cf24e723652391cd18c6e41",
     "ssh_client.py": "67f46d9667e15a7264295278aced3e950c3d63ab0fe4b9d69c936d840a638556",
     "sshd_config": "7bae4ff0bee9a6e608c0ccf71a15252a46f069d47c84f970fde301b215a75c42",

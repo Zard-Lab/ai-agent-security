@@ -24,6 +24,7 @@ the table in that test, or the test fails.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess  # nosec B404 (subprocess orchestrates external scanners; no shell)
 import tempfile
@@ -36,12 +37,14 @@ from urllib.parse import urlsplit
 from agentsec import net
 from agentsec.findings import Finding
 from agentsec.ingest import (
+    garak_eval_total,
     parse_garak,
     parse_jwt_tool,
     parse_promptfoo,
     parse_schemathesis,
     parse_splinter,
     parse_zap,
+    promptfoo_row_count,
 )
 from agentsec.runners.base import child_env, which
 from agentsec.targets import classify_host
@@ -67,6 +70,114 @@ class LiveResult:
     ran: bool
     findings: list[Finding] = field(default_factory=list)
     skip_reason: str = ""
+    # How many tests/attempts the scanner reported executing, where it reports one (promptfoo
+    # rows, garak attempts); None = not counted. A count of 0 is a skip, never a clean run:
+    # "ran nothing" and "everything passed" both produce zero findings (#1175).
+    executed: int | None = None
+    # A ran=True caveat for the meta line, e.g. an unexpected exit code with a usable report.
+    note: str = ""
+
+
+# Credentials a skip reason or a live meta line can carry: they quote the URLs the user passed, and
+# Splinter quotes one line of psql's error. A tool's raw stderr is never quoted (#1250 round 5: five
+# review rounds each found a credential shape a regex missed). The redactor FAILS CLOSED: where a rule
+# must choose between mangling a diagnostic (`max_tokens: <redacted>`) and printing a secret, it
+# mangles. Review rounds 2 to 4 of #1250 traded the two in both directions; the grid test
+# `test_redaction_fails_closed_on_every_suffixed_key_name` holds the direction. Every pattern starts
+# on a literal (`://`, `?`/`&`, a key or scheme word, an `sk-`-style prefix) and its repeats cannot
+# overlap the next start, so each stays linear on adversarial input. The order matters: the
+# auth-scheme rule must run before the assignment rule (see that rule's comment).
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # URL user info: https://user:pass@host
+    (re.compile(r"(?<=://)[^/@\s]+@"), "<redacted>@"),
+    # Query-string values: ?key=..., &token=...
+    (re.compile(r"([?&][^=&?\s#]+=)[^&\s#\"']+"), r"\1<redacted>"),
+    # Basic credentials, only in header context: `basic` alone is an ordinary word ("basic
+    # authentication failed") and must survive (#1250 round-2 L-B).
+    (re.compile(r"(?i)\b(authorization:?\s+basic)\s+[A-Za-z0-9+/=]{8,}"), r"\1 <redacted>"),
+    # Auth schemes and header values: Bearer ..., token ..., Authorization ... . Runs BEFORE the
+    # assignment rule, which would otherwise take the word `Bearer` in `api_key: Bearer <tok>` as
+    # the value and leave the token itself behind (#1250 round-2 L-C).
+    (re.compile(r"(?i)\b(bearer|token|authorization:?)\s+[A-Za-z0-9._~+/=-]{8,}"),
+     r"\1 <redacted>"),
+    # Assignments: api_key=..., x-api-key: ..., "api_key": "...", token=..., password: ..., with the
+    # key word anywhere in the name and any suffix, hyphen- or dot-joined too (AWS_SECRET_ACCESS_KEY,
+    # password1, tokenValue, token-value, secret.key, --password-file). Failing closed, this also
+    # takes max_tokens or token_count values; a suffix allowlist leaked real names (#1250 round-4
+    # M-1). The bound keeps a run of key words linear.
+    (re.compile(r"(?i)((?:api[_-]?key|secret|password|passwd|token)[\w.-]{0,40}"
+                r"[\"']?\s*[:=]\s*[\"']?)[^\s\"',&]{6,}"), r"\1<redacted>"),
+    # Cookie headers, plain (`Cookie: a=1; b=2`) or JSON (`"Cookie": "..."`): everything to the end
+    # of the line, quotes included, since a cookie value may be quoted (#1250 round-3 M-1).
+    (re.compile(r"(?i)\b((?:set-)?cookie[\"']?\s*:)[^\r\n]*"), r"\1 <redacted>"),
+    # Provider key prefixes: sk-..., sk-proj-..., pk-..., rk-...
+    (re.compile(r"\b((?:sk|pk|rk)-)[A-Za-z0-9_-]{8,}"), r"\1<redacted>"),
+)
+
+
+def redact_secrets(text: str) -> str:
+    """`text` with the credential shapes in `_SECRET_PATTERNS` replaced by `<redacted>`.
+
+    The one redactor for everything a live scanner reports about itself (#1175): every skip reason
+    and meta line on its way to SARIF, the footer and the CI log. Idempotent, so a reason redacted
+    twice is unchanged."""
+    for pattern, repl in _SECRET_PATTERNS:
+        text = pattern.sub(repl, text)
+    return text
+
+
+def _exit_detail(proc: subprocess.CompletedProcess[bytes]) -> str:
+    """`rc=N` for a skip reason or a ran-with-caveat note. The tool's stderr is deliberately left
+    out: it can carry a provider key in any shape, and no redactor is complete (#1250 round 5).
+    Run the tool by hand with the same config to see its output."""
+    return f"rc={proc.returncode}"
+
+
+def _garak_counts(raw: str) -> tuple[int, int, int]:
+    """(attempts, scored, evaluated) for a garak `*.report.jsonl`.
+
+    `attempts` is how many probe attempts it records. garak logs an attempt once when generated
+    (status 1) and again when evaluated (status 2), so distinct `uuid`s are counted; a report with
+    no attempt lines falls back to the sum of the eval totals. `scored` is that sum alone, read by
+    the same `garak_eval_total` that `parse_garak` uses: findings come only from `eval` lines, so
+    a zero means the run tested nothing, and never hides a finding. `evaluated` is how many
+    distinct attempts reached status 2. It is per attempt, where an eval total is per detector
+    and can exceed the attempt count, so it is what shows a run killed part-way through scoring.
+    Counted here, not in `parse_garak`, so the parser contract `--ingest` shares stays put."""
+    uuids: set[str] = set()
+    evaluated: set[str] = set()
+    anonymous = 0
+    eval_total = 0
+    for line in raw.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if e.get("entry_type") == "attempt":
+            uid = e.get("uuid")
+            if isinstance(uid, str) and uid:
+                uuids.add(uid)
+                if e.get("status") == 2:
+                    evaluated.add(uid)
+            else:
+                anonymous += 1
+        elif e.get("entry_type") == "eval":
+            total = garak_eval_total(e)
+            if total is not None:
+                eval_total += max(total, 0)
+    return (len(uuids) + anonymous) or eval_total, eval_total, len(evaluated)
+
+
+def _promptfoo_ok_codes() -> frozenset[int]:
+    """promptfoo's normal exit codes: 0 (all passed) and the failed-test code, 100 unless
+    `PROMPTFOO_FAILED_TEST_EXIT_CODE` overrides it (the child inherits that variable)."""
+    try:
+        failed = int(os.environ.get("PROMPTFOO_FAILED_TEST_EXIT_CODE", "100"))
+    except ValueError:
+        failed = 100
+    return frozenset({0, failed})
 
 
 # --- auth bootstrap + reachability (DAST against a seeded non-prod target) ---
@@ -520,17 +631,39 @@ def run_garak(
                "--probes", probes, "--generations", str(generations),
                "--report_prefix", prefix]
         try:
-            subprocess.run(cmd, capture_output=True, timeout=timeout, check=False, env=child_env())  # nosec B603
+            proc = subprocess.run(  # nosec B603
+                cmd, capture_output=True, timeout=timeout, check=False, env=child_env())
         except (OSError, subprocess.TimeoutExpired) as e:
             return LiveResult("garak", False, skip_reason=f"garak run failed: {e}")
+        detail = _exit_detail(proc)
         report = Path(f"{prefix}.report.jsonl")  # security: allow-path-traversal
         if not report.is_file():
-            return LiveResult("garak", False, skip_reason="garak produced no report (target unreachable?)")
+            return LiveResult("garak", False,
+                              skip_reason=f"garak produced no report (target unreachable?; {detail})")
         try:
             raw = report.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
-            return LiveResult("garak", False, skip_reason=f"garak report unreadable: {e}")
-    return LiveResult("garak", True, findings=parse_garak(raw))
+            return LiveResult("garak", False, skip_reason=f"garak report unreadable: {e} ({detail})")
+    attempts, scored, evaluated = _garak_counts(raw)
+    if not attempts:
+        # A report with no attempts tested nothing: never let it read as a clean run (#1175).
+        return LiveResult("garak", False, executed=0, skip_reason=f"garak ran 0 attempts ({detail})")
+    if not scored:
+        # Attempts that were never scored tested nothing either: findings come only from `eval`
+        # lines, so a run that died before scoring would read as "N attempts, 0 findings", a
+        # clean PASS (#1250, Marconi's review).
+        return LiveResult("garak", False, executed=0,
+                          skip_reason=f"garak scored none of its {attempts} attempts ({detail})")
+    notes = [f"garak {detail}"] if proc.returncode else []
+    executed = attempts
+    if 0 < evaluated < attempts:
+        # Scored part-way (a run killed mid-scoring): report what was tested, not what was
+        # generated, and say so (#1250 round 11). A report with no status-2 lines at all carries
+        # no per-attempt signal, so it keeps the attempt count.
+        executed = evaluated
+        notes.append(f"garak scored {evaluated} of {attempts} attempts")
+    return LiveResult("garak", True, findings=parse_garak(raw), executed=executed,
+                      note="; ".join(notes))
 
 
 def run_promptfoo(config_path: str, timeout: int = 600) -> LiveResult:
@@ -549,14 +682,26 @@ def run_promptfoo(config_path: str, timeout: int = 600) -> LiveResult:
         out_json = Path(d) / "results.json"
         cmd = ["promptfoo", "eval", "-c", str(cfg), "-o", str(out_json), "--no-progress-bar"]
         try:
-            subprocess.run(cmd, capture_output=True, timeout=timeout, check=False, env=child_env())  # nosec B603
+            proc = subprocess.run(  # nosec B603
+                cmd, capture_output=True, timeout=timeout, check=False, env=child_env())
         except (OSError, subprocess.TimeoutExpired) as e:
             return LiveResult("promptfoo", False, skip_reason=f"promptfoo run failed: {e}")
+        detail = _exit_detail(proc)
         if not out_json.is_file():
             return LiveResult("promptfoo", False,
-                              skip_reason="promptfoo produced no report (target unreachable?)")
+                              skip_reason=f"promptfoo produced no report (target unreachable?; {detail})")
         try:
             data = json.loads(out_json.read_text(encoding="utf-8", errors="replace"))
         except (OSError, json.JSONDecodeError) as e:
-            return LiveResult("promptfoo", False, skip_reason=f"promptfoo report unreadable: {e}")
-    return LiveResult("promptfoo", True, findings=parse_promptfoo(data))
+            return LiveResult("promptfoo", False,
+                              skip_reason=f"promptfoo report unreadable: {e} ({detail})")
+    # Counted with the parser's own definition of a row, so a shape the parser cannot read is a
+    # visible skip rather than a clean pass (#1175).
+    rows = promptfoo_row_count(data)
+    if not rows:
+        return LiveResult("promptfoo", False, executed=0, skip_reason=(
+            f"promptfoo ran 0 tests (empty suite or unrecognised report shape; {detail})"))
+    # Rows exist, so the run counts even on an unexpected exit code (one provider error must not
+    # void the suite); the code is kept for the meta line.
+    note = "" if proc.returncode in _promptfoo_ok_codes() else f"promptfoo {detail}"
+    return LiveResult("promptfoo", True, findings=parse_promptfoo(data), executed=rows, note=note)

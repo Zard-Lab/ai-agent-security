@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.public_table_rls import PublicTableRlsGuard
+from tests._timing import (
+    NormalizedCostBudget,
+    assert_growth,
+    assert_normalized_cost,
+    calibration_seconds,
+    register_normalized,
+)
 from tests.guards._common import *  # noqa: F401,F403
 
 
@@ -222,19 +231,61 @@ def test_rls_fake_copy_head_in_a_literal_does_not_unprotect_a_later_real_block(t
     assert [f.message for f in findings if "public.notes" in f.message] == []
 
 
+# Issue #419's property for this guard, as a growth class instead of a wall-clock ceiling (#1265
+# Part C). The test used to end on `assert time.monotonic() - start < 5.0` over 20000 repetitions.
+# The Windows CI host stalls a single test by 20-40x even when the Linux margin is healthy (the
+# #1265 RCA), so no absolute ceiling is safe there; a growth ratio is load-independent within a run.
+#
+# Measured on an idle Linux box (2026-12-13, load under 1.0), sizes 1000/2000/4000/8000: ratios
+# 1.93-2.09 per 2x step over 11 runs, readings 19-180 ms, 1.0-1.2s for the test. With the unbounded
+# `+?` back in both grant patterns the readings were 0.44-0.50/1.8-2.0/7.4-8.2/30-34s (ratios
+# 3.77-4.32, quadratic, 3 of 3 runs, 82-107s per run, so a larger top size would meet the 120s
+# per-test timeout before the ratios).
+#
+# The growth ratio is blind to a constant-factor slowdown, so that direction gets its own check
+# (CLAUDE.md Rule 1). Healthy 0.127-0.141 units per repetition over 11 idle runs; with the whole
+# scan run five times over, 0.634-0.638 (a third run read 0.265 because its calibration read 2.4x
+# slow; a stalled calibration can mask this check, never fail it).
+_GRANT_RUN_COST = register_normalized(
+    NormalizedCostBudget(
+        name="public-table-rls/cost-per-hostile-grant-repetition",
+        units_per_item=0.49,
+        measured=0.141,
+        regression=0.634,
+        why="constant-factor slowdown in the GRANT privilege-list scan",
+    )
+)
+
+
+@pytest.mark.slow
 def test_public_table_rls_hostile_grant_run_is_bounded(tmp_path: Path) -> None:
     # Regression (issue #419): the unbounded lazy `[\w\s,]+?` between `grant` and `on` re-scanned
-    # from every `grant` token inside one long word/space run — O(n²). The privilege list is now
-    # length-capped. Actual ~0.1s; the quadratic form at this size takes minutes.
-    import time
+    # from every `grant` token inside one long word/space run, O(n^2). The privilege list is now
+    # length-capped. A public table exposed by an explicit anon grant sits ahead of the run, so
+    # the finding proves the grant patterns were applied to the file.
+    sizes = [1000, 2000, 4000, 8000]
+    roots: dict[int, Path] = {}
+    for n in sizes:
+        roots[n] = tmp_path / f"n{n}"
+        (roots[n] / "sql").mkdir(parents=True)
+        (roots[n] / "sql" / "hostile.sql").write_text(
+            "CREATE TABLE public.notes (id int);\n"
+            "GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;\n"
+            + "grant select, insert, " * n
+            + "\n",
+            encoding="utf-8",
+        )
+    guard = PublicTableRlsGuard()
+    findings: dict[int, int] = {}
 
-    sql = tmp_path / "sql"
-    sql.mkdir()
-    (sql / "hostile.sql").write_text("grant select, insert, " * 20_000 + "\n", encoding="utf-8")
-    start = time.monotonic()
-    findings = PublicTableRlsGuard().run(tmp_path, mkprofile(tmp_path, features={"sql"}, sql_dir="sql"))
-    assert time.monotonic() - start < 5.0, "quadratic grant-list scan reintroduced"
-    assert findings == []
+    def scan(n: int) -> None:
+        prof = mkprofile(roots[n], features={"sql"}, sql_dir="sql")
+        findings[n] = len(guard.run(roots[n], prof))
+
+    calibration = calibration_seconds()
+    elapsed = assert_growth(scan, sizes, expected="linear")
+    assert findings[sizes[-1]] == 1, "public.notes, exposed by the anon grant, must still be reported"
+    assert_normalized_cost(elapsed[-1], sizes[-1], _GRANT_RUN_COST, calibration=calibration)
 
 
 # --- #442 phase 2: a `/*` inside a dollar-quoted body cannot hide the SQL after it -------------

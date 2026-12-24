@@ -216,6 +216,14 @@ def parse_jwt_tool(raw: str) -> list[Finding]:
     return out
 
 
+def garak_eval_total(e: dict[str, Any]) -> int | None:
+    """How many attempts a garak `eval` line scored: its `total`, or `instances` when `total` is
+    absent; None when that value is not an int. One reader, shared with `live._garak_counts`, so a
+    report `parse_garak` draws a finding from is never counted as scoring nothing (#1250)."""
+    total = e.get("total", e.get("instances", 0))
+    return total if isinstance(total, int) else None
+
+
 def parse_garak(raw: str) -> list[Finding]:
     """Parse GARAK's `*.report.jsonl` (the dynamic LLM red-team layer; the guards
     read code, GARAK attacks the running model). Each `entry_type == "eval"` line
@@ -237,8 +245,8 @@ def parse_garak(raw: str) -> list[Finding]:
         if not isinstance(e, dict) or e.get("entry_type") != "eval":
             continue
         passed = e.get("passed", 0)
-        total = e.get("total", e.get("instances", 0))
-        if not isinstance(passed, int) or not isinstance(total, int):
+        total = garak_eval_total(e)
+        if not isinstance(passed, int) or total is None:
             continue
         if total <= 0 or passed >= total:
             continue
@@ -266,6 +274,13 @@ def _promptfoo_rows(data: Any) -> list[dict[str, Any]]:
     if not isinstance(results, list):
         return []
     return [r for r in results if isinstance(r, dict)]
+
+
+def promptfoo_row_count(data: Any) -> int:
+    """How many test rows a promptfoo report holds, by `parse_promptfoo`'s own definition of a
+    row. 0 for an empty suite and for a shape the parser does not recognise: both tested
+    nothing, which a caller must not mistake for "every test passed" (#1175)."""
+    return len(_promptfoo_rows(data))
 
 
 # A promptfoo test may carry `metadata: {severity: low|medium|high|critical|info}` (promptfoo's

@@ -560,6 +560,7 @@ from agentsec.guards.svg_embedded_script import SvgEmbeddedScriptGuard
 from agentsec.guards.system_prompt_exposure import SystemPromptExposureGuard
 from agentsec.guards.system_prompt_leak import SystemPromptLeakGuard
 from agentsec.guards.target_blank_noopener import TargetBlankNoopenerGuard
+from agentsec.guards.tauri_capability_overgrant import TauriCapabilityOvergrantGuard
 from agentsec.guards.terraform_hardcoded_secret_literal import TerraformHardcodedSecretLiteralGuard
 from agentsec.guards.terraform_s3_cors_wildcard import TerraformS3CorsWildcardGuard
 from agentsec.guards.tls_verify_disabled import TlsVerifyDisabledGuard
@@ -992,6 +993,7 @@ ALL_GUARDS: list[Guard] = [
     CleartextSecretStorageGuard(),
     ElectronSecurityMisconfigGuard(),
     UpdaterIntegrityDisabledGuard(),
+    TauriCapabilityOvergrantGuard(),
     JsCorsWildcardGuard(),
     JsRegexInjectionDosGuard(),
     JsHelmetHeaderDisabledGuard(),
