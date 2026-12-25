@@ -54,7 +54,10 @@ Ported from sentrymcp's `MCPA-PATH-JS-001`/`MCPA-PATH-TS-001` (fetched and read 
 tool-call argument object (`args.`/`params.`/`toolArgs.`/`input.`) reaches `path.join(`/
 `path.resolve(`/`fs.readFile(Sync)?(`/`fs.readdir(Sync)?(` on the same line, with no
 containment marker (`path.relative(`/`path.isAbsolute(`/`path.normalize(`/a separator-boundary
-`startsWith(root`/`startsWith(allowed` check) anywhere in the file.
+`startsWith(root + path.sep)` check) anywhere in the file. Also the official TS SDK idiom, a
+destructured handler (`server.tool(..., async ({ path }) => ...)`): its argument names reaching an
+`fs`/`path` sink between that registration and the next fire the same rule. A bare
+`p.startsWith(allowedDir)` is not containment (CVE-2025-53110: `/srv/data_evil/...` passes it).
 
 Deliberately NOT built by widening the existing generic `js-path-traversal` guard's taint
 vocabulary (`req`/`request`/`params`/`query`/`body`) to also include `args`/`toolArgs`/`input`:
@@ -103,9 +106,45 @@ _JS_PATH_SINK = re.compile(
     r"\b(?:path\.join|path\.resolve|fs\.readFile(?:Sync)?|fs\.readdir(?:Sync)?)\s*\("
     r"[^)\n]*\b(?:args|params|toolArgs|input)\."
 )
+# A `startsWith` only counts as containment with a separator after the root: a bare
+# `p.startsWith(allowedDir)` passes `/srv/data_evil/...` (CVE-2025-53110, server-filesystem).
 _JS_SAFE_INDICATOR = re.compile(
-    r"path\.relative\(|path\.isAbsolute\(|path\.normalize\(|startsWith\(\s*root|startsWith\(\s*allowed"
+    r"path\.relative\(|path\.isAbsolute\(|path\.normalize\("
+    # the root may be a member (`this.root`, `cfg.root`) or one call (`path.resolve(root)`), and the
+    # separator `path.sep`, `path.posix.sep`, a literal slash, or `.concat(sep)`
+    r"|startsWith\(\s*[\w$]{1,64}(?:\.[\w$]{1,64}){0,4}(?:\([^()\n]{0,200}\))?\s*"
+    r"(?:\+\s*(?:path(?:\.posix|\.win32)?\.sep|sep|[\"'][/\\]{1,2}[\"'])|\.concat\(\s*(?:path\.)?sep\s*\))"
+    r"|startsWith\(\s*`\$\{\s*[\w$]{1,64}(?:\.[\w$]{1,64}){0,4}(?:\([^()\n`]{0,200}\))?\s*\}[/\\]"
 )
+# The official TS SDK idiom destructures the tool's arguments:
+# `server.tool("read", schema, async ({ path }) => ...)` / `server.registerTool(..., async ({ path }) =>`.
+_JS_TOOL_REGISTRATION = re.compile(r"\.(?:tool|registerTool)\s*\(")
+# The handler: the first destructured arrow function after a registration (`=>` required, so the
+# zod schema object `{ path: z.string() }` before it is not read as the handler's parameters).
+_JS_DESTRUCTURED_ARROW = re.compile(
+    r"\(\s*\{(?P<names>[^{}()]{1,300})\}\s*(?::\s*[\w<>\[\]|., ]{1,120})?(?:,\s*\w+\s*)?\)\s*(?::\s*[^=\n]{1,80})?=>"
+)
+_JS_HANDLER_WINDOW = 4000
+_JS_DESTRUCTURED_NAME = re.compile(r"(?:^|,)\s*\w+\s*:\s*(?P<alias>\w+)|(?:^|,)\s*(?P<name>\w+)")
+# fs / path sinks, capturing the call's argument text (one line, no nested parens beyond one level).
+_JS_FS_SINK_CALL = re.compile(
+    r"\b(?:path\.(?:join|resolve)|fs\.(?:promises\.)?(?:readFile|readFileSync|readdir|readdirSync|writeFile|"
+    r"writeFileSync|appendFile|appendFileSync|createReadStream|createWriteStream|unlink|unlinkSync|rm|rmSync|"
+    r"stat|statSync|open|openSync))\s*\((?P<args>[^()\n]{0,300}(?:\([^()\n]{0,200}\)[^()\n]{0,200})?)\)"
+)
+_JS_BARE_FS_SINK_CALL = re.compile(
+    r"(?<![\w.])(?:readFile|writeFile|appendFile|readdir|unlink|rm|stat|open)\s*\((?P<args>[^()\n]{0,300})\)"
+)
+_JS_FS_NAMED_IMPORT = re.compile(r"import\s*\{[^}]*\}\s*from\s*[\"'](?:node:)?fs(?:/promises)?[\"']")
+# An identifier not preceded by `.` (a member property named like an argument is not the argument).
+_JS_IDENT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*")
+_JS_QUOTED = re.compile(r"\"(?:[^\"\\\n]|\\.){0,500}\"|'(?:[^'\\\n]|\\.){0,500}'|`(?:[^`\\]|\\.){0,500}`")
+_JS_TEMPLATE_HOLE = re.compile(r"\$\{([^{}]{0,200})\}")
+
+
+def _holes(m: re.Match[str]) -> str:
+    """A quoted string as blank, except the `${...}` holes of a template literal."""
+    return " ".join(_JS_TEMPLATE_HOLE.findall(m.group(0))) if m.group(0).startswith("`") else " "
 
 # Rule 1: sink callees, and the tool-argument-dict names sentrymcp's MCPA-PATH-PY-001 checks.
 _PATH_SINK_CALLEES = frozenset({"open", "Path", "join"})
@@ -431,12 +470,47 @@ class McpToolPathTraversalGuard(Guard):
                 out.extend(self._scan_js_file(root, f, text))
         return out
 
+    def _destructured_sink_lines(self, text: str) -> set[int]:
+        """0-based lines where a destructured tool-handler argument reaches an fs / path sink.
+
+        A handler's names are in scope from its registration to the next registration (a regex
+        has no scopes; the next `.tool(` is the nearest boundary). A sink counts only when a
+        name appears as an identifier in the call's own argument text."""
+        lines = text.splitlines()
+        offsets = [0]
+        for ln in lines:
+            offsets.append(offsets[-1] + len(ln) + 1)
+        regs = [m.start() for m in _JS_TOOL_REGISTRATION.finditer(text)]
+        bare = bool(_JS_FS_NAMED_IMPORT.search(text))
+        out: set[int] = set()
+        for i, pos in enumerate(regs):
+            end = regs[i + 1] if i + 1 < len(regs) else len(text)
+            h = _JS_DESTRUCTURED_ARROW.search(text, pos, min(end, pos + _JS_HANDLER_WINDOW))
+            if h is None:
+                continue
+            names = {m.group("alias") or m.group("name") for m in _JS_DESTRUCTURED_NAME.finditer(h.group("names"))}
+            names.discard(None)
+            if not names:
+                continue
+            start = text.count("\n", 0, h.start())
+            stop = text.count("\n", 0, end) if i + 1 < len(regs) else len(lines)
+            for idx in range(start, stop):
+                line = lines[idx]
+                calls = [m.group("args") for m in _JS_FS_SINK_CALL.finditer(line)]
+                if bare:
+                    calls += [m.group("args") for m in _JS_BARE_FS_SINK_CALL.finditer(line)]
+                # string literals are not references (a template's `${x}` holes are kept)
+                if any(names & set(_JS_IDENT.findall(_JS_QUOTED.sub(_holes, a))) for a in calls):
+                    out.add(idx)
+        return out
+
     def _scan_js_file(self, root: Path, f: Path, text: str) -> list[Finding]:
         if _JS_SAFE_INDICATOR.search(text):
             return []
         out: list[Finding] = []
+        destructured = self._destructured_sink_lines(text)
         for idx, line in enumerate(text.splitlines()):
-            if _JS_PATH_SINK.search(line):
+            if _JS_PATH_SINK.search(line) or idx in destructured:
                 out.append(Finding(
                     check_id=self.id,
                     severity="high",

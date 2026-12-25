@@ -57,6 +57,21 @@ silent — only that exact literal name fires. A non-RBAC-shaped manifest (Servi
 containing the string `system:anonymous` anywhere (e.g. in a comment or unrelated field) must also
 stay silent, since `k8s_rbac_binding_documents()` gates on the document's `kind:` first.
 
+**The two bindings every cluster ships.** `system:public-info-viewer` (a ClusterRole bound to
+`system:unauthenticated`, serving `/healthz`, `/livez`, `/readyz` and `/version`) and
+`kubeadm:bootstrap-signer-clusterinfo` (a Role in `kube-public` bound to `system:anonymous`, reading
+the `cluster-info` ConfigMap that `kubeadm join` discovery needs) are skipped, because a repo that
+commits its cluster bootstrap manifests carries copies of both. The skip is keyed on the binding's
+`roleRef` kind and name, not on the binding's own name: a binding named `system:public-info-viewer`
+that points at `cluster-admin`, or a `Role` (not ClusterRole) called `system:public-info-viewer`,
+still fires. The Role form is skipped only when the binding's own `metadata.namespace` is
+`kube-public` (a subject's `namespace` does not count): the same names in `prod`, or with no
+namespace, fire. A built-in binding that also lists another subject is still skipped, since both
+roles are read-only. The `system:masters` rule is never skipped. Mined from appvia/krane's
+`unauthenticated-subject-access`, which carries the same exclusion. If the built-in role itself is
+redefined in the repo with wider rules, the role-definition guards (`k8s-rbac-dangerous-verb`,
+`k8s-rbac-wildcard-rule`) read that document.
+
 ## system:masters subject
 
 A `subjects` entry named `system:masters` fires a second critical rule,
@@ -79,6 +94,9 @@ The `- name: ...` first-key list form and inline `subjects: [{...}]` flow form a
 | `test_k8s_rbac_anonymous_binding_pragma_opt_out` | the inline pragma suppresses |
 | `test_k8s_rbac_system_masters_*` | system:masters subject fires (block, first-key and flow forms); look-alike names stay silent |
 | `test_k8s_rbac_anonymous_binding_not_applicable_without_k8s_feature` | `applies()` gates correctly |
+| `test_built_in_anonymous_bindings_are_silent` | FP-bait: the two built-in bindings, block, inline and quoted `roleRef` forms |
+| `test_lookalikes_of_the_built_in_bindings_still_fire` | the built-in's binding name over a `cluster-admin` roleRef, the right name with the wrong kind, and a roleRef with no name still fire |
+| `test_built_in_role_does_not_hide_system_masters` | a `system:masters` subject on a built-in roleRef still fires |
 
 Also added `test_detect_k8s_feature_from_rbac_binding_only` to `tests/test_detect.py`, confirming
 the `"k8s"` stack feature turns on from an RBAC-only manifest with no workload manifest present.

@@ -341,6 +341,7 @@ marker of the current registry state, not a feature drop.
 One line per patch release (`v0.MINOR.Z`, Z > 0): non-breaking fixes, hygiene, and new detections.
 Newest first; the full notes for each live in its GitHub Release.
 
+- **v0.24.3** (2026-12-24): Codex, Firebase and Rails config guards, Kubernetes NetworkPolicy and RBAC gaps, Rust TLS verification off, and wider MCP checks
 - **v0.24.2** (2026-12-23): Tauri capability over-grant guard, Rust comment-aware scanning, and unauthenticated Rust MCP transports
 - **v0.24.1** (2026-12-12): Unverified desktop auto-updates, wider exposure and secret checks, and live scans bound to the owned site
 - **v0.22.7** (2026-12-02): 8 new GitHub Actions CI/CD guards from the zizmor and poutine research; curl-pipe-to-shell covers CI run steps; cache poisoning covers workflow_run and issue_comment

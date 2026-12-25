@@ -5,7 +5,7 @@ description: "MCP server configuration contains dangerous misconfigurations."
 timestamp: "2026-10-20T00:00:00Z"
 guard_id: "mcp-config-security"
 checklist_section: ["4"]
-standards: ["CWE-78", "OWASP-LLM:LLM01", "OWASP-LLM:LLM02", "OWASP-LLM:LLM03", "OWASP:A02", "OWASP:A05", "OWASP:A08"]
+standards: ["CWE-295", "CWE-78", "CWE-798", "OWASP-LLM:LLM01", "OWASP-LLM:LLM02", "OWASP-LLM:LLM03", "OWASP:A02", "OWASP:A05", "OWASP:A08"]
 ---
 
 # MCP server configuration contains dangerous misconfigurations
@@ -309,6 +309,39 @@ poisoned tool description or an injected instruction before it acts.
      ``ipaddress``-verified match that is not the literal ``localhost``/``127.0.0.1``/``::1`` —
      see Known bypasses) — a "remote" server declaration that actually points at the local
      machine or an internal-only address.
+   - **Rule 15 — `env-disables-tls-verify`** (HIGH): an ``env`` block sets
+     ``NODE_TLS_REJECT_UNAUTHORIZED`` to exactly ``"0"`` (or the number ``0``); Node checks
+     ``=== '0'``, so a padded ``" 0 "`` leaves verification on and is silent. The spawned server then
+     accepts any certificate for every HTTPS call it makes, credentials included.
+     (``PYTHONHTTPSVERIFY`` is not read: it is the PEP 493 switch for Python 2.7, and Python 3
+     ignores it.) JSON configs are walked structurally; a JSONC file with comments, YAML and TOML go
+     through a text fallback read with the file's comments blanked (``//`` and ``/* */``, string-aware,
+     for JSONC; ``#`` for YAML and TOML), so a key named only in a comment or a trailing comment is
+     silent. The value must end at a delimiter, a trailing ``// note`` or ``/*`` included (``"01"``
+     is silent). Not read: the variable passed in ``args`` (``"NODE_TLS_REJECT_UNAUTHORIZED=0"``) and
+     a prose line inside a YAML block scalar. The pragma's reach is item 5 below (in JSON, the phrase
+     anywhere in the file). ``1``, a ``${VAR}`` reference and
+     ``NODE_EXTRA_CA_CERTS`` (the safe way to trust a private CA) stay silent. A code search found
+     the literal ``"NODE_TLS_REJECT_UNAUTHORIZED": "0"`` in 43 of 82 sampled MCP configs that name
+     the variable. ``tls-verify-disabled`` reads the same variable only as a code assignment.
+   - **Rule 16 — `connection-string-credential`** (HIGH): a server's ``args``, an ``env`` value or
+     its ``url``/``endpoint`` carries ``scheme://user:password@host`` with a literal password, the
+     shape the Postgres, MySQL and MongoDB MCP servers' READMEs show. The finding names the URI
+     with the password masked. Silent: a ``${VAR}`` password, a placeholder password
+     (``password``, ``pass``, ``secret``, ``changeme``, ``<password>``, ``xxx``), a loopback or
+     Docker-internal host (``localhost``, ``127.x``, ``host.docker.internal``, ``db``), a
+     placeholder or templated host (``host``, ``hostname``, ``[HOST]``, ``${HOST}``, ``{HOST}``,
+     ``example.com``, ``*.example``), and an ``env`` value Rule 1 reports, so a value is reported
+     once. A JSONC, YAML or TOML file goes through a line scan that also reads comment lines:
+     a password in a commented-out server block is still committed. Calibration: of 100 MCP
+     configs a code search returned for ``postgresql://``, ``mysql://`` and ``mongodb``, 60 are
+     under a name this guard reads; 3 fire, all real (two LAN hosts, one public IP). The Compose
+     counterpart is ``compose-connection-string-credential``. A templated password (``{pw}``,
+     ``{{pw}}``, ``%PGPASS%``) and ``YOUR_DB_PASSWORD``-style words are placeholders too. One finding
+     per file (the first credential), like Rules 1 and 15. Not read: a credential under another
+     server key (``connection_string``, ``dsn``, ``headers``), a nested ``env``, or a ``command``
+     string that embeds the URI. The text fallback also reads prose comments, so an example URI in a
+     comment (``// e.g. postgres://user:hunter2x@prod.acme.io/db``) fires.
 
 5. **Inline opt-out pragma:** ``security: allow-mcp-config`` anywhere in the file. In a YAML or
    TOML config only a ``#`` comment counts (the comment view ``comment_dialect_for`` names, #1040
@@ -529,3 +562,6 @@ Use the pragma ``# security: allow-mcp-config`` to suppress known-intentional fi
 [11] agent-audit-kit (sattyamjjain/agent-audit-kit), MCP stdio launcher-injection scanner
 [12] agent-audit-kit `mcp_config.py`, rules AAK-MCP-005/006/007/009 (Rules 12-14: unpinned
      npx/uvx fetcher, relative-path command hijack, remote-URL loopback pivot)
+[13] affaan-m/agentshield `src/rules/mcp-remote.ts`, rule `mcp-stdio-env-proxy` (Rule 15)
+[14] CWE-295, Improper Certificate Validation
+[15] ary44892/mcp-config-guard, check `db-connection-leak` (Rule 16)

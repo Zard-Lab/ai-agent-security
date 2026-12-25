@@ -27,7 +27,10 @@ _K8S_API_VERSION = re.compile(r"^[^\S\n]*apiVersion:\s*\S+", re.MULTILINE)
 # A trailing comment on the separator (`--- # second manifest`) is valid YAML and routine in
 # hand-written multi-doc files. Missing it merged the documents either side into one, so a hardened
 # manifest silenced a vulnerable one for EVERY k8s-* guard (they all evaluate per document).
-_DOC_SEP = re.compile(r"^-{3,}\s*(?:#.*)?$", re.MULTILINE)
+# `[^\S\n]*`, not `\s*`: `\s` matches the newline, so a comment on the line after `---` (a pragma
+# written above the document) was swallowed as part of the separator.
+DOC_SEP = re.compile(r"^-{3,}[^\S\n]*(?:#.*)?$", re.MULTILINE)
+_DOC_SEP = DOC_SEP
 
 # A recognized RBAC binding kind — a second, distinct document recognizer from the Pod-shaped
 # workload one above. ClusterRoleBinding/RoleBinding manifests carry a `subjects` list, never a pod

@@ -1,6 +1,6 @@
 {
-  "version": "0.24.2",
-  "released": "2026-12-23",
+  "version": "0.24.3",
+  "released": "2026-12-24",
   "owasp_edition": "2021",
   "items": [
     {
@@ -2633,6 +2633,26 @@
         "debug-default-off"
       ],
       "verified_by": "tests/guards/test_debug_default_off.py::test_debug_default_off_flags_debug_true"
+    },
+    {
+      "id": "6a-rails-production-config-safe",
+      "section": "6a",
+      "section_title": "HTTP Security",
+      "title": "Rails production config does not render detailed exceptions to visitors (consider_all_requests_local) or deserialize cookies with Marshal",
+      "severity": "high",
+      "standards": [
+        "OWASP:A05",
+        "CWE-489",
+        "CWE-502"
+      ],
+      "applies_when": [
+        "ruby"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "rails-production-config-unsafe"
+      ],
+      "verified_by": "tests/guards/test_rails_production_config_unsafe.py::test_marshal_cookie_serializer_is_high"
     },
     {
       "id": "6a-server-header-stripped",
@@ -7577,6 +7597,24 @@
       "verified_by": "tests/guards/test_supabase_storage_public.py::test_supabase_storage_public_sql_fires"
     },
     {
+      "id": "7-firebase-security-rules-not-open",
+      "section": "7",
+      "section_title": "Database Security",
+      "title": "Firebase security rules (Firestore, Realtime Database, Storage) do not grant read or write to everyone, and do not ship the console's test-mode rule",
+      "severity": "critical",
+      "standards": [
+        "OWASP:A01",
+        "CWE-284",
+        "CWE-732"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "firebase-security-rules-open"
+      ],
+      "verified_by": "tests/guards/test_firebase_security_rules_open.py::test_whole_database_open_write_is_critical"
+    },
+    {
       "id": "7-extension-not-in-public-schema",
       "section": "7",
       "section_title": "Database Security",
@@ -7960,7 +7998,8 @@
         "go",
         "php",
         "ruby",
-        "java"
+        "java",
+        "rust"
       ],
       "status": "covered",
       "check_ids": [
@@ -7968,7 +8007,8 @@
         "go-tls-verify-disabled",
         "php-tls-verify-disabled",
         "ruby-tls-verify-disabled",
-        "java-tls-verify-disabled"
+        "java-tls-verify-disabled",
+        "rust-tls-verify-disabled"
       ],
       "verified_by": "tests/guards/test_tls_verify_disabled.py::test_tls_verify_disabled_fires_on_requests_get",
       "cwe": "CWE-295"
@@ -8788,6 +8828,44 @@
         "k8s-rbac-dangerous-verb"
       ],
       "verified_by": "tests/guards/test_k8s_rbac_dangerous_verb.py::test_patch_pods_in_kube_system_role_fires"
+    },
+    {
+      "id": "6c-k8s-rbac-pods-exec",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes RBAC Role/ClusterRole does not grant create on pods/exec or pods/attach",
+      "severity": "high",
+      "standards": [
+        "OWASP:A01",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-rbac-dangerous-verb"
+      ],
+      "verified_by": "tests/guards/test_k8s_rbac_dangerous_verb.py::test_pods_exec_or_attach_fires"
+    },
+    {
+      "id": "6c-k8s-rbac-create-rolebindings",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Kubernetes RBAC Role/ClusterRole does not grant create on rolebindings/clusterrolebindings",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A01",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-rbac-dangerous-verb"
+      ],
+      "verified_by": "tests/guards/test_k8s_rbac_dangerous_verb.py::test_create_rolebindings_fires"
     },
     {
       "id": "6c-k8s-resource-limits",
@@ -10726,6 +10804,24 @@
       "verified_by": "tests/guards/test_claude_routines_security.py::test_wildcard_permission_fires"
     },
     {
+      "id": "4-codex-project-config-safe",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "A committed Codex project config (.codex/config.toml) does not disable the sandbox or approvals, widen writable roots, or start an MCP server from inline code",
+      "severity": "critical",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "OWASP-ASI:ASI02",
+        "CWE-250"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "codex-project-config-unsafe"
+      ],
+      "verified_by": "tests/guards/test_codex_project_config_unsafe.py::test_sandbox_and_approvals_off_is_unrestricted"
+    },
+    {
       "id": "4-agent-headless-trust-surface",
       "section": "4",
       "section_title": "AI Agent Security",
@@ -12067,6 +12163,25 @@
         "k8s-rbac-binds-default-serviceaccount"
       ],
       "verified_by": "tests/guards/test_k8s_rbac_binds_default_serviceaccount.py::test_default_sa_fires"
+    },
+    {
+      "id": "6c-k8s-networkpolicy-gap",
+      "section": "6c",
+      "section_title": "Container & Network",
+      "title": "Every Kubernetes workload in a namespace the repo writes NetworkPolicies for is selected by at least one of them",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A01",
+        "CIS:Kubernetes"
+      ],
+      "applies_when": [
+        "k8s"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "k8s-networkpolicy-gap"
+      ],
+      "verified_by": "tests/guards/test_k8s_networkpolicy_gap.py::test_workload_no_policy_selects_fires"
     },
     {
       "id": "2b-azure-appservice-basic-publishing-auth",

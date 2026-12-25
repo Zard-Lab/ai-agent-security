@@ -1,6 +1,6 @@
 """Guard: a Kubernetes Role/ClusterRole grants a dangerous RBAC verb+resource combo (§6c).
 
-Bundles seven independent RBAC privilege-escalation patterns against `Role`/`ClusterRole` manifests,
+Bundles nine independent RBAC privilege-escalation patterns against `Role`/`ClusterRole` manifests,
 sourced from Kubescape's (`kubescape/kubescape`) RBAC "threat matrix" rule set
 (`m$K8sThreatMatrix` rule metadata) — verified against the real `rule.metadata.json` + `raw.rego`
 source for each rule below, not descriptions.
@@ -102,6 +102,27 @@ general precision tradeoff this whole guard family accepts).
    controllers legitimately read secrets: rules scoped with `resourceNames`, `get`-only rules,
    non-core `apiGroups` and namespaced `Role`s outside the control-plane namespaces stay silent. Mined from Kyverno's `restrict-secret-role-verbs`.
    CIS:Kubernetes, OWASP:A01.
+8. **`create` (or `*`) on `pods/exec` or `pods/attach` (core API group).**
+
+       rules:
+       - apiGroups: [""]
+         resources: ["pods/exec"]
+         verbs: ["create"]
+
+   `kubectl exec` / `attach` into any pod the rule reaches: a shell with the pod's service-account
+   token, Secrets and environment. HIGH. Mined from appvia/krane's RBAC risk rules.
+   CIS:Kubernetes, OWASP:A01.
+9. **`create` (or `*`) on `rolebindings`/`clusterrolebindings`.**
+
+       rules:
+       - apiGroups: ["rbac.authorization.k8s.io"]
+         resources: ["rolebindings"]
+         verbs: ["create"]
+
+   Lets a subject hand any role whose permissions it already holds to another identity, which
+   survives the revocation of its own access. Kubernetes refuses a binding to a role with more
+   rights than the creator's unless it also holds `bind` (pattern 2), so this is MEDIUM: persistence
+   and lateral spread, not escalation on its own. Mined from appvia/krane. CIS:Kubernetes, OWASP:A01.
 
 Each `rules[]` list item (one YAML `- ` entry under a `rules:` key) is parsed independently via
 `_iter_rbac_rule_blocks()`, so a dangerous verb in one rule never combines with an unrelated
@@ -109,7 +130,7 @@ resource from a sibling rule in the same manifest — the FP a purely document-w
 check (the shape `k8s_privileged_capabilities.py` uses for its single `add:` block) would risk here,
 since a Role/ClusterRole routinely carries several independent rules.
 
-Fires CRITICAL for patterns 1-4, HIGH for patterns 5-6, MEDIUM for pattern 7. See `agentsec/k8s.py`'s module docstring for
+Fires CRITICAL for patterns 1-4, HIGH for patterns 5-6 and 8, MEDIUM for patterns 7 and 9. See `agentsec/k8s.py`'s module docstring for
 the document-scoped precision tradeoff (no per-rule line-number precision, no PyYAML).
 
     rules:
@@ -242,6 +263,9 @@ class _DangerousGrant:
     # True: the rule must target the core API group (`""` or `*`, or no `apiGroups` key at all).
     # Stops a CRD that happens to reuse a core resource name from firing.
     core_group_only: bool = False
+    # True: the rule must target the RBAC API group (`rbac.authorization.k8s.io` or `*`, or no
+    # `apiGroups` key at all), so a CRD reusing `rolebindings` stays silent.
+    rbac_group_only: bool = False
     # True: a rule that scopes itself with a non-empty `resourceNames` list never fires.
     skip_if_resource_names: bool = False
     # True: a namespaced `Role` outside the privileged control-plane namespaces never fires (its
@@ -253,10 +277,19 @@ _API_GROUPS_LINE = re.compile(r"^[ \t]*apiGroups:[ \t]*(?P<rest>.*)$", re.IGNORE
 _API_GROUPS_ITEM = re.compile(r"^[ \t]*-[ \t]*(?P<v>.*?)[ \t]*$")
 
 
+_CORE_GROUPS = frozenset({"", "*"})
+_RBAC_GROUPS = frozenset({"rbac.authorization.k8s.io", "*"})
+
+
 def _targets_core_group(block: str) -> bool:
     """True if a rule block targets the core API group: no `apiGroups` key, or one that lists
     `""` (empty) or `*`. `_extract_list_field` drops empty strings, so the empty-group case is read
     from the raw value here. Read line by line, so a blank run can never re-anchor a match."""
+    return _targets_group(block, _CORE_GROUPS)
+
+
+def _targets_group(block: str, accepted: frozenset[str]) -> bool:
+    """True if a rule block has no `apiGroups` key, or one listing a group in `accepted`."""
     lines = block.splitlines()
     for i, line in enumerate(lines):
         m = _API_GROUPS_LINE.match(line)
@@ -266,9 +299,9 @@ def _targets_core_group(block: str) -> bool:
         if rest.startswith("["):
             inner = rest[1:].split("]", 1)[0]
             entries = [e.strip().strip("\"'") for e in inner.split(",")]
-            return any(e in ("", "*") for e in entries) or not inner.strip()
+            return any(e in accepted for e in entries) or (not inner.strip() and "" in accepted)
         if rest:  # scalar form: `apiGroups: ""`
-            return rest.strip("\"'") in ("", "*")
+            return rest.strip("\"'") in accepted
         groups: list[str] = []
         for nxt in lines[i + 1 :]:
             im = _API_GROUPS_ITEM.match(nxt)
@@ -276,7 +309,7 @@ def _targets_core_group(block: str) -> bool:
                 groups.append(im.group("v").strip("\"'"))
             elif nxt.strip():
                 break
-        return any(g in ("", "*") for g in groups) or not groups
+        return any(g in accepted for g in groups) or (not groups and "" in accepted)
     return True
 
 
@@ -414,6 +447,48 @@ _GRANTS: tuple[_DangerousGrant, ...] = (
         skip_if_resource_names=True,
         skip_app_namespace_role=True,
     ),
+    _DangerousGrant(
+        slug="pods-exec-attach",
+        verbs=frozenset({"create", "*"}),
+        resources=frozenset({"pods/exec", "pods/attach"}),
+        severity="high",
+        title="RBAC rule grants exec/attach into running pods",
+        message=(
+            "This rule grants `create` on `pods/exec` or `pods/attach` — a subject with this opens a "
+            "shell in any pod the rule reaches (`kubectl exec`), and from there reads the pod's "
+            "mounted service-account token, its Secrets and its environment."
+        ),
+        remediation=(
+            "Remove `pods/exec`/`pods/attach` from roles that do not need an interactive shell. A "
+            "debugging or CI role that genuinely needs it should be a namespaced `Role` scoped to "
+            "the pods it serves (`resourceNames`), and reviewed and suppressed with "
+            "`# security: allow-k8s-rbac-dangerous-verb`."
+        ),
+        standards=("OWASP:A01", "CIS:Kubernetes"),
+        core_group_only=True,
+    ),
+    _DangerousGrant(
+        slug="create-rolebindings",
+        rbac_group_only=True,
+        verbs=frozenset({"create", "*"}),
+        resources=frozenset({"rolebindings", "clusterrolebindings"}),
+        severity="medium",
+        title="RBAC rule can create role bindings",
+        message=(
+            "This rule grants `create` on `rolebindings`/`clusterrolebindings` — a subject with this "
+            "can hand any role whose permissions it already holds to any other identity, including "
+            "one it controls, which outlives the revocation of its own access. (Kubernetes refuses a "
+            "binding to a role with more rights than the creator has, unless it also holds `bind`, "
+            "which the `bind-verb-on-roles` rule reports.)"
+        ),
+        remediation=(
+            "Give binding creation only to the controller that manages access, and scope it: a "
+            "namespaced `Role` rather than a `ClusterRole`, and a `bind` grant limited by "
+            "`resourceNames` to the roles it may hand out. Suppress a reviewed case with "
+            "`# security: allow-k8s-rbac-dangerous-verb`."
+        ),
+        standards=("OWASP:A01", "CIS:Kubernetes"),
+    ),
 )
 
 
@@ -491,6 +566,24 @@ class K8sRbacDangerousVerbGuard(Guard):
                 "- apiGroups: [\"\"]\n"
                 "  resources: [\"secrets\"]\n"
                 "  verbs: [\"list\"]\n"
+                "---\n"
+                "apiVersion: rbac.authorization.k8s.io/v1\n"
+                "kind: ClusterRole\n"
+                "metadata:\n"
+                "  name: canary-pods-exec\n"
+                "rules:\n"
+                "- apiGroups: [\"\"]\n"
+                "  resources: [\"pods/exec\"]\n"
+                "  verbs: [\"create\"]\n"
+                "---\n"
+                "apiVersion: rbac.authorization.k8s.io/v1\n"
+                "kind: ClusterRole\n"
+                "metadata:\n"
+                "  name: canary-create-rolebindings\n"
+                "rules:\n"
+                "- apiGroups: [\"rbac.authorization.k8s.io\"]\n"
+                "  resources: [\"rolebindings\"]\n"
+                "  verbs: [\"create\"]\n"
             ),
         },
         expects=frozenset({
@@ -501,6 +594,8 @@ class K8sRbacDangerousVerbGuard(Guard):
             "k8s-rbac-dangerous-verb/modify-privileged-namespace-pods",
             "k8s-rbac-dangerous-verb/nodes-proxy",
             "k8s-rbac-dangerous-verb/secrets-list-watch-unscoped",
+            "k8s-rbac-dangerous-verb/pods-exec-attach",
+            "k8s-rbac-dangerous-verb/create-rolebindings",
         }),
     )
 
@@ -542,6 +637,8 @@ class K8sRbacDangerousVerbGuard(Guard):
                         ):
                             continue
                         if grant.core_group_only and not _targets_core_group(block):
+                            continue
+                        if grant.rbac_group_only and not _targets_group(block, _RBAC_GROUPS):
                             continue
                         if grant.skip_if_resource_names and _extract_list_field(
                             block, "resourceNames"

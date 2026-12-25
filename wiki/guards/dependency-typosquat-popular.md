@@ -35,6 +35,15 @@ famous one.
 2. A declared name is flagged (MEDIUM) only when ALL hold: length >= 6; not in the embedded corpus
    (a few hundred popular names per ecosystem, checked across both) or the real-name allowlist; it
    is exactly one squat shape away from exactly ONE corpus name of the same ecosystem.
+   The corpus includes the MCP packages an agent stack installs by name from a README or a config
+   snippet, the copy-paste path squatters target: on npm `@modelcontextprotocol/sdk`, the inspector
+   and the most-installed official servers (filesystem, memory, sequential-thinking, everything,
+   github, postgres, puppeteer, brave-search, slack, gdrive, redis, sqlite, google-maps, everart),
+   `mcp-remote`, `@playwright/mcp` and
+   `@upstash/context7-mcp`; on PyPI `mcp`, `fastmcp` and `mcp-server-git`/`-fetch`/`-time`. Checked
+   for collisions against the real `@modelcontextprotocol/*` packages (`server`, `core`, `node`,
+   `client`, `server-pdf`, `ext-apps` and the rest stay silent) and against the manifests of 18
+   TypeScript MCP servers (no new finding).
 3. The squat shapes: one letter omitted (never the first letter, never a digit), one letter
    doubled, two adjacent letters swapped, two hyphen-separated words swapped (each >= 3 chars).
    Substitutions and arbitrary insertions are deliberately out of scope: too many real package pairs.

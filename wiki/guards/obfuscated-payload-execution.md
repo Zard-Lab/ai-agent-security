@@ -53,7 +53,10 @@ only fires on the *decode-then-execute* shape, not decoding alone.
 3. **Patterns / logic** — two independent rules:
    - `decode-exec-chain`: a decode call (`base64.b64decode`/`decodebytes`/
      `b32decode`/`b85decode`/`urlsafe_b64decode`, `binascii.unhexlify`,
-     `bytes.fromhex`, `codecs.decode`) found on the same line as, or within the
+     `bytes.fromhex`, `codecs.decode` with any codec, so ROT13 too), or a string
+     reversal (a string literal sliced `[::-1]`, or a `"".join(reversed(...))` that feeds the sink:
+     on the sink line itself, or assigned to a name the sink line uses; only an EMPTY separator is a
+     character reversal, so `".".join(reversed(fqdn.split(".")))` is not read), found on the same line as, or within the
      preceding 5 lines of, an execution sink (`eval`/`exec`, `os.system`/`os.popen`,
      `subprocess.Popen`/`call`/`run`/`check_output`/`check_call`). A 5-line
      backward-only window models the realistic "decode, then execute" order and
@@ -116,8 +119,19 @@ only fires on the *decode-then-execute* shape, not decoding alone.
 | `test_js_passes_ordinary_named_function_call` | an ordinary named-function call stays silent |
 | `test_js_passes_benign_decode_function_and_eval_uses` | `atob`, `new Function`, `fromCharCode`, `eval('1+1')`, a 20-element numeric array, each on its own or split by `;`, stay silent (mutation-proven to reach every JS regex) |
 | `test_js_pragma_suppresses` | a `//` pragma comment silences the JS rule |
+| `test_rot13_and_reversal_feeding_a_sink_fire` | `codecs.decode(..., "rot13")` (assigned, or nested in `exec`), `"".join(reversed(...))` into `os.system`, a reversed string literal into `eval` or `subprocess.run` fire (the three reversal cases fail with the reversal branches removed) |
+| `test_reversal_without_a_decoded_sink_is_silent` | FP-bait: a reversed list or name, and a reversal with no sink within 5 lines, stay silent |
+| `test_an_empty_separator_reversal_that_feeds_the_sink_fires` / `test_a_join_reversal_that_is_not_a_payload_is_silent` | a `"".join(reversed(...))` on the sink line or assigned to a name the sink uses fires; reverse-DNS and path parts joined with `.` or `/`, and a display-only reversal beside an unrelated sink, stay silent (all three fired before) |
 
 ## Known bypasses
+
+- **ROT13 through `codecs.encode`.** ROT13 is its own inverse, so `codecs.encode(s, "rot13")`
+  decodes too, but matching `codecs.encode(` would mean reading its codec argument, and every
+  other `codecs.encode` would match. A reversal of a NAME (`blob[::-1]`) is not read either:
+  reversing a list is ordinary code. Other spellings of a string reversal are not read: a stepped
+  slice (`")(niam"[-1::-1]`), `str.join("", reversed(x))`, and `"".join(blob[::-1])`. A
+  `"".join(reversed(...))` assigned to a name the sink line does not use (a reversal for display
+  beside an unrelated `exec`) is silent by design.
 
 - Splitting the decode and exec across more than 5 lines, or routing the decoded
   value through an intermediate function call before executing it, evades the

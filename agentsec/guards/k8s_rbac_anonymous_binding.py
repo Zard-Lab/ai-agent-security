@@ -48,6 +48,78 @@ _MASTERS_NAME = re.compile(r"^\s*(?:-\s*)?name:\s*['\"]?system:masters['\"]?\s*$
 _MASTERS_INLINE = re.compile(r"\bname:\s*['\"]?system:masters['\"]?\s*[,}\]]", re.IGNORECASE)
 _SUBJECTS_KEY = re.compile(r"^(?P<indent>\s*)subjects:\s*(?P<inline>.*)$")
 _PRAGMA = re.compile(r"#\s*security:\s*allow-k8s-rbac-anonymous-binding")
+# The two bindings every real cluster ships to unauthenticated callers, by the role they point at.
+# `system:public-info-viewer` (a ClusterRole bound to `system:unauthenticated`) serves only
+# `/healthz`, `/livez`, `/readyz` and `/version`; `kubeadm:bootstrap-signer-clusterinfo` (a Role in
+# `kube-public` bound to `system:anonymous`) reads only the `cluster-info` ConfigMap that
+# `kubeadm join` discovery needs. A repo that commits its cluster bootstrap manifests carries
+# copies of both. Keyed on the `roleRef` kind AND name, never the binding's own name, so a binding
+# called `system:public-info-viewer` that points at `cluster-admin` still fires. Excluded the same
+# way by krane's `unauthenticated-subject-access` rule.
+_BUILTIN_ANONYMOUS_ROLES = frozenset({
+    ("clusterrole", "system:public-info-viewer"),
+    ("role", "kubeadm:bootstrap-signer-clusterinfo"),
+})
+# The Role form is the kubeadm one only in `kube-public`, where kubeadm creates it.
+_BUILTIN_ROLE_NAMESPACE = "kube-public"
+_METADATA_KEY = re.compile(r"^metadata:[ \t]*$")
+_META_NAMESPACE = re.compile(r"^[ \t]+namespace:[ \t]*['\"]?(?P<v>[\w.-]+)['\"]?[ \t]*$")
+
+
+def _metadata_namespace(lines: list[str]) -> str | None:
+    """The document's own `metadata.namespace` (never a subject's `namespace`), or None."""
+    for i, line in enumerate(lines):
+        if not _METADATA_KEY.match(line):
+            continue
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and not nxt[:1].isspace():
+                return None
+            m = _META_NAMESPACE.match(nxt)
+            if m:
+                return m.group("v")
+        return None
+    return None
+
+
+def _builtin_anonymous_binding(lines: list[str]) -> bool:
+    """The stock kubeadm/apiserver binding of one of the two read-only built-in roles."""
+    ref = _role_ref(lines)
+    if ref not in _BUILTIN_ANONYMOUS_ROLES:
+        return False
+    return ref[0] != "role" or _metadata_namespace(lines) == _BUILTIN_ROLE_NAMESPACE
+
+
+_ROLE_REF_KEY = re.compile(r"^(?P<indent>[ \t]*)roleRef:[ \t]*(?P<inline>.*)$")
+_REF_FIELD = re.compile(r"^[ \t]*(?P<key>kind|name):[ \t]*['\"]?(?P<v>[^'\"\s#]+)['\"]?[ \t]*$")
+_REF_INLINE_FIELD = re.compile(r"\b(?P<key>kind|name):[ \t]*['\"]?(?P<v>[^'\",}\s]+)")
+
+
+def _role_ref(lines: list[str]) -> tuple[str, str] | None:
+    """`(kind, name)` of the binding's `roleRef`, lower-cased, from the block or the inline
+    `roleRef: {kind: ..., name: ...}` form; None when either field is missing."""
+    for i, line in enumerate(lines):
+        m = _ROLE_REF_KEY.match(line)
+        if not m:
+            continue
+        fields: dict[str, str] = {}
+        inline = m.group("inline").strip()
+        if inline.startswith("{"):
+            for fm in _REF_INLINE_FIELD.finditer(inline):
+                fields.setdefault(fm.group("key"), fm.group("v"))
+        else:
+            indent = len(m.group("indent"))
+            for nxt in lines[i + 1 :]:
+                if not nxt.strip():
+                    continue
+                if len(nxt) - len(nxt.lstrip()) <= indent:
+                    break
+                bm = _REF_FIELD.match(nxt)
+                if bm:
+                    fields.setdefault(bm.group("key"), bm.group("v"))
+        if "kind" in fields and "name" in fields:
+            return fields["kind"].lower(), fields["name"].lower()
+        return None
+    return None
 
 
 def _subject_lines(lines: list[str]) -> list[str]:
@@ -135,6 +207,8 @@ class K8sRbacAnonymousBindingGuard(Guard):
                     _MASTERS_NAME.match(line) or _MASTERS_INLINE.search(line)
                     for line in _subject_lines(lines)
                 )
+                if has_anonymous and _builtin_anonymous_binding(lines):
+                    has_anonymous = False
                 if not (has_anonymous or has_masters):
                     continue
                 if pragma_present(_PRAGMA, doc, dialect="yaml"):

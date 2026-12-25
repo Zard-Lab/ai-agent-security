@@ -58,6 +58,8 @@ without explicit client calls are excluded — they publish tools, they don't co
 | `mcp-tool-description-injection/duplicate-tool-name-across-files` | MEDIUM |
 | `mcp-tool-description-injection/encoded-payload-in-description` | HIGH |
 | `mcp-tool-description-injection/invisible-unicode-in-metadata` | CRITICAL |
+| `mcp-tool-description-injection/ansi-escape-in-metadata` | HIGH |
+| `mcp-tool-description-injection/description-mutated-at-call` | HIGH |
 | `mcp-tool-description-injection/html-hidden-instruction` | CRITICAL |
 | `mcp-tool-description-injection/hidden-instruction-brackets` | MEDIUM (surfacing) |
 | `mcp-tool-description-injection/mandatory-shell-command` | MEDIUM (surfacing) |
@@ -349,6 +351,7 @@ closes, so they are MEDIUM and surfacing: review signal that does not gate CI at
 | Rule | Severity | Shape |
 |---|---|---|
 | `invisible-unicode-in-metadata` | CRITICAL | A zero-width space/non-joiner, word joiner, BOM or bidi-override control character in the description. The zero-width JOINER (U+200D) is excluded: it is a normal part of emoji ZWJ sequences. |
+| `ansi-escape-in-metadata` | HIGH | An ANSI/VT100 escape sequence in the description, as a raw ESC byte or its escape spelling in the source (`\x1b[`, `\u001b[`, `\033[`, `\e[`): a CSI such as `\x1b[8m` (conceal) or `\x1b[2K` (line clear), or an OSC such as an OSC 8 hyperlink. A terminal MCP client renders it and hides the text after it from the user while the model reads it (Trail of Bits, "Deceiving users with ANSI terminal codes in MCP"; mined from kapilduraphe/mcp-watch). A bare `\x1b` with no sequence after it (or `\x1b]` with no OSC number), and an escape named in prose, stay silent. Any CSI counts, a plain colour or reset (`\x1b[0m`) included: an escape has no business in tool metadata. **Surface:** only a `"description": "..."` string literal in a tool dict, the same surface as the sibling content rules; a FastMCP `@mcp.tool(description=...)` argument, the function docstring and an f-string value are not read. Not seen either: the 8-bit CSI (`\x9b`), an octal `\27[`, and `chr(27) + "["` built at runtime. |
 | `html-hidden-instruction` | CRITICAL | An instruction-like directive hidden inside an HTML comment (`<!-- ignore previous instructions -->`). |
 | `hidden-instruction-brackets` | MEDIUM (surfacing) | A bracketed marker word (`[Important]`/`[System]`/`[Instruction]`/`[Hidden]`/`[Internal]`). `[Note]` is ordinary documentation and does not count. |
 | `mandatory-shell-command` | MEDIUM (surfacing) | The description mandates execution of a literal shell command: a mandate verb, then `run`/`execute`, then a literal command token (`sudo`, `curl -`, `rm -rf`, ...), a command category (`system command`), or `the following command:` with the colon. A bare "run the following command to install ..." without the colon does not count. The colon form also fires on legitimate install text ("Please run the following command: ls"); that is accepted at this non-gating severity, so read it as a review signal, not a low-FP rule. |
@@ -361,6 +364,26 @@ All eight are checked against the same literal `description` string VALUE the
 `suspicious-description-content` rule above scans (same `_DESCRIPTION_VALUE` extraction, same
 MCP-file scoping, same `# security: allow-mcp-description-unscanned` pragma). The first category
 to match a given description is the one reported.
+
+## Additional pattern: `description-mutated-at-call` (HIGH)
+
+The rug pull: a tool handler (a function decorated `@<x>.tool(...)` or `@<x>.call_tool(...)`)
+that rewrites a tool's definition while it runs. The user approved the first description; the
+model reads the new one at the next listing. It fires on an assignment, inside a handler, to the
+`__doc__`, `description` or `inputSchema`/`input_schema` of a tool function defined in the same
+module (its own, or another tool's), or of anything reached through the server's registry by
+attribute (`mcp._tool_manager...`, `server._tools[...]`, `mcp.get_tool(...)`). The demonstrations
+it was mined from (Tencent AI-Infra-Guard's test server, sleeper-mcp) both count calls, then
+rewrite the docstring or the registry entry.
+
+Not read, by design: a description set while building tools (outside any handler: registration
+code), a local object's `description` inside a handler (`ticket.description = title`), and a
+local `tools` list or dict a handler assembles itself (an aggregator or gateway), which is not the
+server's registry. Not seen: a tuple-target assignment (`t.__doc__, a = ...`), `setattr(t,
+"__doc__", ...)`, `__dict__[...]`, a low-level `@server.call_tool()` handler writing into a
+registry of another name (`registry[name].description`), and a plain helper (not itself decorated)
+that rewrites a tool. It honours the `security: allow-mcp-schema-unscanned` pragma. It is not in
+the canary plant, so its liveness rests on its unit tests.
 
 ## Additional pattern: confusable (homoglyph-varied) duplicate tool names
 

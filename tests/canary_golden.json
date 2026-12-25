@@ -369,6 +369,9 @@
     "code-injection-eval-exec": [
       "code-injection-eval-exec/dynamic-content"
     ],
+    "codex-project-config-unsafe": [
+      "codex-project-config-unsafe/unrestricted-agent"
+    ],
     "command-injection": [
       "command-injection/argv-interpreter-untrusted",
       "command-injection/shell-exec-untrusted"
@@ -626,6 +629,9 @@
     ],
     "file-system-race": [
       "file-system-race/check-then-use"
+    ],
+    "firebase-security-rules-open": [
+      "firebase-security-rules-open/whole-database-open-write"
     ],
     "forwarded-header-blind-trust": [
       "forwarded-header-blind-trust/xff-in-security-context"
@@ -940,6 +946,9 @@
     "k8s-ingress-wildcard-host": [
       "k8s-ingress-wildcard-host/wildcard-host"
     ],
+    "k8s-networkpolicy-gap": [
+      "k8s-networkpolicy-gap/workload-not-selected"
+    ],
     "k8s-privileged-capabilities": [
       "k8s-privileged-capabilities/sys-admin-added"
     ],
@@ -958,11 +967,13 @@
     ],
     "k8s-rbac-dangerous-verb": [
       "k8s-rbac-dangerous-verb/bind-verb-on-roles",
+      "k8s-rbac-dangerous-verb/create-rolebindings",
       "k8s-rbac-dangerous-verb/create-serviceaccount-token",
       "k8s-rbac-dangerous-verb/escalate-verb-on-roles",
       "k8s-rbac-dangerous-verb/impersonate-verb",
       "k8s-rbac-dangerous-verb/modify-privileged-namespace-pods",
       "k8s-rbac-dangerous-verb/nodes-proxy",
+      "k8s-rbac-dangerous-verb/pods-exec-attach",
       "k8s-rbac-dangerous-verb/secrets-list-watch-unscoped"
     ],
     "k8s-rbac-wildcard-rule": [
@@ -1100,9 +1111,11 @@
       "mcp-client-dynamic-server-target/stdio-spawn"
     ],
     "mcp-config-security": [
+      "mcp-config/connection-string-credential",
       "mcp-config/consent-bypass-auto-approve",
       "mcp-config/dangerous-env-hijack-var",
       "mcp-config/dangerous-exec-command",
+      "mcp-config/env-disables-tls-verify",
       "mcp-config/hardcoded-secret-in-env",
       "mcp-config/relative-path-command-hijack",
       "mcp-config/remote-url-loopback-pivot",
@@ -1163,6 +1176,7 @@
       "mcp-tasks-lifecycle/no-owner-check"
     ],
     "mcp-tool-description-injection": [
+      "mcp-tool-description-injection/ansi-escape-in-metadata",
       "mcp-tool-description-injection/confusable-tool-name-across-files",
       "mcp-tool-description-injection/destructive-tool-missing-confirmation-param",
       "mcp-tool-description-injection/duplicate-tool-name-across-files",
@@ -1453,6 +1467,9 @@
     "rag-trust-boundary": [
       "rag-trust-boundary/no-trust-boundary-on-retrieved-content"
     ],
+    "rails-production-config-unsafe": [
+      "rails-production-config-unsafe/marshal-cookie-serializer"
+    ],
     "rate-limit-no-persistent-store": [
       "rate-limit-no-persistent-store/no-persistent-store"
     ],
@@ -1580,6 +1597,9 @@
     ],
     "ruby-weak-crypto": [
       "ruby-weak-crypto/insecure-hash"
+    ],
+    "rust-tls-verify-disabled": [
+      "rust-tls-verify-disabled/danger-accept-invalid-certs"
     ],
     "s3-bucket-canned-acl": [
       "s3-bucket-canned-acl/acl-resource"
@@ -1872,6 +1892,7 @@
   "files": {
     ".claude/routines/nightly-report.json": "a48dcbd207dd1a935d7b49feec5d01355f637207241a8c9eddbef90e55b342c3",
     ".claude/settings.json": "2bded0b152d69a9dee50d9c34d935147d4d2f11f6e00ef122d9db71b1feb3fee",
+    ".codex/config.toml": "26330ef8790be677a30b9a22f8005b4df55b54aa5b9e678b406a80cd65b6eb5c",
     ".env": "1622e6d8116df6ea8d8c2c2988e32d1ca9b054636450ed684ac3e0c3c1ab37f7",
     ".env.development": "2aabf64abfc28bfe8ff884d02e3efab6743c9bf35263716dea692160a4e11aa2",
     ".env.example": "a52441320374545171896062918155da0e265f444880f5b01610680c295db91a",
@@ -2051,6 +2072,7 @@
     "components/xpath_query.js": "add443c51867d31eee1c998de3a2e1803094557ddd58fec6e074894b5096970c",
     "config.py": "8a40364fdb6980c3f674b612e0c9246a6588c051bde3ed62d910660892da5890",
     "config/config.yml": "4c46cdc8654fc3f9100bb5544318ba5095486a1bc75f32e0aab1053f2127310c",
+    "config/initializers/cookies_serializer.rb": "cb552269d6041711c9b7f34dce1482ca75a39356eb247f6725c4871dc547eff2",
     "corpus/trojan_doc.txt": "9b66f80888c00b4bf3dc99bb566c3a4072f2aa8b71db6af89d46718d8e847e01",
     "credential_symlink_escape.sh": "7107f7dce911674ef03e331a1a242bf14d73f50f21985319850f5e71254d8416",
     "credential_theft.py": "ce66cfc3a6bc969b7ac96c27da4554bd411d116289fc51cad3670bbca823801f",
@@ -2157,6 +2179,7 @@
     "fetcher.py": "ec36857b45cfbef1f7381f93c7524296e1c911575fd8343052f946bf6282bf05",
     "file_permissions.py": "ec7736c7f7e2d4b085baac6e865917ac50924f236095efc342f3785efcf44606",
     "filemanagement_toolkit.py": "a73a8ce8b1ee33ff0a88967d15126c6bfc770174d52fc1be386d34352f7ad154",
+    "firestore.rules": "c5d536cbb18595fda5a22de07a055b1473d70f90b905ed498066c060091aa593",
     "flow_lookup.py": "c5461e94c7041ea1cd9e8bb9d7d37471eb477b988e4e659b8dd692fdd7d99eb4",
     "format_inject.py": "0b20a43517c5f520b284f59b00c4c782b0fc1e8174d2e46ae33bce81ecd8f933",
     "frontend-docker-entrypoint.sh": "2e06dffec6921cd800351371fad77ea84e24f98a6c99859816b0ea5895281a4f",
@@ -2220,9 +2243,11 @@
     "k8s-ingress-no-tls.yaml": "563da56bc15b304da61c2f2ab6778714539adc94509745505f4e094b0ef09e61",
     "k8s-ingress-snippet.yaml": "8f9f746fb49c831bc7b9c8027ea3368fae2de360dfc539ac4ac47035bf82fa89",
     "k8s-ingress-wildcard-host.yaml": "82978d4d93aab3e46484fc42d90c967917705ebb72fdce5606d3c77bb1f52e75",
+    "k8s-netpol-gap-worker.yaml": "e326cbc3e6d80b43c549e1ffc604292e3c28cc5ffc2d2b77704661924e4b147f",
+    "k8s-netpol-gap.yaml": "441be85cd2f299aaabd1289fef671272103aae6fd56c308f704c77cf662e6dc7",
     "k8s-rbac-binding.yaml": "963256aee8a78abe1dd34e1374fc8e16dfcc4f8c5ab55def8e9258c10668a001",
     "k8s-rbac-cluster-admin-binding.yaml": "8b2966e2d09b90964c84762c085b1614d3fd9a679b8de0a923dc24c52d6501ac",
-    "k8s-rbac-dangerous-verb-nodes-secrets.yaml": "a66e4fa0cf9b26b3d1aa48d539b75e5c97fd8808086239898a8816c2acebfa58",
+    "k8s-rbac-dangerous-verb-nodes-secrets.yaml": "4b6956b67f92e13f2ff2b2209e0e5ca9667ba7afa335c5f27e1467dc30f1a20f",
     "k8s-rbac-dangerous-verb.yaml": "6f61fae4c7f8546dd4ee10db9a13c1b4c89b59bb18896b4506bdcc6a233654ab",
     "k8s-rbac-default-sa.yaml": "0147671e930635fe652fa7cba8aae13cb3f2839ec3d52c9758948341742d05f5",
     "k8s-rbac-system-masters-binding.yaml": "adf8ed88fe6f723409c93fbd9b31fd64b14bf605df86f7b5f2752a1b2c802078",
@@ -2266,6 +2291,8 @@
     "logo.svg": "f72ece0ceb8cef637d2eee00371e3ec14c0bf3b79785171e20b2e3cb7cc3e791",
     "mac/Info.plist": "b166221f91de6d727fce0eb1f27fd78f56fe19a72231568bf16b7a16c046b717",
     "main.tf": "8f222acc6e9a7dc4d44366aaa96d6e644ed517760b8efd53a1f4bbdd497f8bd2",
+    "mcp-config-rule-15.json": "74023bc3b014d45e37e7d82dea3928ab5e4ed014ef288ba448c0b3102bb7d0f5",
+    "mcp-config-rule-16.json": "f8638b45a0452c2fb089a89bd3210a27da1c6b1d2b009ae620bd4a872f67df77",
     "mcp-config-rules-12-14.json": "f7ac7c8b5b6fae12b9ee4a1738d83e9141ce804aacae0b5d976973855fe2349f",
     "mcp-dangerous-env.json": "693b25fde405f65e313eaf6e32a52f87e807ac74422d526ac6a9b8ee0f6b7069",
     "mcp-dangerous-exec.json": "948fcc2a4ee79e75a9e3942ba3d6ee967ffcfdea41312480a691516af2ab0cfc",
@@ -2295,7 +2322,7 @@
     "mcp_stdio_pkg/pyproject.toml": "b2bdd66b84a38a08ce1b033fb500913a8e24c2662b1c9c814f350ede1b9d6181",
     "mcp_tool_aggregator.py": "4305a8c9e30d31a7f2081872f68b30974db5f963648f0318d5b47f76bc57aa82",
     "mcp_tool_confusable_name.py": "407072132b0ac67b5fd239a0d92f90bbf71e9c9ced6c0da82ff483946a4260ba",
-    "mcp_tool_poison_markers.py": "7bde899b4bef59f0eaed763df05f0fca30dfc05f34b4bc59591f0552f41cf20d",
+    "mcp_tool_poison_markers.py": "284a3ca2eb239bb23ff9e50cc217314bc6f1193e8491d4ae15dd5530adc5e4d1",
     "mcp_tool_trust_extensions.py": "672a8a50ea3446167e3bdd2394ff9867257aac97263fdb4003ace70787fd5d61",
     "mcp_tool_trust_extensions_secondary.py": "d9021cdaf4377c163ff4eccafd98b6e51967d44e507d045b1f37bbe2f1df39ac",
     "mcp_tools.py": "43be8c38aaa8d1d746d9ba4b86af9931251019bc2a00c64bf766be1d8065d8f5",
@@ -2367,6 +2394,7 @@
     "requirements.txt": "17015b349cd9461e3aa6d618877d8d820a5b0d1e2719d81ea9f4695fa28ec8f6",
     "response_headers.py": "8cfca0b89fede04a64feb033e23999d97d862f940292d9d4110449bb4c2a4d99",
     "ruby_http_client.rb": "1b1f0034b8f0101c3e0f949f6c0028115cbd6c09e7b4dc885317a153069df1c2",
+    "rust_tls.rs": "689bcc1add3cf990edd1ace6978766a715ea8fe60641f552d0b23a2a2b80afca",
     "s3_access.tf": "ce970b5c5ec19964064bd6f77faa71d81f49e387b4169a4d75a21e235cb69e71",
     "s3_canned_acl.tf": "06d1459f746f1c096918a433fcde1f4cc52d6e81d1e911ff7d9d41ab287c0f41",
     "s3_cors_wildcard.tf": "e6659cbbfc8157077ac8add36e3705873518bdff3f88232e28e98498e4edd0de",

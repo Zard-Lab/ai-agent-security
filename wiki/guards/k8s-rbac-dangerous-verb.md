@@ -47,7 +47,23 @@ combo):
    `kube-public` and `kube-node-lease` all stay silent. Mined from Kyverno's
    `restrict-secret-role-verbs`.
 
-Standards: `OWASP:A01` (1-4, 6-7), `OWASP:A05` (5), `CIS:Kubernetes` (all).
+8. **`create` (or `*`) on `pods/exec` or `pods/attach` (core API group)** — `kubectl exec` /
+   `attach` into any pod the rule reaches, which yields the pod's service-account token, Secrets
+   and environment. Rule `k8s-rbac-dangerous-verb/pods-exec-attach`, severity high. Fires on a
+   namespaced `Role` too (a CI role that can exec into its own namespace still opens a shell there).
+   A `get` on `pods/exec`, reading `pods`/`pods/log`, and a non-core `apiGroups` entry stay silent.
+   Mined from appvia/krane.
+
+9. **`create` (or `*`) on `rolebindings`/`clusterrolebindings`** — a subject can hand any role
+   whose permissions it already holds to another identity, including one it controls, which outlives
+   the revocation of its own access. Kubernetes refuses a binding to a role with more rights than
+   the creator's unless the creator also holds `bind` (pattern 2), so this is graded medium:
+   persistence and lateral spread, not escalation by itself. The rule must target the RBAC group
+   (`rbac.authorization.k8s.io` or `*`, or no `apiGroups` key), so a CRD in `example.com` or the core
+   group that reuses the name stays silent. Rule `k8s-rbac-dangerous-verb/create-rolebindings`.
+   Mined from appvia/krane.
+
+Standards: `OWASP:A01` (1-4, 6-9), `OWASP:A05` (5), `CIS:Kubernetes` (all).
 
 ## Why this guard fits the stack
 
@@ -135,6 +151,8 @@ workload manifest present.
 
 ## Known bypasses
 
+Resources are matched as exact names, so `pods/*` with `create` reaches `pods/exec` without firing
+`pods-exec-attach` (a bare `*` resource is `k8s-rbac-wildcard-rule`'s, not double-reported here).
 A verb/resource value built via a Helm template expression. `resourceNames` scoping is not
 inspected — a rule scoped to one specific, pre-reviewed role/service account/pod via
 `resourceNames` still fires identically to an unscoped grant (matching this guard's own stated
@@ -172,6 +190,20 @@ docstring.
 | `test_secrets_in_other_group_or_app_namespace_role_stays_silent` | non-core group and app-namespace Role stay silent |
 | `test_secrets_list_in_kube_system_role_fires` | a `kube-system` Role still fires |
 | `test_secrets_pragma_opt_out` | the inline pragma suppresses |
+
+## Tests: pods/exec and role bindings
+
+| Test | What it checks |
+|---|---|
+| `test_pods_exec_or_attach_fires` | `create` on `pods/exec`, `pods/attach` among other resources, `*`, and block-style lists fire high |
+| `test_pods_exec_in_a_namespaced_role_still_fires` | a namespaced `Role` still fires |
+| `test_pods_without_exec_create_is_silent` | FP-bait: reading pods or logs, `get` on `pods/exec`, a non-core group, `create` on `pods` stay silent |
+| `test_exec_verb_and_resource_in_different_rules_is_silent` | the verb and the resource must be in the same rule |
+| `test_create_rolebindings_fires` | `create` on `rolebindings` / `clusterrolebindings`, and `*`, fire medium |
+| `test_rolebindings_without_create_is_silent` | FP-bait: reading or deleting bindings, `create` on `roles` stay silent |
+| `test_rolebindings_in_another_api_group_is_silent` / `..._in_the_rbac_group_still_fires` | `rolebindings` in `example.com`, `""` or `apps` is silent; the RBAC group, `*`, or a list that includes it fires |
+| `test_each_new_rule_honours_the_pragma_alone` | the pragma silences `pods-exec-attach` and `create-rolebindings`, each in its own document |
+| `test_new_rules_honour_the_pragma` | the document pragma silences both new rules |
 
 # Examples
 

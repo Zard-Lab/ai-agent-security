@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.k8s_rbac_dangerous_verb import K8sRbacDangerousVerbGuard
 from tests.guards._common import *  # noqa: F401,F403
 
@@ -561,3 +563,96 @@ def test_secrets_pragma_opt_out(tmp_path: Path) -> None:
         ),
     )
     assert not any(f.rule == _SECRETS_RULE for f in findings)
+
+
+_EXEC_RULE = "k8s-rbac-dangerous-verb/pods-exec-attach"
+_ROLEBINDINGS_RULE = "k8s-rbac-dangerous-verb/create-rolebindings"
+
+
+def _role(rules: str, kind: str = "ClusterRole", ns: str = "") -> str:
+    meta = "metadata:\n  name: r\n" + (f"  namespace: {ns}\n" if ns else "")
+    return f"apiVersion: rbac.authorization.k8s.io/v1\nkind: {kind}\n{meta}rules:\n{rules}"
+
+
+def _rules(findings: list) -> set[str]:
+    return {f.rule for f in findings}
+
+
+@pytest.mark.parametrize("rule", [
+    '- apiGroups: [""]\n  resources: ["pods/exec"]\n  verbs: ["create"]\n',
+    '- apiGroups: [""]\n  resources: ["pods", "pods/attach"]\n  verbs: ["get", "create"]\n',
+    '- apiGroups: [""]\n  resources: ["pods/exec"]\n  verbs: ["*"]\n',
+    '- resources:\n  - pods/exec\n  verbs:\n  - create\n',
+])
+def test_pods_exec_or_attach_fires(tmp_path: Path, rule: str) -> None:
+    findings = [f for f in _run(tmp_path, _role(rule)) if f.rule == _EXEC_RULE]
+    assert len(findings) == 1 and findings[0].severity == "high"
+
+
+def test_pods_exec_in_a_namespaced_role_still_fires(tmp_path: Path) -> None:
+    rule = '- apiGroups: [""]\n  resources: ["pods/exec"]\n  verbs: ["create"]\n'
+    assert _EXEC_RULE in _rules(_run(tmp_path, _role(rule, kind="Role", ns="ci")))
+
+
+@pytest.mark.parametrize("rule", [
+    # FP-bait: reading pods or their logs, a get on exec, and a CRD reusing the name.
+    '- apiGroups: [""]\n  resources: ["pods", "pods/log"]\n  verbs: ["get", "list", "watch"]\n',
+    '- apiGroups: [""]\n  resources: ["pods/exec"]\n  verbs: ["get"]\n',
+    '- apiGroups: ["example.com"]\n  resources: ["pods/exec"]\n  verbs: ["create"]\n',
+    '- apiGroups: [""]\n  resources: ["pods"]\n  verbs: ["create"]\n',
+])
+def test_pods_without_exec_create_is_silent(tmp_path: Path, rule: str) -> None:
+    assert _EXEC_RULE not in _rules(_run(tmp_path, _role(rule)))
+
+
+def test_exec_verb_and_resource_in_different_rules_is_silent(tmp_path: Path) -> None:
+    rules = (
+        '- apiGroups: [""]\n  resources: ["pods/exec"]\n  verbs: ["get"]\n'
+        '- apiGroups: [""]\n  resources: ["configmaps"]\n  verbs: ["create"]\n'
+    )
+    assert _EXEC_RULE not in _rules(_run(tmp_path, _role(rules)))
+
+
+@pytest.mark.parametrize("rule", [
+    '- apiGroups: ["rbac.authorization.k8s.io"]\n  resources: ["rolebindings"]\n  verbs: ["create"]\n',
+    '- apiGroups: ["rbac.authorization.k8s.io"]\n  resources: ["clusterrolebindings"]\n  verbs: ["get", "create"]\n',
+    '- apiGroups: ["rbac.authorization.k8s.io"]\n  resources: ["rolebindings", "roles"]\n  verbs: ["*"]\n',
+])
+def test_create_rolebindings_fires(tmp_path: Path, rule: str) -> None:
+    findings = [f for f in _run(tmp_path, _role(rule)) if f.rule == _ROLEBINDINGS_RULE]
+    assert len(findings) == 1 and findings[0].severity == "medium"
+
+
+@pytest.mark.parametrize("rule", [
+    # FP-bait: reading bindings, and updating or deleting existing ones.
+    '- apiGroups: ["rbac.authorization.k8s.io"]\n  resources: ["rolebindings"]\n  verbs: ["get", "list", "watch"]\n',
+    '- apiGroups: ["rbac.authorization.k8s.io"]\n  resources: ["clusterrolebindings"]\n  verbs: ["delete"]\n',
+    '- apiGroups: ["rbac.authorization.k8s.io"]\n  resources: ["roles"]\n  verbs: ["create"]\n',
+])
+def test_rolebindings_without_create_is_silent(tmp_path: Path, rule: str) -> None:
+    assert _ROLEBINDINGS_RULE not in _rules(_run(tmp_path, _role(rule)))
+
+
+@pytest.mark.parametrize(("rule_text", "rule_id"), [
+    ('- apiGroups: [""]\n  resources: ["pods/exec"]\n  verbs: ["create"]', _EXEC_RULE),
+    ('- apiGroups: ["rbac.authorization.k8s.io"]\n  resources: ["rolebindings"]\n  verbs: ["create"]',
+     _ROLEBINDINGS_RULE),
+])
+def test_each_new_rule_honours_the_pragma_alone(tmp_path: Path, rule_text: str, rule_id: str) -> None:
+    # one rule per document, so the pragma is proven for each rule on its own
+    assert rule_id in _rules(_run(tmp_path, _role(rule_text + "\n")))
+    pragma = rule_text + "  # security: allow-k8s-rbac-dangerous-verb\n"
+    assert rule_id not in _rules(_run(tmp_path, _role(pragma)))
+
+
+@pytest.mark.parametrize("groups", ['["example.com"]', '[""]', '["apps"]'])
+def test_rolebindings_in_another_api_group_is_silent(tmp_path: Path, groups: str) -> None:
+    # a CRD (or the core group) reusing the name `rolebindings` is not RBAC
+    rules = f'- apiGroups: {groups}\n  resources: ["rolebindings"]\n  verbs: ["create"]\n'
+    assert _ROLEBINDINGS_RULE not in _rules(_run(tmp_path, _role(rules)))
+
+
+@pytest.mark.parametrize("groups", ['["rbac.authorization.k8s.io"]', '["*"]', '["example.com", "rbac.authorization.k8s.io"]'])
+def test_rolebindings_in_the_rbac_group_still_fires(tmp_path: Path, groups: str) -> None:
+    rules = f'- apiGroups: {groups}\n  resources: ["rolebindings"]\n  verbs: ["create"]\n'
+    assert _ROLEBINDINGS_RULE in _rules(_run(tmp_path, _role(rules)))

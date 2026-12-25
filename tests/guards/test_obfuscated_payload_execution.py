@@ -498,3 +498,58 @@ def test_skill_md_pragma_stays_raw_by_contract(tmp_path: Path) -> None:
     # anywhere on the line still suppresses. Pinned so a later view adoption is a deliberate choice.
     source = f'echo "$PAYLOAD {_OPE_PRAGMA}" | base64 -d | bash\n'
     assert _ope_rules(tmp_path, "SKILL.md", source, _noprof(tmp_path)) == []
+
+
+# --- ROT13 and string reversal as the decode step ---------------------------------------------
+
+def _chain(tmp_path: Path, src: str) -> list[str]:
+    (tmp_path / "t.py").write_text(src, encoding="utf-8")
+    out = ObfuscatedPayloadExecutionGuard().run(tmp_path, _pyprof(tmp_path))
+    return [f.rule for f in out if f.rule == "obfuscated-payload-execution/decode-exec-chain"]
+
+
+@pytest.mark.parametrize("src", [
+    'import codecs\npayload = codecs.decode("vzcbeg bf", "rot13")\nexec(payload)\n',
+    'import codecs\nexec(codecs.decode(blob, "rot_13"))\n',
+    'cmd = "".join(reversed("lmth/ptth//:sptth lruc"))\nimport os\nos.system(cmd)\n',
+    "code = ')(niam'[::-1]\neval(code)\n",
+    'import subprocess\nsubprocess.run("hsab"[ :: -1 ], shell=True)\n',
+])
+def test_rot13_and_reversal_feeding_a_sink_fire(tmp_path: Path, src: str) -> None:
+    assert _chain(tmp_path, src) == ["obfuscated-payload-execution/decode-exec-chain"]
+
+
+@pytest.mark.parametrize("src", [
+    # FP-bait: a reversed list, a reversal with no sink nearby, and a sink with no reversal.
+    "items = sorted(xs)[::-1]\nfor x in items:\n    print(x)\nexec(compile(tree, 'f', 'exec'))\n",
+    'name = "".join(reversed(word))\nprint(name)\n',
+    "order = list(reversed(steps))\nsubprocess.run(['make', 'all'])\n",
+    "label = title[::-1]\nos.system('ls')\n",
+])
+def test_reversal_without_a_decoded_sink_is_silent(tmp_path: Path, src: str) -> None:
+    assert _chain(tmp_path, src) == []
+
+
+# -- review round 1: a join reversal counts only as an empty-separator reversal that feeds the sink --
+
+@pytest.mark.parametrize("src", [
+    'import os\ncmd = "".join(reversed("dmc"))\nos.system(cmd)\n',
+    "import subprocess\nsubprocess.run(''.join(reversed(blob)), shell=True)\n",
+    'p = "".join(reversed(payload))\nx = 1\nexec(p)\n',
+])
+def test_an_empty_separator_reversal_that_feeds_the_sink_fires(tmp_path: Path, src: str) -> None:
+    (tmp_path / "t.py").write_text(src, encoding="utf-8")
+    out = ObfuscatedPayloadExecutionGuard().run(tmp_path, _pyprof(tmp_path))
+    assert any(f.rule == "obfuscated-payload-execution/decode-exec-chain" for f in out)
+
+
+@pytest.mark.parametrize("src", [
+    # reverse-DNS and path parts, and a display-only reversal beside an unrelated sink
+    'import subprocess\nhost = ".".join(reversed(fqdn.split(".")))\nsubprocess.run(["dig", host])\n',
+    'import subprocess\npath = "/".join(reversed(parts))\nsubprocess.run(["ls", path])\n',
+    'label = "".join(reversed(word))\nprint(label)\nexec(compile(tree, "f", "exec"))\n',
+])
+def test_a_join_reversal_that_is_not_a_payload_is_silent(tmp_path: Path, src: str) -> None:
+    (tmp_path / "t.py").write_text(src, encoding="utf-8")
+    out = ObfuscatedPayloadExecutionGuard().run(tmp_path, _pyprof(tmp_path))
+    assert not any(f.rule == "obfuscated-payload-execution/decode-exec-chain" for f in out)

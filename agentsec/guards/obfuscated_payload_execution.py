@@ -85,10 +85,33 @@ from .base import (
     strip_python_strings,
 )
 
+# `codecs.decode(` with any codec, ROT13 included (`codecs.decode(s, "rot13")`): the call itself is
+# the decode step, so its codec argument is not read. String reversal counts as a decode step too
+# (mined from sleepingfolktales/package-scanner's obfuscation checks): a string literal sliced
+# `[::-1]` (read by its closing quote; only triple-quoted content is blanked by
+# `strip_python_strings`), and a `"".join(reversed(...))` that feeds the sink (below). A bare
+# `[::-1]` on a name is not read: reversing a list is ordinary code.
 _DECODE = re.compile(
     r"\b(?:base64\.(?:b64decode|decodebytes|b32decode|b85decode|urlsafe_b64decode)|"
     r"binascii\.unhexlify|bytes\.fromhex|codecs\.decode)\s*\("
+    r"|[\"']\s*\[\s*::\s*-\s*1\s*\]"
 )
+# A string reversal by join: only an EMPTY separator reverses characters (`"".join(reversed(s))`;
+# `".".join(reversed(fqdn.split(".")))` reorders parts), and it counts only when it feeds the sink:
+# on the sink's own line, or through a name assigned on its line that the sink line uses.
+_JOIN_REVERSED = re.compile(r"(?:\"\"|'')\s*\.join\s*\(\s*reversed\s*\(")
+_ASSIGNED_NAME = re.compile(r"^\s*([A-Za-z_]\w*)\s*=(?!=)")
+_WORD = re.compile(r"[A-Za-z_]\w*")
+
+
+def _reversal_feeds_sink(line: str, is_sink: bool, sink_words: set[str]) -> bool:
+    """A `"".join(reversed(...))` on the sink line, or assigned to a name the sink line uses."""
+    if not _JOIN_REVERSED.search(line):
+        return False
+    if is_sink:
+        return True
+    m = _ASSIGNED_NAME.match(line)
+    return m is not None and m.group(1) in sink_words
 _EXEC_SINK = re.compile(
     r"(?<!\.)\b(?:eval|exec)\s*\(|\bos\.(?:system|popen)\s*\(|"
     r"\bsubprocess\.(?:Popen|call|run|check_output|check_call)\s*\("
@@ -281,7 +304,11 @@ class ObfuscatedPayloadExecutionGuard(Guard):
                 continue
             first = max(0, i - _WINDOW)
             window = lines[first:i + 1]
-            if any(_DECODE.search(w) for w in window) and not any(
+            sink_words = set(_WORD.findall(line))
+            decoded = any(_DECODE.search(w) for w in window) or any(
+                _reversal_feeds_sink(w, k == len(window) - 1, sink_words) for k, w in enumerate(window)
+            )
+            if decoded and not any(
                 n in pragmas for n in range(first + 1, i + 2)
             ):
                 out.append(self._chain_finding(root, f, i + 1))

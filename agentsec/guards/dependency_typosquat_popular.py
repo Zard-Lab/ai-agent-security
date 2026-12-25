@@ -91,6 +91,7 @@ pexpect ptyprocess psutil ipython jupyter notebook jupyterlab ipykernel pyzmq to
 nest-asyncio selenium playwright scrapy flask-cors flask-sqlalchemy flask-login flask-wtf
 wtforms djangorestframework django-cors-headers django-environ whitenoise pyinstaller cython
 pybind11 scikit-image imageio mcp fastmcp pydantic-ai instructor litellm chromadb
+mcp-server-git mcp-server-fetch mcp-server-time
 pinecone-client qdrant-client weaviate-client sentence-transformers faiss-cpu cohere groq
 google-generativeai mistralai ollama gradio streamlit pytest-benchmark python-json-logger
 """)
@@ -117,6 +118,14 @@ react-hook-form formik framer-motion @supabase/supabase-js openai @anthropic-ai/
 firebase aws-sdk @aws-sdk/client-s3 stripe @stripe/stripe-js @sentry/node @sentry/react winston
 pino lru-cache core-js regenerator-runtime tslint @types/node @types/react @types/react-dom
 @types/express @types/lodash @types/jest
+@modelcontextprotocol/sdk @modelcontextprotocol/inspector @modelcontextprotocol/server-filesystem
+@modelcontextprotocol/server-memory @modelcontextprotocol/server-sequential-thinking
+@modelcontextprotocol/server-everything @modelcontextprotocol/server-github
+@modelcontextprotocol/server-postgres @modelcontextprotocol/server-puppeteer
+@modelcontextprotocol/server-brave-search @modelcontextprotocol/server-slack @modelcontextprotocol/server-gdrive
+@modelcontextprotocol/server-redis @modelcontextprotocol/server-sqlite @modelcontextprotocol/server-google-maps
+@modelcontextprotocol/server-everart mcp-remote @playwright/mcp
+@upstash/context7-mcp
 """)
 
 # Real packages that sit one edit from a corpus name; never flagged.

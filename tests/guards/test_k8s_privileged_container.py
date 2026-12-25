@@ -70,3 +70,13 @@ def test_k8s_privileged_container_pragma_opt_out(tmp_path: Path) -> None:
 def test_k8s_privileged_container_not_applicable_without_k8s_feature() -> None:
     prof = mkprofile(Path("/tmp"), features={"docker"})
     assert K8sPrivilegedContainerGuard().applies(prof) is False
+
+
+def test_k8s_privileged_container_pragma_on_the_line_after_a_separator(tmp_path: Path) -> None:
+    # the shared document separator used to swallow the comment line after `---`
+    doc = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: bad\nspec:\n  containers:\n  - name: app\n    image: nginx\n    securityContext:\n      privileged: true\n"
+    (tmp_path / "pods.yaml").write_text(
+        "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n---\n# security: allow-k8s-privileged-container\n" + doc,
+        encoding="utf-8",
+    )
+    assert K8sPrivilegedContainerGuard().run(tmp_path, _k8s_prof(tmp_path)) == []

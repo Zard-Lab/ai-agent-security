@@ -124,8 +124,32 @@ Ported from sentrymcp's `MCPA-PATH-JS-001`/`MCPA-PATH-TS-001` (fetched and read 
 2. **Sink + taint, same line:** `path.join(`/`path.resolve(`/`fs.readFile(Sync)?(`/
    `fs.readdir(Sync)?(` whose argument list references a tool-call argument object
    (`args.`/`params.`/`toolArgs.`/`input.`) on the same line.
-3. **Suppressed file-wide** by `path.relative(`/`path.isAbsolute(`/`path.normalize(`/a
-   separator-boundary `startsWith(root`/`startsWith(allowed` check anywhere in the file.
+3. **Destructured tool arguments.** The official TS SDK idiom is
+   `server.tool(name, desc, schema, async ({ path }) => ...)` (or `server.registerTool(...)`), which
+   names the arguments without any `args.` prefix. From each registration the first destructured
+   arrow function (`=>` required, so the zod schema object before it is not read; at most 4000
+   characters on) gives the tool's argument names, aliases included (`{ path: target }`). A sink
+   line between that registration and the next one whose call arguments name one of them fires
+   the same rule. Sinks here are `path.join`/`path.resolve` and Node `fs` read, write, stream,
+   remove and stat calls (`fs.` and `fs.promises.` forms), plus bare `readFile(`/`writeFile(`/
+   `readdir(`/... when the file imports them from `fs`, `fs/promises` or `node:fs`. A name counts
+   as an identifier in the call's arguments, not inside a string literal (a template literal's
+   `${...}` holes do count) and not as a member after `.` (`cfg.id`).
+4. **Suppressed file-wide** by `path.relative(`/`path.isAbsolute(`/`path.normalize(`/a
+   separator-boundary `startsWith`: `startsWith(root + path.sep)`, `startsWith(root + "/")`,
+   `` startsWith(`${root}/`) ``, `root.concat(sep)` or `path.posix.sep`, with the root a name, a
+   member (`this.root`, `cfg.root`) or one call (`path.resolve(root)`). A bare `p.startsWith(allowedDir)` does **not** count: it is the
+   check CVE-2025-53110 broke in `@modelcontextprotocol/server-filesystem`, since
+   `/srv/data_evil/...` passes it. (It used to silence the file; the regex matched
+   `startsWith(allowed` without the separator the comment above it asked for.) Such a file fires at
+   the same HIGH as an unchecked read, on purpose: a prefix check without a separator is no
+   containment, and the finding's remediation shows the `root + path.sep` form.
+
+Calibration of the destructured form: 18 TypeScript MCP servers from a code search for
+`server.tool(` with `readFile`, plus `modelcontextprotocol/servers`. 4 repos fire on 12 lines, each
+a tool argument reaching `fs` with no containment check (a write under `path.join(historyDir,
+`${file}-...`)`, a `readFileSync(path)`, reads under a caller-supplied project root, a recording
+written to a caller-chosen path); `modelcontextprotocol/servers` stays silent.
 
 **Why not widen the generic `js-path-traversal` guard's taint vocabulary instead:** that guard's
 taint list (`req`/`request`/`params`/`query`/`body`) already includes `params.`, but adding
@@ -138,7 +162,13 @@ generic Python `path-traversal` guard.
 **Rule 3 false-negative scope:** no JS/TS AST is available to this guard (unlike Rules 1-2's real
 Python AST walk), so this is same-line regex + file-wide suppression only — a containment check
 performed in a different function, or a sink/taint pair split across multiple lines, is not
-traced.
+traced. A destructured name is in scope from its registration to the next one, so a plain function
+placed after the last handler in a file that reuses the same parameter name is read as part of it
+(an over-read, not a miss). The next registration does end the scope: the following tool's own
+local of the same name is not read as the earlier argument (pinned by a test). A name copied to
+another variable first (`const p = path;`) is not followed. Also not matched: a typed destructure
+(`async ({ path }: { path: string }) =>`), a `function ({ path })` handler, and a sink call split
+over several lines.
 
 ## When NOT to flag
 
@@ -180,10 +210,20 @@ Use the pragma `# security: allow-mcp-path-traversal` for an audited, intentiona
 | `test_js_rule3_fires_on_typescript_toolargs` | TS: `fs.readFileSync(path.join(root, toolArgs.path))` — fires |
 | `test_js_rule3_silent_with_containment_check` | FP-bait: `path.relative(` anywhere in the file silences Rule 3 |
 | `test_js_rule3_silent_on_ordinary_variable_named_args` | FP-bait: an ordinary `args` parameter unrelated to tool-call arguments stays silent |
+| `test_js_rule3_fires_on_destructured_tool_arguments` | `server.tool(... async ({ path }) =>`, `registerTool` with an alias and `fs.promises`, `writeFileSync`, and the bare-`startsWith` (CVE-2025-53110) check all fire on the sink line |
+| `test_js_rule3_fires_on_a_bare_fs_promises_import` | `import { readFile } from "fs/promises"` makes a bare `readFile(file)` a sink |
+| `test_js_rule3_destructured_safe_shapes_are_silent` | FP-bait: `startsWith(root + p.sep)`, `` startsWith(`${root}/`) ``, `path.relative`, a tool argument that never reaches a sink, a destructured non-tool function |
+| `test_js_rule3_member_or_call_root_with_a_separator_is_containment` | FP-bait: a member, call, template, `concat` or `posix` root joined to a separator (`this.root + path.sep`, `path.resolve(root) + path.sep`, `` `${this.root}/` ``) is containment: silent |
+| `test_js_rule3_root_without_a_separator_is_not_containment` | the same body with a bare root, or a root joined to the tool argument (`root + file`, `this.root + file`), still fires |
+| `test_js_rule3_bare_readfile_without_an_fs_import_is_not_a_sink` | FP-bait: `readFile` imported from elsewhere is not Node's fs |
+| `test_js_rule3_a_destructured_name_ends_at_the_next_registration` | the second tool's local `path` is not the first tool's argument; the first tool's own sink still fires |
 | `test_js_rule3_not_applicable_without_mcp_feature` | FP-bait: `applies()` is False with no `mcp` feature — Rule 3 never runs |
 
 ## Known bypasses
 
+- **An aliased `path` import.** Rule 3 follows a resolve written as `path.resolve(...)`; with
+  `import p from "path"`, `const full = p.resolve(root, file)` is not followed into a later sink,
+  so an unchecked `fs.readFileSync(full)` stays silent.
 - **Single-hop taint only, both rules.** A tool argument or token laundered through a second
   assignment, a helper function, or a class attribute before reaching the sink is not traced — a
   disclosed, narrower scope than the two real source scanners this guard ports (sentrymcp's is

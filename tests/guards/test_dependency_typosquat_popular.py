@@ -182,3 +182,43 @@ def test_malformed_manifests_do_not_raise(tmp_path: Path) -> None:
 
 def test_applies_universally(tmp_path: Path) -> None:
     assert DependencyTyposquatPopularGuard().applies(_prof(tmp_path)) is True
+
+
+# ── MCP packages (the official SDK, inspector and servers, and the common bridges) ──
+
+@pytest.mark.parametrize(("dep", "target"), [
+    ("@modelcontextprotocol/sdkk", "@modelcontextprotocol/sdk"),
+    ("@modelcontextprotocol/server-postgress", "@modelcontextprotocol/server-postgres"),
+    ("@modelcontextprotocol/server-filesytem", "@modelcontextprotocol/server-filesystem"),
+    ("mcp-remot", "mcp-remote"),
+    ("@upstash/context7-mpc", "@upstash/context7-mcp"),
+])
+def test_mcp_npm_package_typo_fires(tmp_path: Path, dep: str, target: str) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {dep: "^1.0.0"}}), encoding="utf-8")
+    msgs = [f.message for f in _run(tmp_path)]
+    assert len(msgs) == 1 and f"'{dep}'" in msgs[0] and target in msgs[0]
+
+
+def test_mcp_pypi_server_typo_fires(tmp_path: Path) -> None:
+    _req(tmp_path, "mcp-server-fecth==2025.4.7\n")
+    assert len(_run(tmp_path)) == 1
+
+
+def test_real_mcp_packages_in_the_same_scope_are_safe(tmp_path: Path) -> None:
+    # Real package names, not a guard on the widening: the corpus members pass by exact membership,
+    # and the others (`server`, `core`, `node`, ...) are not one squat shape from any corpus name.
+    # No real package one shape from a NEW name was found (mcp-server-gif, mcp-server-times,
+    # mcp-remotes and others checked against PyPI and npm), so the widening's escape hatch for a
+    # real near-miss is the pragma, pinned below.
+    deps = dict.fromkeys(("@modelcontextprotocol/sdk", "@modelcontextprotocol/server", "@modelcontextprotocol/core", "@modelcontextprotocol/node", "@modelcontextprotocol/client", "@modelcontextprotocol/server-pdf", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server-memory", "mcp-remote", "@playwright/mcp"), "^1.0.0")
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": deps}), encoding="utf-8")
+    _req(tmp_path, "mcp-server-git\nmcp-server-gitlab\nmcp-server-time\nfastmcp\nmcp\n")
+    assert _run(tmp_path) == []
+
+
+def test_a_real_near_miss_of_an_mcp_name_is_silenced_by_the_pragma(tmp_path: Path) -> None:
+    # The widening's escape hatch: a genuine package one shape from a new MCP corpus name.
+    _req(tmp_path, "mcp-server-fecth==1.0  # security: allow-dependency-typosquat-popular\n")
+    assert _run(tmp_path) == []
+    _req(tmp_path, "mcp-server-fecth==1.0\n")
+    assert [f.rule for f in _run(tmp_path)] == [_RULE]

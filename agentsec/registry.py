@@ -134,6 +134,7 @@ from agentsec.guards.cloudwatch_log_group_not_kms_encrypted import (
     CloudwatchLogGroupNotKmsEncryptedGuard,
 )
 from agentsec.guards.code_injection_eval_exec import CodeInjectionEvalExecGuard
+from agentsec.guards.codex_project_config_unsafe import CodexProjectConfigUnsafeGuard
 from agentsec.guards.command_injection import CommandInjectionGuard
 from agentsec.guards.compose_connection_string_credential import (
     ComposeConnectionStringCredentialGuard,
@@ -217,6 +218,7 @@ from agentsec.guards.error_response_info_leak import ErrorResponseInfoLeakGuard
 from agentsec.guards.fail2ban_absent import Fail2banAbsentGuard
 from agentsec.guards.fail_safe_exception import FailSafeExceptionGuard
 from agentsec.guards.file_system_race import FileSystemRaceGuard
+from agentsec.guards.firebase_security_rules_open import FirebaseSecurityRulesOpenGuard
 from agentsec.guards.forwarded_header_blind_trust import ForwardedHeaderBlindTrustGuard
 from agentsec.guards.frontend_xss import FrontendXssGuard
 from agentsec.guards.fulfill_on_completed_not_created import FulfillOnCompletedNotCreatedGuard
@@ -313,6 +315,7 @@ from agentsec.guards.k8s_image_mutable_tag import K8sImageMutableTagGuard
 from agentsec.guards.k8s_ingress_nginx_snippet_annotation import K8sIngressNginxSnippetAnnotationGuard
 from agentsec.guards.k8s_ingress_no_tls import K8sIngressNoTlsGuard
 from agentsec.guards.k8s_ingress_wildcard_host import K8sIngressWildcardHostGuard
+from agentsec.guards.k8s_networkpolicy_gap import K8sNetworkpolicyGapGuard
 from agentsec.guards.k8s_privileged_capabilities import K8sPrivilegedCapabilitiesGuard
 from agentsec.guards.k8s_privileged_container import K8sPrivilegedContainerGuard
 from agentsec.guards.k8s_rbac_anonymous_binding import K8sRbacAnonymousBindingGuard
@@ -462,6 +465,7 @@ from agentsec.guards.rag_isolation import RagIsolationGuard
 from agentsec.guards.rag_no_instruction_filter import RagNoInstructionFilterGuard
 from agentsec.guards.rag_scoped_retrieval import RagScopedRetrievalGuard
 from agentsec.guards.rag_trust_boundary import RagTrustBoundaryGuard
+from agentsec.guards.rails_production_config_unsafe import RailsProductionConfigUnsafeGuard
 from agentsec.guards.rate_limit_no_persistent_store import RateLimitNoPersistentStoreGuard
 from agentsec.guards.rate_limit_no_user_key import RateLimitNoUserKeyGuard
 from agentsec.guards.rds_backup_retention_too_short import RdsBackupRetentionTooShortGuard
@@ -502,6 +506,7 @@ from agentsec.guards.ruby_tls_verify_disabled import RubyTlsVerifyDisabledGuard
 from agentsec.guards.ruby_unsafe_deserialization import RubyUnsafeDeserializationGuard
 from agentsec.guards.ruby_unsafe_reflection import RubyUnsafeReflectionGuard
 from agentsec.guards.ruby_weak_crypto import RubyWeakCryptoGuard
+from agentsec.guards.rust_tls_verify_disabled import RustTlsVerifyDisabledGuard
 from agentsec.guards.s3_bucket_canned_acl import S3BucketCannedAclGuard
 from agentsec.guards.s3_bucket_insecure_transport_allowed import (
     S3BucketInsecureTransportAllowedGuard,
@@ -674,6 +679,8 @@ ALL_GUARDS: list[Guard] = [
     RubyMassAssignmentGuard(),
     RubySqlInjectionGuard(),
     RubyTlsVerifyDisabledGuard(),
+    RailsProductionConfigUnsafeGuard(),
+    RustTlsVerifyDisabledGuard(),
     RubyUnsafeDeserializationGuard(),
     RubyUnsafeReflectionGuard(),
     OpenRedirectGuard(),
@@ -757,6 +764,7 @@ ALL_GUARDS: list[Guard] = [
     K8sSelinuxOptionsGuard(),
     K8sHostpathSensitivePathGuard(),
     K8sImageMutableTagGuard(),
+    K8sNetworkpolicyGapGuard(),
     K8sHostportGuard(),
     K8sRbacAnonymousBindingGuard(),
     K8sRbacClusterAdminBindingGuard(),
@@ -793,6 +801,7 @@ ALL_GUARDS: list[Guard] = [
     PolicyTruncationGuard(),
     McpTransportFlipGuard(),
     ClaudeRoutinesSecurityGuard(),
+    CodexProjectConfigUnsafeGuard(),
     AgentHeadlessTrustSurfaceGuard(),
     ApprovalParserShellDesyncGuard(),
     SkillUntrustedExecPathGuard(),
@@ -941,6 +950,7 @@ ALL_GUARDS: list[Guard] = [
     StaticfilesBroadMountGuard(),
     RefreshTokenPlaintextGuard(),
     SupabaseStoragePublicGuard(),
+    FirebaseSecurityRulesOpenGuard(),
     WebhookIdempotencyGuard(),
     SessionNoCsrfGuard(),
     SetupNetworkCallGuard(),

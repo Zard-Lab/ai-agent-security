@@ -387,3 +387,143 @@ def test_js_rule3_not_applicable_without_mcp_feature(tmp_path: Path) -> None:
     to assert, not `run()`'s own behavior on a profile it was never meant to receive."""
     guard = McpToolPathTraversalGuard()
     assert guard.applies(mkprofile(tmp_path, features={"javascript"})) is False
+
+
+# --- Rule 3, destructured tool-handler arguments (the official TS SDK idiom) -----------------
+
+_TS_HEAD = (
+    'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";\n'
+    'import fs from "fs";\nimport p from "path";\n'
+    'const server = new McpServer({ name: "fs", version: "1.0.0" });\n'
+    'const allowedDir = "/srv/data";\n'
+)
+_R3 = "mcp-tool-path-traversal/js-tool-argument-unvalidated"
+
+
+def _r3(tmp_path: Path, body: str, head: str = _TS_HEAD) -> list[Finding]:
+    (tmp_path / "index.ts").write_text(head + body, encoding="utf-8")
+    out = McpToolPathTraversalGuard().run(tmp_path, mkprofile(tmp_path, features={"mcp", "typescript"}))
+    return [f for f in out if f.rule == _R3]
+
+
+@pytest.mark.parametrize(("body", "line"), [
+    ('server.tool("read", { path: z.string() }, async ({ path }) => {\n'
+     '  return fs.readFileSync(path, "utf8");\n});\n', 7),
+    ('server.registerTool("read", { inputSchema: s }, async ({ path: target }) => {\n'
+     '  return await fs.promises.readFile(p.join("/srv", target), "utf8");\n});\n', 7),
+    ('server.tool("write", {}, async ({ file, content }) => {\n'
+     '  fs.writeFileSync(file, content);\n});\n', 7),
+    # CVE-2025-53110's check: a startsWith with no separator passes `/srv/data_evil/...`, so it
+    # is no longer read as containment.
+    ('server.tool("read", {}, async ({ path }) => {\n'
+     '  if (!path.startsWith(allowedDir)) throw new Error("no");\n'
+     '  return fs.readFileSync(path, "utf8");\n});\n', 8),
+])
+def test_js_rule3_fires_on_destructured_tool_arguments(tmp_path: Path, body: str, line: int) -> None:
+    out = _r3(tmp_path, body)
+    assert [f.location.rsplit(":", 1)[-1] for f in out] == [str(line)]
+
+
+def test_js_rule3_fires_on_a_bare_fs_promises_import(tmp_path: Path) -> None:
+    body = 'server.tool("r", {}, async ({ file }) => {\n  return await readFile(file, "utf8");\n});\n'
+    assert len(_r3(tmp_path, body, 'import { readFile } from "fs/promises";\n' + _TS_HEAD)) == 1
+
+
+@pytest.mark.parametrize("body", [
+    # FP-bait: separator-aware containment, path.relative, a tool argument that never reaches a
+    # sink, a static path, and a destructured function that is not a tool handler.
+    'server.tool("r", {}, async ({ path }) => {\n  const full = p.resolve(allowedDir, path);\n'
+    '  if (!full.startsWith(allowedDir + p.sep)) throw new Error("no");\n  return fs.readFileSync(full);\n});\n',
+    'server.tool("r", {}, async ({ path }) => {\n  const full = p.resolve(allowedDir, path);\n'
+    '  if (!full.startsWith(`${allowedDir}/`)) throw new Error("no");\n  return fs.readFileSync(full);\n});\n',
+    'server.tool("r", {}, async ({ path }) => {\n  const full = p.resolve(allowedDir, path);\n'
+    '  if (p.relative(allowedDir, full).startsWith("..")) throw new Error("no");\n  return fs.readFileSync(full);\n});\n',
+    'server.tool("info", {}, async ({ path }) => {\n  log(path);\n  return fs.readFileSync("/srv/data/x.txt");\n});\n',
+    'function load({ path }) {\n  return fs.readFileSync(path, "utf8");\n}\n',
+])
+def test_js_rule3_destructured_safe_shapes_are_silent(tmp_path: Path, body: str) -> None:
+    assert _r3(tmp_path, body) == []
+
+
+def test_js_rule3_bare_readfile_without_an_fs_import_is_not_a_sink(tmp_path: Path) -> None:
+    # `readFile` from somewhere else (a store, an SDK) is not Node's fs.
+    body = 'server.tool("r", {}, async ({ file }) => {\n  return await readFile(file);\n});\n'
+    assert _r3(tmp_path, body, 'import { readFile } from "./store";\n' + _TS_HEAD) == []
+
+
+# -- review round 1 ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("body", [
+    # the argument's name only inside a string, or as a member property: static reads
+    'server.tool("r", {}, async ({ path }) => {\n  return fs.readFileSync("/srv/path/x.txt");\n});\n',
+    'server.tool("r", {}, async ({ id }) => {\n  return fs.readFileSync(p.join("/srv", cfg.id + ".txt"));\n});\n',
+])
+def test_js_rule3_name_in_a_string_or_as_a_member_is_not_the_argument(tmp_path: Path, body: str) -> None:
+    assert _r3(tmp_path, body) == []
+
+
+def test_js_rule3_name_in_a_template_hole_is_the_argument(tmp_path: Path) -> None:
+    body = 'server.tool("r", {}, async ({ name }) => {\n  return fs.readFileSync(`/srv/${name}.txt`);\n});\n'
+    assert len(_r3(tmp_path, body)) == 1
+
+
+def _r3_checked(tmp_path: Path, check: str) -> list[Finding]:
+    # The tool argument reaches the sink through `path.resolve` into `full`, so the startsWith check
+    # alone decides: the same body with a bare `startsWith(allowedDir)` fires (the paired test below).
+    # `path` is imported under its own name here because the resolve is followed by that name.
+    body = (
+        'server.tool("r", {}, async ({ file }) => {\n  const full = path.resolve(allowedDir, file);\n'
+        f"  if (!full.startsWith({check})) throw new Error(\"no\");\n  return fs.readFileSync(full);\n}});\n"
+    )
+    return _r3(tmp_path, body, _TS_HEAD.replace('import p from "path"', 'import path from "path"'))
+
+
+@pytest.mark.parametrize("check", [
+    "this.root + path.sep", "cfg.root + path.sep", "path.resolve(allowedDir) + path.sep", "`${this.root}/`",
+    "allowedDir.concat(path.sep)", "allowedDir + path.posix.sep",
+])
+def test_js_rule3_member_or_call_root_with_a_separator_is_containment(tmp_path: Path, check: str) -> None:
+    assert _r3_checked(tmp_path, check) == []
+
+
+@pytest.mark.parametrize("check", [
+    # no separator (CVE-2025-53110), and a root joined to the tool argument itself, not a separator
+    "allowedDir", "allowedDir + file", "this.root + file",
+])
+def test_js_rule3_root_without_a_separator_is_not_containment(tmp_path: Path, check: str) -> None:
+    assert len(_r3_checked(tmp_path, check)) == 1
+
+
+def test_js_rule3_legacy_args_form_with_a_bare_startswith_still_fires(tmp_path: Path) -> None:
+    (tmp_path / "server.js").write_text(
+        "const fs = require('fs');\nconst path = require('path');\n\nfunction readFile(args, root) {\n"
+        "  if (!args.path.startsWith(root)) throw new Error('no');\n"
+        "  return fs.readFileSync(path.join(root, args.path));\n}\n",
+        encoding="utf-8",
+    )
+    out = McpToolPathTraversalGuard().run(tmp_path, _mcp_js_prof(tmp_path))
+    assert any(f.rule == _R3 for f in out)
+
+
+def test_js_rule3_containment_regex_stays_linear_on_a_long_member_chain() -> None:
+    from agentsec.guards.mcp_tool_path_traversal import _JS_SAFE_INDICATOR
+    from tests._timing import assert_growth
+
+    assert_growth(
+        lambda n: _JS_SAFE_INDICATOR.search("x.startsWith(" + "a." * n + "(" + "b" * n),
+        [20_000, 40_000, 80_000, 160_000],
+        expected="linear",
+    )
+
+
+def test_js_rule3_a_destructured_name_ends_at_the_next_registration(tmp_path: Path) -> None:
+    # the first tool's argument `path` is not the second tool's local constant of the same name
+    body = (
+        'server.tool("a", {}, async ({ path }) => {\n  return { content: [] };\n});\n'
+        'server.tool("b", {}, async ({ id }) => {\n  const path = "/srv/fixed.txt";\n'
+        '  return fs.readFileSync(path);\n});\n'
+    )
+    assert _r3(tmp_path, body) == []
+    # the same sink inside the first tool's own handler still fires
+    body = 'server.tool("a", {}, async ({ path }) => {\n  return fs.readFileSync(path);\n});\n'
+    assert len(_r3(tmp_path, body)) == 1

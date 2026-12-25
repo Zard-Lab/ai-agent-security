@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from agentsec.detect import detect
 from agentsec.guards.dependency_version_floor import (
     _DOCKER_TAG_EXACT,
@@ -1763,3 +1765,107 @@ def test_version_floor_flags_tauri_2_before_2_11_1_and_not_tauri_1(tmp_path: Pat
         assert bool(findings) is fires, version
         if fires:
             assert findings[0].severity == "medium" and "CVE-2026-42184" in findings[0].title
+
+
+# ── MCP server CVE floors from the mcp-cve-project corpus, each verified against its GHSA ──────────
+
+def _mcp_corpus_floors(eco: str) -> list[dict]:
+    import json
+
+    from agentsec.guards.dependency_version_floor import _FLOORS_PATH
+
+    floors = json.loads(_FLOORS_PATH.read_text(encoding="utf-8"))["floors"]
+    return [f for f in floors if f["ecosystem"] == eco and "GHSA-" in f.get("name", "")
+            and f.get("cve", "").startswith(("CVE-2025-", "CVE-2026-", "GHSA-"))]
+
+
+def _top_fix(floor: dict) -> str:
+    """The highest `fixed_in`, compared numerically (`"10.0"` sorts above `"9.0"`)."""
+    import re
+
+    return max(floor["fixed_in"], key=lambda v: [int(n) for n in re.findall(r"\d+", v)])
+
+
+def _inside(floor: dict) -> str:
+    """A version inside the advisory's affected range: its lower bound, else a 0.0.1 release."""
+    return floor.get("affected_from") or "0.0.1"
+
+
+def _below(floor: dict) -> str | None:
+    """A release just under `affected_from` (`3.0.5` -> `3.0.4`, `4.0.0` -> `3.999.999`, `2.0a1` ->
+    `1.999`), or None when the range has no lower bound. The probe versions above are derived from
+    the entry itself, so without this a wrong lower bound (flowise CVE-2025-59528) passes."""
+    import re
+
+    lower = floor.get("affected_from")
+    if not lower:
+        return None
+    nums = [int(n) for n in re.findall(r"\d+", re.split(r"[A-Za-z-]", lower, maxsplit=1)[0])]
+    last = max((i for i, n in enumerate(nums) if n > 0), default=None)
+    if last is None:
+        return None
+    return ".".join(str(n) for n in nums[:last] + [nums[last] - 1] + [999] * (len(nums) - last - 1))
+
+
+def test_every_ghsa_named_floor_is_in_the_mcp_corpus_tests() -> None:
+    # the cve-prefix filter once dropped the GHSA-keyed floors silently; pin that nothing falls out
+    import json
+
+    from agentsec.guards.dependency_version_floor import _FLOORS_PATH
+
+    floors = json.loads(_FLOORS_PATH.read_text(encoding="utf-8"))["floors"]
+    for eco in ("pip", "npm", "go"):
+        named = [f for f in floors if f["ecosystem"] == eco and "GHSA-" in f.get("name", "")]
+        assert named == _mcp_corpus_floors(eco), eco
+
+
+@pytest.mark.parametrize("floor", _mcp_corpus_floors("pip"), ids=lambda f: f"{f['package']}-{f['cve']}")
+def test_mcp_corpus_pip_floor_fires_inside_and_passes_at_the_fix(tmp_path: Path, floor: dict) -> None:
+    (tmp_path / "requirements.txt").write_text(f"{floor['package']}=={_inside(floor)}\n", encoding="utf-8")
+    hits = [f for f in DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path)) if floor["cve"] in f.title]
+    assert hits, floor
+    (tmp_path / "requirements.txt").write_text(f"{floor['package']}=={_top_fix(floor)}\n", encoding="utf-8")
+    assert not [f for f in DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path)) if floor["cve"] in f.title]
+    if (below := _below(floor)) is not None:
+        (tmp_path / "requirements.txt").write_text(f"{floor['package']}=={below}\n", encoding="utf-8")
+        assert not [f for f in DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path)) if floor["cve"] in f.title]
+
+
+@pytest.mark.parametrize("floor", _mcp_corpus_floors("npm"), ids=lambda f: f"{f['package']}-{f['cve']}")
+def test_mcp_corpus_npm_floor_fires_inside_and_passes_at_the_fix(tmp_path: Path, floor: dict) -> None:
+    import json
+
+    def pin(v: str) -> None:
+        (tmp_path / "package.json").write_text(json.dumps({"dependencies": {floor["package"]: v}}), encoding="utf-8")
+
+    pin(_inside(floor))
+    assert [f for f in DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path)) if floor["cve"] in f.title], floor
+    pin(_top_fix(floor))
+    assert not [f for f in DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path)) if floor["cve"] in f.title]
+    if (below := _below(floor)) is not None:
+        pin(below)
+        assert not [f for f in DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path)) if floor["cve"] in f.title]
+
+
+@pytest.mark.parametrize("floor", _mcp_corpus_floors("go"), ids=lambda f: f"{f['package']}-{f['cve']}")
+def test_mcp_corpus_go_floor_fires_inside_and_passes_at_the_fix(tmp_path: Path, floor: dict) -> None:
+    def pin(v: str) -> None:
+        (tmp_path / "go.sum").write_text(
+            f"{floor['package']} v{v} h1:abc=\n{floor['package']} v{v}/go.mod h1:def=\n", encoding="utf-8"
+        )
+
+    pin(_inside(floor))
+    assert [f for f in DependencyVersionFloorGuard().run(tmp_path, _goprof(tmp_path)) if floor["cve"] in f.title], floor
+    pin(_top_fix(floor))
+    assert not [f for f in DependencyVersionFloorGuard().run(tmp_path, _goprof(tmp_path)) if floor["cve"] in f.title]
+    if (below := _below(floor)) is not None:
+        pin(below)
+        assert not [f for f in DependencyVersionFloorGuard().run(tmp_path, _goprof(tmp_path)) if floor["cve"] in f.title]
+
+
+@pytest.mark.parametrize(("version", "fires"), [("2.2.0", False), ("3.0.0", False), ("3.0.5", True), ("3.0.6", False)])
+def test_flowise_cve_2025_59528_fires_only_on_the_affected_version(tmp_path: Path, version: str, fires: bool) -> None:
+    # the advisory's range is exactly `= 3.0.5` (GHSA-3gcm-f6qx-ff7p), so older pins are not affected
+    (tmp_path / "package.json").write_text(f'{{"dependencies": {{"flowise": "{version}"}}}}', encoding="utf-8")
+    titles = [f.title for f in DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))]
+    assert any("CVE-2025-59528" in t for t in titles) is fires

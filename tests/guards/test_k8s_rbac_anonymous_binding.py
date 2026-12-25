@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.k8s_rbac_anonymous_binding import K8sRbacAnonymousBindingGuard
+from agentsec.guards.k8s_rbac_wildcard_rule import K8sRbacWildcardRuleGuard
 from tests.guards._common import *  # noqa: F401,F403
 
 
@@ -164,3 +167,92 @@ def test_k8s_rbac_system_masters_pragma_opt_out(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert K8sRbacAnonymousBindingGuard().run(tmp_path, _k8s_prof(tmp_path)) == []
+
+
+# --- the two built-in bindings every cluster ships (krane's baseline exclusion) ----------------
+
+_PUBLIC_INFO_VIEWER = (
+    "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\n"
+    "metadata:\n  name: system:public-info-viewer\n"
+    "subjects:\n"
+    "- kind: Group\n  name: system:authenticated\n  apiGroup: rbac.authorization.k8s.io\n"
+    "- kind: Group\n  name: system:unauthenticated\n  apiGroup: rbac.authorization.k8s.io\n"
+    "roleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: system:public-info-viewer\n"
+)
+_BOOTSTRAP_CLUSTERINFO = (
+    "apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\n"
+    "metadata:\n  name: kubeadm:bootstrap-signer-clusterinfo\n  namespace: kube-public\n"
+    "subjects:\n- kind: User\n  name: system:anonymous\n  apiGroup: rbac.authorization.k8s.io\n"
+    "roleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: Role\n  name: kubeadm:bootstrap-signer-clusterinfo\n"
+)
+
+
+def _anon(tmp_path: Path, manifest: str) -> list[Finding]:
+    (tmp_path / "binding.yaml").write_text(manifest, encoding="utf-8")
+    out = K8sRbacAnonymousBindingGuard().run(tmp_path, _k8s_prof(tmp_path))
+    return [f for f in out if f.rule == "k8s-rbac-anonymous-binding/subject-is-system-anonymous"]
+
+
+@pytest.mark.parametrize("manifest", [
+    _PUBLIC_INFO_VIEWER,
+    _BOOTSTRAP_CLUSTERINFO,
+    _PUBLIC_INFO_VIEWER.replace(
+        "roleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: system:public-info-viewer\n",
+        "roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:public-info-viewer}\n",
+    ),
+    _BOOTSTRAP_CLUSTERINFO.replace("name: kubeadm:bootstrap-signer-clusterinfo\n", 'name: "kubeadm:bootstrap-signer-clusterinfo"\n'),
+])
+def test_built_in_anonymous_bindings_are_silent(tmp_path: Path, manifest: str) -> None:
+    assert _anon(tmp_path, manifest) == []
+
+
+@pytest.mark.parametrize("manifest", [
+    # The binding keeps the built-in's NAME but points at a powerful role: still fires.
+    _PUBLIC_INFO_VIEWER.replace("  name: system:public-info-viewer\n", "  name: cluster-admin\n").replace(
+        "metadata:\n  name: cluster-admin\n", "metadata:\n  name: system:public-info-viewer\n"
+    ),
+    # The right role name with the wrong kind: a Role called system:public-info-viewer is not the built-in.
+    _PUBLIC_INFO_VIEWER.replace("  kind: ClusterRole\n", "  kind: Role\n"),
+    _BOOTSTRAP_CLUSTERINFO.replace("  kind: Role\n  name: kubeadm", "  kind: ClusterRole\n  name: kubeadm"),
+    # A roleRef missing its name.
+    _BOOTSTRAP_CLUSTERINFO.replace("  name: kubeadm:bootstrap-signer-clusterinfo\n", "", 1).replace(
+        "  kind: Role\n  name: kubeadm:bootstrap-signer-clusterinfo\n", "  kind: Role\n"
+    ),
+])
+def test_lookalikes_of_the_built_in_bindings_still_fire(tmp_path: Path, manifest: str) -> None:
+    assert len(_anon(tmp_path, manifest)) == 1
+
+
+def test_built_in_role_does_not_hide_system_masters(tmp_path: Path) -> None:
+    manifest = _PUBLIC_INFO_VIEWER.replace("  name: system:authenticated\n", "  name: system:masters\n")
+    (tmp_path / "binding.yaml").write_text(manifest, encoding="utf-8")
+    rules = {f.rule for f in K8sRbacAnonymousBindingGuard().run(tmp_path, _k8s_prof(tmp_path))}
+    assert rules == {"k8s-rbac-anonymous-binding/subject-is-system-masters"}
+
+
+def test_the_kubeadm_role_binding_outside_kube_public_fires(tmp_path: Path) -> None:
+    # kubeadm creates that Role only in kube-public; the same names in `prod` are someone else's role
+    manifest = _BOOTSTRAP_CLUSTERINFO.replace("  namespace: kube-public\n", "  namespace: prod\n")
+    assert len(_anon(tmp_path, manifest)) == 1
+    no_ns = _BOOTSTRAP_CLUSTERINFO.replace("  namespace: kube-public\n", "")
+    assert len(_anon(tmp_path, no_ns)) == 1
+
+
+def test_a_subject_namespace_is_not_the_binding_namespace(tmp_path: Path) -> None:
+    manifest = _BOOTSTRAP_CLUSTERINFO.replace("  namespace: kube-public\n", "  namespace: prod\n").replace(
+        "subjects:\n", "subjects:\n- kind: ServiceAccount\n  name: x\n  namespace: kube-public\n"
+    )
+    assert len(_anon(tmp_path, manifest)) == 1
+
+
+def test_a_redefined_public_info_viewer_is_left_to_the_role_guards(tmp_path: Path) -> None:
+    # documented hand-off: the stock binding stays silent here, and the redefined ClusterRole's own
+    # wildcard rule is what reports it
+    role = (
+        "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\n"
+        "metadata:\n  name: system:public-info-viewer\n"
+        'rules:\n- apiGroups: ["*"]\n  resources: ["*"]\n  verbs: ["*"]\n'
+    )
+    assert _anon(tmp_path, _PUBLIC_INFO_VIEWER + "---\n" + role) == []
+    out = K8sRbacWildcardRuleGuard().run(tmp_path, _k8s_prof(tmp_path))
+    assert out, "the wildcard ClusterRole is reported by k8s-rbac-wildcard-rule"

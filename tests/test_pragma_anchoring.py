@@ -130,6 +130,7 @@ _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "js-system-prompt-injection", "jsx-href-scheme", "jwt-claims-validated", "jwt-key-source-allowlist",
     "k8s-allow-privilege-escalation", "k8s-automount-serviceaccount-token", "k8s-default-namespace",
     "k8s-docker-sock-mount", "k8s-host-namespace-sharing", "k8s-hostpath-writable-mount", "k8s-hostport", "k8s-selinux-options", "k8s-hostpath-sensitive-path", "k8s-image-mutable-tag",
+    "k8s-networkpolicy-gap",
     "k8s-ingress-no-tls", "k8s-ingress-wildcard-host",
     "k8s-privileged-capabilities", "k8s-privileged-container", "k8s-rbac-anonymous-binding",
     "k8s-rbac-cluster-admin-binding", "k8s-rbac-wildcard-rule", "k8s-readonly-root-filesystem",
@@ -845,6 +846,21 @@ def _hash_string(path: str, content: str, anchors: frozenset[int]) -> str | None
     return "\n".join(out) if placed else None
 
 
+def _toml_string_above(path: str, content: str, anchors: frozenset[int]) -> str | None:
+    """TOML fallback for `_hash_string`: TOML allows nothing but a comment after a value, so the
+    word appended above breaks the plant. Put the string in a key of its own on the line above
+    each anchor instead (a unique key per anchor, so two anchors in one table stay valid TOML)."""
+    if not path.endswith(".toml") or not anchors:
+        return None
+    out = content.split("\n")
+    for i in sorted(anchors, reverse=True):
+        if 0 < i <= len(out) and out[i - 1].strip() and not out[i - 1].lstrip().startswith(("#", "[")):
+            indent = out[i - 1][: len(out[i - 1]) - len(out[i - 1].lstrip())]
+            out.insert(i - 1, f'{indent}agentsec_probe_{i} = "{_SLOT}"')
+    joined = "\n".join(out)
+    return joined if joined != content else None
+
+
 def _trailing_hash_comment(content: str, anchors: frozenset[int]) -> str | None:
     out = content.split("\n")
     placed = False
@@ -874,7 +890,7 @@ _ANCHOR_STRING: dict[str, tuple[_Placement, ...]] = {
         functools.partial(_sql_string, above=False, inline=True),
     ),
     "yaml": (_yaml_string,),
-    "hash": (_hash_string,),
+    "hash": (_hash_string, _toml_string_above),
 }
 _ANCHOR_COMMENT: dict[str, tuple[_Placement, ...]] = {
     "py": (_py_comment,), "sql": (_sql_comment,), "yaml": (_yaml_comment,), "hash": (_hash_comment,),

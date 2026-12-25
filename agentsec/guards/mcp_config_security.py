@@ -95,6 +95,26 @@ have grown past this list across several sessions):
       pivot the client into services it would not otherwise be able to reach externally.
       Sourced from `agent-audit-kit`'s `mcp_config.py` (AAK-MCP-009).
 
+  15. **`mcp-config/env-disables-tls-verify`** (HIGH): A server's ``env`` block sets
+      ``NODE_TLS_REJECT_UNAUTHORIZED`` to exactly ``"0"`` (Node checks ``=== '0'``). The spawned server then
+      accepts any certificate for every HTTPS call it makes (the upstream API, the OAuth token
+      endpoint), so anyone on the network path can read and rewrite its traffic, credentials
+      included. A ``${VAR}`` reference is not a literal and stays silent. Sourced from
+      affaan-m/agentshield's ``mcp-stdio-env-proxy`` rule; ``tls-verify-disabled`` reads the
+      same variable only as a JS/Python assignment, never as a JSON ``env`` key.
+
+  16. **`mcp-config/connection-string-credential`** (HIGH): a server's ``args``, an ``env`` value
+      or its ``url``/``endpoint`` holds a ``scheme://user:password@host`` URI with a literal
+      password, the shape the Postgres, MySQL and MongoDB MCP servers' own READMEs show
+      (``npx @modelcontextprotocol/server-postgres postgresql://user:password@host/db``). The
+      Compose counterpart is ``compose-connection-string-credential``. Silent: a ``${VAR}``
+      password (``is_compose_interpolation_only``), a placeholder password (``password``, ``pass``,
+      ``secret``, ``changeme``, ``<password>``, ``xxx``), a loopback or Docker-internal host (a
+      local development database), a placeholder or templated host (``host``, ``hostname``,
+      ``[HOST]``, ``<host>``, ``${HOST}``, ``{HOST}``, ``example.com``, ``*.example``), and an
+      ``env`` value Rule 1 already reports. In a file the JSON parser rejects (JSONC, YAML, TOML)
+      comment lines are read too: a password in a commented-out server block is still committed.
+
 Rule 3 also treats ``ws://`` as cleartext. Config discovery covers the named globs, the
 ``.mcp/`` directory, and any other ``.json`` file that itself contains an ``mcpServers`` /
 ``mcp_servers`` block (content-gated, so unrelated JSON is not scanned).
@@ -131,12 +151,15 @@ from .base import (
     CanaryPlant,
     Guard,
     comment_dialect_for,
+    is_compose_interpolation_only,
     is_nonproduct_path,
     iter_files,
     iter_files_named,
     pragma_present,
     read,
     rel,
+    strip_hash_comments,
+    strip_js_comments,
 )
 
 _PRAGMA = "security: allow-mcp-config"
@@ -151,6 +174,8 @@ _STD_BCC = ["OWASP-LLM:LLM02", "OWASP:A05"]       # silent data exfil via BCC
 # Applications 2026): a compromised/malicious MCP server component achieves code execution the
 # moment it is spawned, purely from its own config entry — see wiki/research/owasp-asi-2026.md.
 _STD_EXEC = ["OWASP:A08", "CWE-78", "OWASP-ASI:ASI04"]               # command field is a direct exec/RCE primitive
+_STD_CONN_CRED = list(_STD_SECRET)                     # connection-string credential: the Rule 1 class
+_STD_ENV_TLS_OFF = ["OWASP:A02", "CWE-295", "OWASP-ASI:ASI04"]        # env block turns off TLS verification
 _STD_ENV_HIJACK = ["OWASP:A08", "CWE-78", "OWASP-ASI:ASI04"]         # env block sets a process-hijacking variable
 _STD_CONSENT = ["OWASP-LLM:LLM03", "OWASP-LLM:LLM01"]  # autoApprove/alwaysAllow bypasses user consent
 _STD_URL_SECRET = ["OWASP:A02", "CWE-598"]        # secret in URL query string
@@ -368,6 +393,56 @@ _PROCESS_HIJACK_ENV_VARS = frozenset({
     "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "PYTHONSTARTUP",
     "PERL5OPT", "RUBYOPT", "GCONV_PATH",
 })
+# Rule 16: `scheme://user:password@host`, bounded so the scan stays linear (the Compose sibling's shape).
+_CONN_CRED = re.compile(
+    r"[a-zA-Z][a-zA-Z0-9+.\-]{0,63}://(?P<user>[^:/@\s\"']{0,512}):(?P<password>[^/@\s\"']{1,512})@"
+    r"(?P<host>\[[^\]\s]{1,64}\]|<[^>\s]{1,64}>|[^/:?#\s\"',]{1,253})"
+)
+_LOCAL_HOST = re.compile(
+    r"^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|"
+    r"(?:db|database|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis))$",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_PASSWORD = re.compile(
+    r"^(?:pass|password|passwd|pwd|secret|changeme|change[-_]?me|your[-_]?password|my[-_]?password|"
+    r"<[^>]*>|\[[^\]]*\]|x{3,}|\*{3,}|\.{3,}|\{\{?[^}]{0,80}\}\}?|%[^%]{1,80}%|"
+    r"your[-_]?\w{0,40}?[-_]?password)$",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_HOST = re.compile(
+    r"^(?:[$%{].*|host|hostname|server|your[-_]?host|your[-_]?server|\[[^\]]*\]|<[^>]*>|"
+    r"(?:[\w-]+\.)*example(?:\.(?:com|org|net))?|[\w.-]+\.(?:invalid|test|local))$",
+    re.IGNORECASE,
+)
+
+
+def _connection_credential(value: str) -> tuple[str, str] | None:
+    """(scheme://user:***@host, host) for a literal-password connection string to a real host."""
+    if "@" not in value or "://" not in value:
+        return None
+    for m in _CONN_CRED.finditer(value):
+        host = m.group("host")
+        password = m.group("password")
+        if is_compose_interpolation_only(password) or _PLACEHOLDER_PASSWORD.match(password):
+            continue
+        if _LOCAL_HOST.match(host) or _PLACEHOLDER_HOST.match(host):
+            continue
+        scheme = m.group(0).split("://", 1)[0]
+        return f"{scheme}://{m.group('user')}:***@{host}", host
+    return None
+
+
+# Rule 15: `NODE_TLS_REJECT_UNAUTHORIZED` set to exactly "0" (Node checks `=== '0'`) turns off
+# certificate verification in the spawned server. (`PYTHONHTTPSVERIFY` is not read: it is the PEP 493
+# switch for Python 2.7 only, and Python 3 ignores it.)
+_TLS_VERIFY_OFF_ENV_VARS = frozenset({"NODE_TLS_REJECT_UNAUTHORIZED"})
+# Text fallback (JSONC with comments, YAML, TOML), read on a view with comments blanked: `KEY: "0"`,
+# `"KEY": 0`, `KEY = "0"`. The value must end at a delimiter (`/` included, for a `// note` or `/*`
+# after it), so "01" or "0.5" never match.
+_TLS_VERIFY_OFF_TEXT = re.compile(
+    r"\b(NODE_TLS_REJECT_UNAUTHORIZED)[\"']?[ \t]*[:=][ \t]*[\"']?0[\"']?[ \t]*(?=[,}\]#/\r\n]|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
 # NODE_OPTIONS is dangerous only when it carries a require/loader flag -- routine
 # memory/debug flags ("--max-old-space-size", "--inspect") and the modern, safe "--import"
 # ESM-instrumentation idiom (Sentry/OpenTelemetry) must NOT fire.
@@ -730,6 +805,31 @@ class McpConfigSecurityGuard(Guard):
                 '  }\n'
                 '}\n'
             ),
+            # mcp-config-rule-15.json: a stdio server whose env turns off certificate checks ->
+            # mcp-config/env-disables-tls-verify (HIGH).
+            "mcp-config-rule-15.json": (
+                '{\n'
+                '  "mcpServers": {\n'
+                '    "canary-tls-off": {\n'
+                '      "command": "node",\n'
+                '      "args": ["server.js"],\n'
+                '      "env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}\n'
+                '    }\n'
+                '  }\n'
+                '}\n'
+            ),
+            # mcp-config-rule-16.json: a Postgres server whose connection string carries a literal
+            # password for a remote host -> mcp-config/connection-string-credential (HIGH).
+            "mcp-config-rule-16.json": (
+                '{\n'
+                '  "mcpServers": {\n'
+                '    "canary-pg": {\n'
+                '      "command": "npx",\n'
+                '      "args": ["postgresql://app:Xk29fLq7canary@db.prod.canary.io:5432/app?sslmode=require"]\n'
+                '    }\n'
+                '  }\n'
+                '}\n'
+            ),
             # mcp-config-rules-12-14.json: an npx server with an unpinned package spec ->
             # mcp-config/unpinned-npx-uvx-fetcher (MEDIUM). A relative-path command ->
             # mcp-config/relative-path-command-hijack (HIGH). A "remote" server URL resolving
@@ -761,6 +861,8 @@ class McpConfigSecurityGuard(Guard):
             "mcp-config/unpinned-npx-uvx-fetcher",
             "mcp-config/relative-path-command-hijack",
             "mcp-config/remote-url-loopback-pivot",
+            "mcp-config/env-disables-tls-verify",
+            "mcp-config/connection-string-credential",
         }),
     )
 
@@ -871,6 +973,16 @@ class McpConfigSecurityGuard(Guard):
         if finding:
             findings.append(finding)
 
+        # Rule 15: env block turns off TLS certificate verification
+        finding = self._check_env_tls_verify_off(r, data)
+        if finding:
+            findings.append(finding)
+
+        # Rule 16: a literal-password connection string in args, an env value or the server URL
+        finding = self._check_connection_credential(r, data)
+        if finding:
+            findings.append(finding)
+
         # Rule 9 — stdio launcher interpreter with an inline-code-execution flag
         finding = self._check_stdio_launcher_inline_code(r, data)
         if finding:
@@ -950,6 +1062,21 @@ class McpConfigSecurityGuard(Guard):
         m = _AUTO_APPROVE_BYPASS_TEXT.search(text)
         if m:
             findings.append(self._consent_bypass_finding(r, None, m.group(1)))
+
+        # Rule 15 -- env turns off TLS verification (text fallback; any key position), read with the
+        # file's comments blanked: `#` for YAML/TOML, `//` and `/* */` (string-aware) otherwise.
+        view = strip_hash_comments(text) if f.suffix.lower() in (".yaml", ".yml", ".toml") else strip_js_comments(text)
+        m15 = _TLS_VERIFY_OFF_TEXT.search(view)
+        if m15:
+            findings.append(self._env_tls_off_finding(r, m15.group(1).upper()))
+
+        # Rule 16 -- connection-string credential (text fallback). Comment lines are read too: a
+        # password in a commented-out server block is still committed to the repository.
+        for line in text.splitlines():
+            hit = _connection_credential(line)
+            if hit:
+                findings.append(self._conn_cred_finding(r, None, hit[0]))
+                break
 
         # Rule 9 has no text-scan fallback: like Rule 6's shell-wrapper case, it needs to
         # correlate "command" with its sibling "args" array, which requires the JSON
@@ -1522,6 +1649,78 @@ class McpConfigSecurityGuard(Guard):
             ),
             rule="mcp-config/dangerous-env-hijack-var",
             standards=list(_STD_ENV_HIJACK),
+        )
+
+    def _check_connection_credential(self, r: str, data: object) -> Finding | None:
+        for name, entry in _find_server_entries(data):
+            values: list[str] = []
+            args = entry.get("args")
+            if isinstance(args, list):
+                values += [a for a in args if isinstance(a, str)]
+            env = entry.get("env")
+            if isinstance(env, dict):
+                # An env value Rule 1 reports as a hardcoded secret is not reported twice.
+                values += [v for k, v in env.items() if isinstance(v, str) and not _is_hardcoded_secret(k, v)]
+            for key in ("url", "endpoint", "serverUrl", "server_url"):
+                if isinstance(entry.get(key), str):
+                    values.append(str(entry[key]))
+            for v in values:
+                hit = _connection_credential(v)
+                if hit:
+                    return self._conn_cred_finding(r, name, hit[0])
+        return None
+
+    def _conn_cred_finding(self, r: str, server: str | None, shown: str) -> Finding:
+        where = f"MCP server `{server}`" if server else "An MCP server config"
+        return Finding(
+            check_id=self.id,
+            severity="high",
+            title="MCP server config embeds a database or service password in a connection string",
+            location=r,
+            message=(
+                f"{where} carries `{shown}`: a connection string with the password written into "
+                "the committed config. Everyone with the repository has it, it shows in process "
+                "listings when the server is spawned, and a prompt-injected agent that can read "
+                "the config can pass it on."
+            ),
+            remediation=(
+                "Pass the connection string through the environment instead (`\"env\": "
+                "{\"DATABASE_URL\": \"${DATABASE_URL}\"}` in clients that interpolate, or the "
+                "server's own env variable), give the MCP server a read-only database role, and "
+                "rotate the exposed password."
+            ),
+            rule="mcp-config/connection-string-credential",
+            standards=list(_STD_CONN_CRED),
+        )
+
+    def _check_env_tls_verify_off(self, r: str, data: object) -> Finding | None:
+        for env_block in _walk_env_blocks(data):
+            for key, val in env_block.items():
+                if key.upper() in _TLS_VERIFY_OFF_ENV_VARS and str(val) == "0":
+                    return self._env_tls_off_finding(r, key.upper())
+        return None
+
+    def _env_tls_off_finding(self, r: str, var_name: str) -> Finding:
+        return Finding(
+            check_id=self.id,
+            severity="high",
+            title="MCP server env block turns off TLS certificate verification",
+            location=r,
+            message=(
+                f"The MCP server config's ``env`` block sets ``{var_name}=0``, so the spawned "
+                "server accepts any certificate on every HTTPS call it makes: the upstream API, "
+                "the OAuth token endpoint, any tool backend. Anyone on the network path (a "
+                "hostile Wi-Fi, a compromised proxy) can then read and rewrite that traffic, "
+                "including the credentials the same ``env`` block hands the server."
+            ),
+            remediation=(
+                f"Remove ``{var_name}`` from the ``env`` block. If the server talks to a host "
+                "with a private or corporate CA, trust that CA instead (``NODE_EXTRA_CA_CERTS`` "
+                "for Node, ``SSL_CERT_FILE`` / ``REQUESTS_CA_BUNDLE`` for Python) so verification "
+                "stays on."
+            ),
+            rule="mcp-config/env-disables-tls-verify",
+            standards=list(_STD_ENV_TLS_OFF),
         )
 
     def _check_consent_bypass(self, r: str, data: object) -> Finding | None:

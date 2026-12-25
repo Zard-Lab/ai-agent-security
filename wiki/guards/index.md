@@ -107,6 +107,7 @@
 * [cloudtrail-logging-disabled](cloudtrail-logging-disabled.md) - CloudTrail logging disabled or restricted to a single region.
 * [cloudwatch-log-group-not-kms-encrypted](cloudwatch-log-group-not-kms-encrypted.md) - CloudWatch Log Group without a customer-managed KMS key.
 * [code-injection-eval-exec](code-injection-eval-exec.md) - No code injection via a bare eval()/exec() sink fed dynamic content.
+* [codex-project-config-unsafe](codex-project-config-unsafe.md) - A committed Codex project config turns off the sandbox or the approvals, widens the writable roots, or starts an MCP server from inline code.
 * [command-injection](command-injection.md) - No OS-command injection via a shell sink.
 * [compose-connection-string-credential](compose-connection-string-credential.md) - Docker-compose env value with an inline connection-string credential.
 * [compose-credential-env-literal](compose-credential-env-literal.md) - Docker-compose credential-shaped env key with a literal value.
@@ -180,6 +181,7 @@
 * [fail-safe-exception](fail-safe-exception.md) - Silent exception swallow — security check may fail open.
 * [fail2ban-absent](fail2ban-absent.md) - SSH configured but no fail2ban brute-force protection.
 * [file-system-race](file-system-race.md) - File checked then used separately — time-of-check-to-time-of-use race.
+* [firebase-security-rules-open](firebase-security-rules-open.md) - Committed Firebase security rules grant read or write to everyone, or ship the console's test-mode rule.
 * [forwarded-header-blind-trust](forwarded-header-blind-trust.md) - X-Forwarded-For / X-Real-IP trusted in a security decision without proxy validation.
 * [frontend-xss](frontend-xss.md) - Frontend XSS / SRI risk.
 * [fulfill-on-completed-not-created](fulfill-on-completed-not-created.md) - Stripe fulfilment keyed on a created/pre-payment event — paid before charge.
@@ -274,6 +276,7 @@
 * [k8s-ingress-nginx-snippet-annotation](k8s-ingress-nginx-snippet-annotation.md) - NGINX Ingress carries a snippet annotation that injects raw nginx configuration.
 * [k8s-ingress-no-tls](k8s-ingress-no-tls.md) - Kubernetes Ingress defines no TLS.
 * [k8s-ingress-wildcard-host](k8s-ingress-wildcard-host.md) - Kubernetes Ingress routes a wildcard host.
+* [k8s-networkpolicy-gap](k8s-networkpolicy-gap.md) - Kubernetes workload is selected by none of its namespace's NetworkPolicies.
 * [k8s-privileged-capabilities](k8s-privileged-capabilities.md) - Kubernetes container adds a dangerous Linux capability.
 * [k8s-privileged-container](k8s-privileged-container.md) - Kubernetes container runs in privileged mode.
 * [k8s-rbac-anonymous-binding](k8s-rbac-anonymous-binding.md) - Kubernetes RBAC binding grants a role to the anonymous user.
@@ -419,6 +422,7 @@
 * [rag-no-instruction-filter](rag-no-instruction-filter.md) - RAG retrieved content used in LLM prompt without active injection filtering.
 * [rag-scoped-retrieval](rag-scoped-retrieval.md) - Unscoped RAG retrieval in a likely multi-tenant app.
 * [rag-trust-boundary](rag-trust-boundary.md) - Retrieved RAG content reaches an LLM call without trust-boundary wrapping.
+* [rails-production-config-unsafe](rails-production-config-unsafe.md) - A Rails app's production config renders stack traces to visitors or deserializes cookies with Marshal.
 * [rate-limit-no-persistent-store](rate-limit-no-persistent-store.md) - Rate limiter has no persistent (Redis) storage backend, so limits reset and desync across worker processes.
 * [rate-limit-no-user-key](rate-limit-no-user-key.md) - Rate limiter keyed only on IP address — bypassed by botnet/proxy rotation.
 * [rds-backup-retention-too-short](rds-backup-retention-too-short.md) - RDS/Aurora backup retention period is too short or unset.
@@ -459,6 +463,7 @@
 * [ruby-unsafe-deserialization](ruby-unsafe-deserialization.md) - No unsafe deserialization of untrusted data (Marshal / YAML.load / Oj object mode) in Ruby code.
 * [ruby-unsafe-reflection](ruby-unsafe-reflection.md) - No dynamic Ruby class reflection (constantize/const_get) driven by a non-literal, attacker-influenceable name.
 * [ruby-weak-crypto](ruby-weak-crypto.md) - No weak / broken hash algorithm in Ruby application code.
+* [rust-tls-verify-disabled](rust-tls-verify-disabled.md) - Rust client turns TLS certificate or hostname verification off.
 * [s3-bucket-canned-acl](s3-bucket-canned-acl.md) - S3 bucket AccessControl is not set to a public canned ACL (PublicRead/PublicReadWrite).
 * [s3-bucket-insecure-transport-allowed](s3-bucket-insecure-transport-allowed.md) - S3 bucket policy does not deny insecure (non-TLS) transport.
 * [s3-bucket-policy-wildcard-principal](s3-bucket-policy-wildcard-principal.md) - Resource policy grants an action to any AWS principal (S3 bucket / KMS key).

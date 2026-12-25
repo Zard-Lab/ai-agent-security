@@ -1479,3 +1479,185 @@ def test_gitignored_dot_mcp_config_is_still_scanned(tmp_path: Path) -> None:
     _plant(tmp_path, ".mcp/.gitignore", "local.json\n")
     _plant(tmp_path, ".mcp/local.json", _ENV_SECRET_CFG)
     assert _env_secret_paths(tmp_path) == {".mcp/local.json"}
+
+
+# -- Rule 15: env-disables-tls-verify ---------------------------------------------
+
+_TLS_RULE = "mcp-config/env-disables-tls-verify"
+
+
+def _env_run(tmp_path: Path, env: dict[str, object], name: str = "mcp.json") -> list[Finding]:
+    cfg = {"mcpServers": {"api": {"command": "node", "args": ["server.js"], "env": env}}}
+    p = tmp_path / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cfg), encoding="utf-8")
+    return McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path))
+
+
+@pytest.mark.parametrize("env", [
+    {"NODE_TLS_REJECT_UNAUTHORIZED": "0"},
+    {"NODE_TLS_REJECT_UNAUTHORIZED": 0},
+    {"node_tls_reject_unauthorized": "0"},
+])
+def test_env_tls_verify_off_fires(tmp_path: Path, env: dict[str, object]) -> None:
+    hits = [f for f in _env_run(tmp_path, env) if f.rule == _TLS_RULE]
+    assert len(hits) == 1 and hits[0].severity == "high"
+
+
+def test_env_tls_verify_off_fires_in_a_dot_mcp_json(tmp_path: Path) -> None:
+    hits = [f for f in _env_run(tmp_path, {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}, ".mcp.json")
+            if f.rule == _TLS_RULE]
+    assert [f.location for f in hits] == [".mcp.json"]
+
+
+@pytest.mark.parametrize("env", [
+    # FP-bait: verification on, a host-resolved reference, and the safe way to trust a private CA.
+    {"NODE_TLS_REJECT_UNAUTHORIZED": "1"},
+    {"NODE_TLS_REJECT_UNAUTHORIZED": "${NODE_TLS_REJECT_UNAUTHORIZED}"},
+    {"NODE_TLS_REJECT_UNAUTHORIZED": "${NODE_TLS_REJECT_UNAUTHORIZED:-}"},
+    {"NODE_EXTRA_CA_CERTS": "/etc/ssl/corp-ca.pem"},
+    {"PYTHONHTTPSVERIFY": "1"},
+    {"SOME_OTHER_FLAG": "0"},
+    {"NODE_TLS_REJECT_UNAUTHORIZED": " 0 "},   # Node checks === '0': padding leaves verification on
+    {"PYTHONHTTPSVERIFY": "0"},                # PEP 493, Python 2.7 only: Python 3 ignores it
+])
+def test_env_tls_verify_on_or_unset_is_silent(tmp_path: Path, env: dict[str, object]) -> None:
+    assert not [f for f in _env_run(tmp_path, env) if f.rule == _TLS_RULE]
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    # JSONC with a comment (VS Code mcp.json allows them), YAML and TOML go to the text scan.
+    ("mcp.json", '// a note\n{"mcpServers": {"api": {"command": "node", "env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}}}}\n'),
+    ("mcp_config.yaml", 'mcpServers:\n  api:\n    command: node\n    env:\n      NODE_TLS_REJECT_UNAUTHORIZED: "0"\n'),
+    ("mcp_config.yaml", 'mcpServers:\n  api:\n    env:\n      NODE_TLS_REJECT_UNAUTHORIZED: 0  # dev only\n'),
+    ("mcp.json", '// x\n{"mcpServers": {"api": {"env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0" // self-signed dev\n}}}}\n'),
+    ("mcp.json", '// x\n{"mcpServers": {"api": {"env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0" /* dev */}}}}\n'),
+])
+def test_env_tls_verify_off_fires_in_the_text_scan(tmp_path: Path, name: str, text: str) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    findings = McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path))
+    assert [f.rule for f in findings if f.rule == _TLS_RULE] == [_TLS_RULE]
+
+
+@pytest.mark.parametrize("text", [
+    # FP-bait for the text scan: a commented-out line, a longer value, a reference.
+    'mcpServers:\n  api:\n    env:\n      # NODE_TLS_REJECT_UNAUTHORIZED: "0"\n      X: "1"\n',
+    'mcpServers:\n  api:\n    env:\n      NODE_TLS_REJECT_UNAUTHORIZED: "01"\n',
+    'mcpServers:\n  api:\n    env:\n      NODE_TLS_REJECT_UNAUTHORIZED: "${TLS_FLAG}"\n',
+])
+def test_env_tls_verify_text_scan_fp_bait_is_silent(tmp_path: Path, text: str) -> None:
+    (tmp_path / "mcp_config.yaml").write_text(text, encoding="utf-8")
+    findings = McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path))
+    assert not [f for f in findings if f.rule == _TLS_RULE]
+
+
+def test_env_tls_verify_off_honours_the_file_pragma(tmp_path: Path) -> None:
+    # The same file without the pragma fires (test_env_tls_verify_off_fires_in_the_text_scan).
+    (tmp_path / "mcp.json").write_text(
+        '// security: allow-mcp-config (local dev proxy with a self-signed cert)\n'
+        '{"mcpServers": {"api": {"command": "node", "env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}}}}\n',
+        encoding="utf-8",
+    )
+    findings = McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path))
+    assert not [f for f in findings if f.rule == _TLS_RULE]
+
+
+# -- Rule 16: connection-string-credential --------------------------------------------
+
+_CONN_RULE = "mcp-config/connection-string-credential"
+
+
+def _conn_run(tmp_path: Path, server: dict[str, object], name: str = "mcp.json") -> list[Finding]:
+    p = tmp_path / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"mcpServers": {"db": server}}), encoding="utf-8")
+    return [f for f in McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path)) if f.rule == _CONN_RULE]
+
+
+@pytest.mark.parametrize("server", [
+    {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://app:Xk29fLq7@db.prod.acme.io:5432/app"]},
+    {"command": "npx", "args": ["mysql-mcp", "--mysql", "mysql://root:s7AqP0x@193.112.251.5:3306/shop"]},
+    {"command": "uvx", "args": ["mongo-mcp"], "env": {"MONGO_URI": "mongodb+srv://dev:Q1w2e3r4t5@prod.lfg6k.mongodb.net/app"}},
+    {"url": "https://ops:tok3n-9f8e@mcp.internal.acme.io/sse"},
+    {"command": "npx", "args": ["redis-mcp", "rediss://default:Zz9Yy8Xx@10.20.0.7:6380"]},
+])
+def test_connection_string_credential_fires(tmp_path: Path, server: dict[str, object]) -> None:
+    out = _conn_run(tmp_path, server)
+    assert len(out) == 1 and out[0].severity == "high"
+    assert "***@" in out[0].message and "Xk29fLq7" not in out[0].message  # the password is never echoed
+
+
+@pytest.mark.parametrize("server", [
+    # FP-bait: references, placeholders, local and templated hosts.
+    {"command": "npx", "args": ["server-postgres", "postgresql://app:${PGPASSWORD}@db.prod.acme.io/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://user:password@prod.acme.io/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://user:<password>@prod.acme.io/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://postgres:Xk29fLq7@localhost:5432/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://postgres:Xk29fLq7@127.0.0.1/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://postgres:Xk29fLq7@host.docker.internal/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://u:Xk29fLq7@db.example.com/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://u:Xk29fLq7@hostname/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://${PGUSER:-app}:${PGPASS:-app}@${PGHOST:-localhost}/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://{USER}:{PASSWORD}@{HOST}/app"]},
+    {"command": "npx", "args": ["server-postgres", "postgresql://readonly@db.prod.acme.io/app"]},
+    {"command": "npx", "args": ["-y", "@scope/pkg@1.2.3"]},
+])
+def test_connection_string_without_a_literal_remote_password_is_silent(tmp_path: Path, server: dict[str, object]) -> None:
+    assert _conn_run(tmp_path, server) == []
+
+
+@pytest.mark.parametrize("key", ["DB_PASSWORD", "DATABASE_URL", "API_KEY"])
+def test_an_env_credential_is_reported_once_by_rule_1_or_rule_16(tmp_path: Path, key: str) -> None:
+    server = {"command": "npx", "env": {key: "postgresql://a:Xk29fLq7@db.prod.acme.io/x"}}
+    p = tmp_path / "mcp.json"
+    p.write_text(json.dumps({"mcpServers": {"db": server}}), encoding="utf-8")
+    rules = [f.rule for f in McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path))]
+    both = [r for r in rules if r in ("mcp-config/hardcoded-secret-in-env", _CONN_RULE)]
+    assert len(both) == 1
+
+
+def test_connection_string_in_a_commented_out_jsonc_block_still_fires(tmp_path: Path) -> None:
+    # A password in a commented-out server is still committed (VS Code / Cursor mcp.json is JSONC).
+    text = (
+        '{\n  "mcpServers": {\n    // "old": {\n    //   "args": ["mysql://shop:s7AqP0x@193.112.251.5:3306/shop"]\n'
+        '    // },\n    "fs": {"command": "npx", "args": ["-y", "server-filesystem@1.0.0", "/data"]}\n  }\n}\n'
+    )
+    (tmp_path / ".cursor").mkdir()
+    (tmp_path / ".cursor" / "mcp.json").write_text(text, encoding="utf-8")
+    out = [f for f in McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path)) if f.rule == _CONN_RULE]
+    assert len(out) == 1
+
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    # FP-bait for the comment-blanked text view: a block comment body, a trailing YAML comment, YAML prose
+    ("mcp.json", '{\n  /* to debug:\n     "NODE_TLS_REJECT_UNAUTHORIZED": "0"\n  */\n  "mcpServers": {}\n}\n'),
+    ("mcp_config.yaml", 'mcpServers:\n  api:\n    env:\n      X: "1" # NODE_TLS_REJECT_UNAUTHORIZED: 0\n'),
+    ("mcp_config.yaml", 'mcpServers:\n  api:\n    note: see # NODE_TLS_REJECT_UNAUTHORIZED: 0 for dev\n'),
+])
+def test_env_tls_verify_named_only_in_a_comment_is_silent(tmp_path: Path, name: str, text: str) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    findings = McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path))
+    assert not [f for f in findings if f.rule == _TLS_RULE]
+
+
+@pytest.mark.parametrize(("key", "password", "rule"), [
+    # a long opaque password in a secret-named key is Rule 1's, so Rule 16 stays out of it
+    ("API_KEY", "Zq8wLx2Vn5Rt7Yb3Hk9Mp4Ds", "mcp-config/hardcoded-secret-in-env"),
+    ("DB_PASSWORD", "Zq8wLx2Vn5Rt7Yb3Hk9Mp4Ds", "mcp-config/hardcoded-secret-in-env"),
+    # a short one is not Rule 1's opaque-value shape, so Rule 16 reports it
+    ("DATABASE_URL", "Xk29fLq7", _CONN_RULE),
+])
+def test_the_rule_1_and_rule_16_dedupe_names_the_surviving_rule(
+    tmp_path: Path, key: str, password: str, rule: str
+) -> None:
+    server = {"command": "npx", "env": {key: f"postgresql://a:{password}@db.prod.acme.io/x"}}
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {"db": server}}), encoding="utf-8")
+    rules = [f.rule for f in McpConfigSecurityGuard().run(tmp_path, _mcp_prof(tmp_path))]
+    both = [r for r in rules if r in ("mcp-config/hardcoded-secret-in-env", _CONN_RULE)]
+    assert both == [rule]
+
+
+@pytest.mark.parametrize("password", ["{pw}", "{{pw}}", "%PGPASS%", "YOUR_DB_PASSWORD", "your-password"])
+def test_a_templated_or_placeholder_password_is_silent(tmp_path: Path, password: str) -> None:
+    assert _conn_run(tmp_path, {"command": "npx", "args": [f"postgresql://u:{password}@db.prod.acme.io/app"]}) == []
