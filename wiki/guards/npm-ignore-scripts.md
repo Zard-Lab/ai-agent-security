@@ -39,13 +39,20 @@ environment-variable form" below) — i.e. NONE of `.npmrc`, `.env`/`.env.*`, or
 any Compose file shows the setting enabled.
 
 It also scans CI workflow files for `npm install` or `npm ci` invocations that do not block
-lifecycle scripts: either no `--ignore-scripts` flag at all, or a flag that turns scripts on
-(see "The flag's value" below). It works in two steps. First it captures each command's
+lifecycle scripts. Every spelling npm accepts for an installing command counts, from
+`npm <cmd> --help` on npm 10.9.2: install (`add`, `i`, `in`, `ins`, `inst`, `insta`, `instal`,
+`isnt`, `isnta`, `isntal`, `isntall`), ci (`clean-install`, `ic`, `install-clean`,
+`isntall-clean`), install-test (`it`) and install-ci-test (`cit`, `clean-install-test`, `sit`).
+`npm init`, `npm info` and `npm i18n` do not match. It reports an invocation with no
+`--ignore-scripts` flag at all, or with a flag that turns scripts on (see "The flag's value" below). It works in two steps. First it captures each command's
 **span**, everything passed to that command:
 
 ```regex
-\bnpm\s+(?:install|ci)\b((?:"[^"\n]*"|'[^'\n]*'|["'](?=--(?:no-)?ignore-scripts)|[^\n;|&#"']|(?<=\S)#)*)
+\bnpm\s+(?:<every alias above, longest first>)\b((?:"[^"\n]*"|'[^'\n]*'|["'](?=--(?:no-)?ignore-scripts)|[^\n;|&#"']|(?<=\S)#)*)
 ```
+
+(The alternation is built from the `_NPM_INSTALL_COMMANDS` tuple in the module, so this page
+names its shape rather than repeating the list.)
 
 Then it splits the span into shell words and reads the ignore-scripts flags the way npm does.
 The `\b` word boundary prevents matching `npminstall` or the `npm` inside `pnpm install`, and
@@ -233,7 +240,36 @@ matched against two independent sink groups:
 Both are deliberately **file-scoped, not job/step-scoped** — a per-job `env:` block is read
 as protecting every `npm install`/`npm ci` line in the same workflow *file* that passes no
 ignore-scripts flag, including a sibling job that doesn't actually inherit it. It never covers
-an install that turns scripts on with the flag, because that flag overrides the env var (#1083). This is the same coarse-grained trade-off the
+an install that turns scripts on with the flag, because that flag overrides the env var (#1083),
+nor one whose own command line sets `npm_config_ignore_scripts=false` (`env NPM_CONFIG_IGNORE_SCRIPTS=false npm i`,
+case-insensitive), either as the install's own prefix or as a plain shell assignment earlier on
+the line (`NPM_CONFIG_IGNORE_SCRIPTS=false; npm ci`, `export ... && npm ci`): that environment beats
+the job's, so the line is reported as an explicit enable. The line is cut into simple commands at
+unquoted `;`, `&`, `|`, `(` and `)`, and where the assignment sits in its command decides its reach:
+- in a command of assignments only (`X=false; npm ci`), or an argument of `export`, `declare`,
+  `typeset` or `readonly`: a shell assignment, counted only if an `npm` word comes after it on the line
+  (`npm ci; X=false` is too late);
+- before the command word: that command's environment, counted only if `npm` follows inside the same
+  command. That covers the install itself, further prefixes (`X=false FOO=1 npm ci`) and a wrapper
+  that passes its environment on (`X=false xvfb-run npm ci`, `timeout 5m`, `nice`), and leaves out
+  `X=false node x.js && npm ci` and `X=false npm-run-all build; npm ci`;
+- an argument of `env` or `sudo` (also behind a wrapper, `xvfb-run env X=false npm ci`): the
+  environment of the command they run, read the same way; an argument of any other command
+  (`echo X=false; npm ci`) sets nothing.
+
+Reserved words that open or continue a compound command (`do`, `then`, `else`, `elif`, `if`,
+`while`, `until`, `time`, `!`, `{`, `function`) are skipped before the command word, so an enable
+in `for d in a b; do X=false npm ci; done` or `if true; then X=false npm ci; fi` reads like a
+plain one.
+
+Each simple command is read once, so a line of thousands of assignments stays linear.
+Not modelled, so silent under a job-level `true`: an `export ...=false` on an earlier line of a
+multi-line `run: |` script, an `echo "X=false" >> $GITHUB_ENV` read by a later step, a folded
+`run: >` whose joined text puts the assignment and the install on one shell line, and a step-level
+`env: NPM_CONFIG_IGNORE_SCRIPTS: 'false'` under a job-level `true` (the file-scoped `true` wins here,
+though the step's value is what npm sees). Reported though scripts stay blocked: a bare lowercase
+`npm_config_ignore_scripts=false; npm ci` under a job env spelled in upper case (a new, unexported
+shell variable), and `export X=false; export X=true; npm ci` (the later value wins). This is the same coarse-grained trade-off the
 guard already makes for `.npmrc` (repo-wide, not per-route): true job/step resolution would
 need to parse the YAML structure, not just search its text.
 
@@ -265,6 +301,8 @@ elevates the impact to potential full pipeline compromise.
 |---|---|
 | `NPM_CONFIG_IGNORE_SCRIPTS=true` set somewhere other than `.env`/`.env.*`, a Compose file, or the CI workflow file's own text | Detected in those three sink groups (see "The environment-variable form" above); a project setting it through some OTHER mechanism (a shell profile, a Kubernetes manifest, a Makefile `export`) still trips the `.npmrc` finding |
 | Per-job/per-step `NPM_CONFIG_IGNORE_SCRIPTS` in one CI job protecting only that job | The CI-side check is file-scoped, not job/step-scoped — a sibling job's genuinely unprotected `npm install` in the same workflow FILE also goes silent |
+| Other commands that run lifecycle scripts | `npm rebuild`, `npm update` (`up`), `npm --prefix web ci` (a flag before the subcommand) and `npm config set ignore-scripts false && npm ci` are not read |
+| A hyphenated word after an alias | `\b` matches before `-`, so `npm i-foo` would read as an install (no real npm command has that shape) |
 | Per-package `scripts.ignore` in advanced npm configs | Not detected; very uncommon. |
 | `pnpm` or `yarn` | This guard targets npm only. `pnpm` has its own `ignore-scripts` config. A project using pnpm exclusively will still trigger if `package.json` is present, because the `.npmrc` check is npm-centric. |
 | Multi-step CI: flag on one step, not another | Each `npm install` line is checked independently. A step that omits the flag fires even if a different step includes it. |
@@ -353,6 +391,11 @@ elevates the impact to potential full pipeline compromise.
 | `test_npm_ignore_scripts_ci_comment_mentioning_an_enable_stays_silent` | Both directions (#1272 review): a `#` comment mentioning an enable stays silent; a real enable with a trailing comment, in a `run: \|` block, or under `bash -c` still fires |
 | `test_npm_ignore_scripts_ci_end_of_options_marker` | Both directions (#1272 review): a flag-shaped word after `--` is a package spec; a flag before the marker still counts |
 | `test_npm_ignore_scripts_ci_flag_evaluation_is_linear` | Linear growth of the word evaluation on 4000 to 32000 repeated flags and quoted arguments |
+| `test_inline_env_enable_beats_the_job_env_and_fires` | An inline `npm_config_ignore_scripts=false` beats a job-level `true`: as the install's prefix, after further prefixes, through a wrapper (`xvfb-run`, `timeout`, `nice`, `sudo`, `xvfb-run env`), as a shell assignment or `export` earlier on the line, inside a loop, `if`, `{ }`, `time`, `!` or function body |
+| `test_job_env_still_protects_without_an_inline_enable` | FP bait: the enable as another command's environment (`node`, `env ... node`, `npm-run-all`, also inside an `if` or a loop), after the install, in an `echo`, or in a comment leaves the job's `true` in force |
+| `test_inline_enable_overridden_by_the_flag_and_citgm_are_silent` | The install's own `--ignore-scripts` beats an inline enable; `npm citgm` is not an install |
+| `test_the_pragma_covers_an_inline_env_enable` | The pragma silences an inline enable |
+| `test_inline_enable_reader_stays_linear_on_a_long_assignment_chain` | Linear growth on one line of 1000 to 8000 repeated enables ending in a non-npm word (was cubic) |
 
 # Citations
 

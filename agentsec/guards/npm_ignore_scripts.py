@@ -77,6 +77,7 @@ a quoted string, does not count.
 """
 from __future__ import annotations
 
+import bisect
 import re
 from pathlib import Path
 
@@ -124,6 +125,119 @@ _NPM_CONFIG_ENV_TRUE = re.compile(
     re.IGNORECASE,
 )
 
+# An inline environment assignment that turns scripts back on for one command
+# (`npm_config_ignore_scripts=false npm ci`, `env NPM_CONFIG_IGNORE_SCRIPTS=false npm i`). npm reads
+# the variable case-insensitively and only a literal `false` disables the setting.
+_INLINE_ENV_ENABLE = re.compile(
+    r"""(?i)(?:^|[\s;&|(])npm_config_ignore_scripts=["']?false["']?(?=[\s;&|)]|$)"""
+)
+# Where the assignment sits in its simple command decides whose environment it is. The line is cut
+# into simple commands at unquoted `;`, `&`, `|`, `(` and `)`, and each one's command word is its
+# first word that is not a `VAR=value` prefix:
+#   - no command word (`X=false; npm ci`): a plain shell assignment, in force for the rest of the line;
+#   - before the command word (`X=false npm ci`, `X=false xvfb-run npm ci`): that command's own
+#     environment, so it reaches an install only if `npm` follows inside the same command. A wrapper
+#     (`timeout`, `nice`, `xvfb-run`) passes it on; `X=false node x.js && npm ci` does not reach;
+#   - an argument of `export`/`declare`/`typeset`/`readonly`: a shell assignment like the first case;
+#     of `env`/`sudo` (also behind a wrapper, `xvfb-run env X=false npm ci`): the environment of the
+#     command they run; of anything else (`echo X=false`): text.
+# Reserved words that open or continue a compound command (`do`, `then`, `{`, `time`, `!`) are
+# skipped before the command word, so an enable inside a loop or an `if` is read like any other.
+# A shell assignment counts only if an `npm` word comes after it on the line (`npm ci; X=false` is
+# too late). Each simple command is read once, so a line of thousands of assignments stays linear.
+_ENV_PREFIX_ASSIGNMENT = re.compile(r"""\s*[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)(?=\s|$)""")
+_FIRST_WORD = re.compile(r"""\s*((?:"[^"]*"|'[^']*'|[^\s"'])+)""")
+_NPM_WORD = re.compile(r"(?<![\w-])npm(?![\w-])")
+_SHELL_ASSIGNING_BUILTINS = frozenset({"export", "declare", "typeset", "readonly"})
+_ENV_PASSING_COMMANDS = frozenset({"env", "sudo"})
+# Shell reserved words that open or continue a compound command: the command word comes after them
+# (`for d in a b; do X=false npm ci; done`, `if X=false npm ci; then`, `{ X=false npm ci; }`).
+_RESERVED_WORDS = frozenset({"do", "then", "else", "elif", "if", "while", "until", "time", "!", "{", "function"})
+_ENV_PASSING_WORD = re.compile(r"(?<!\S)(?:env|sudo)(?!\S)")
+
+
+# The YAML around a one-line `run:` value (`- run: X=false npm ci`, `run: "X=false npm ci"`), which
+# is not shell: blanked to spaces before the line is read as commands, so offsets do not move.
+_YAML_RUN_LEAD = re.compile(r"""^(\s*(?:-\s+)?run\s*:\s*)(["']?)""")
+
+
+def _shell_view(line: str) -> str:
+    m = _YAML_RUN_LEAD.match(line)
+    if m is None:
+        return line
+    q = m.group(2)
+    body = line[m.end():]
+    if q and body.rstrip().endswith(q):
+        cut = len(body.rstrip()) - 1
+        body = body[:cut] + " " + body[cut + 1:]
+    return " " * m.end() + body
+
+
+def _simple_command_starts(line: str) -> list[int]:
+    """Start offsets of the simple commands on `line`: 0, then one past each unquoted separator."""
+    starts = [0]
+    quote = ""
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch in ";&|()":
+            starts.append(i + 1)
+    return starts
+
+
+def _inline_enable_reaches_install(line: str) -> bool:
+    """True if an `npm_config_ignore_scripts=false` on `line` is in force for an npm install on it."""
+    line = _shell_view(line)
+    npm_words = [w.start() for w in _NPM_WORD.finditer(line)]
+    if not npm_words:
+        return False
+    last_npm = npm_words[-1]
+    starts = _simple_command_starts(line)
+    # per simple command: (end, command word or "", its offset or -1, first `env`/`sudo` offset or -1)
+    seen: dict[int, tuple[int, str, int, int]] = {}
+    for m in _INLINE_ENV_ENABLE.finditer(line):
+        at = m.start() + (0 if line[m.start()].lower() == "n" else 1)
+        idx = bisect.bisect_right(starts, at) - 1
+        if idx not in seen:
+            begin = starts[idx]
+            end = starts[idx + 1] - 1 if idx + 1 < len(starts) else len(line)
+            pos = begin
+            while True:
+                while (a := _ENV_PREFIX_ASSIGNMENT.match(line, pos, end)) is not None and a.end() > pos:
+                    pos = a.end()
+                w = _FIRST_WORD.match(line, pos, end)
+                if w is None or w.group(1) not in _RESERVED_WORDS:
+                    break
+                pos = w.end()
+            e = _ENV_PASSING_WORD.search(line, w.end(), end) if w else None
+            seen[idx] = (end, w.group(1), w.start(1), e.start() if e else -1) if w else (end, "", -1, -1)
+        end, word, word_at, env_at = seen[idx]
+        if word_at < 0 or (word_at < at and word in _SHELL_ASSIGNING_BUILTINS):
+            if last_npm > at:
+                return True
+        elif word_at > at or word in _ENV_PASSING_COMMANDS or 0 <= env_at < at:
+            # this command's own environment: it reaches an `npm` later in the same command
+            i = bisect.bisect_right(npm_words, at)
+            if i < len(npm_words) and npm_words[i] < end:
+                return True
+    return False
+
+
+# Every spelling npm accepts for a command that installs packages (and so runs their lifecycle
+# scripts), from `npm <cmd> --help` on npm 10.9.2: install (`add`, `i`, `in`, `ins`, `inst`, `insta`,
+# `instal`, `isnt`, `isnta`, `isntal`, `isntall`), ci (`clean-install`, `ic`, `install-clean`,
+# `isntall-clean`), install-test (`it`) and install-ci-test (`cit`, `clean-install-test`, `sit`).
+# The `\b` after the name keeps `npm init`, `npm info` and `npm i18n` out, and lets the hyphenated
+# forms (`install-test`, `install-clean`) match through the `install` alternative.
+_NPM_INSTALL_COMMANDS = (
+    "install", "add", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal",
+    "isntall", "ci", "clean-install", "ic", "install-clean", "isntall-clean", "it", "cit",
+    "clean-install-test", "sit",
+)
+
 # The command span of each `npm install` / `npm ci`: everything passed to THAT command, so only a
 # flag actually given to it can protect it. What it says is decided afterwards, from the span's
 # shell words (`_flag_events`). Before #1083 this was a negative lookahead ending in a bare
@@ -161,7 +275,7 @@ _NPM_CONFIG_ENV_TRUE = re.compile(
 # C-level regex loop (see the pyproject.toml caveat). This form measured linear: 38 ms at 16000
 # quote pairs, 58 ms on 288 KB of lone-quoted flags (#1083, 4x input -> ~4x time).
 _NPM_INSTALL_SPAN = re.compile(
-    r"\bnpm\s+(?:install|ci)\b"
+    r"\bnpm\s+(?:" + "|".join(sorted((re.escape(c) for c in _NPM_INSTALL_COMMANDS), key=len, reverse=True)) + r")\b"
     r"((?:\"[^\"\n]*\"|'[^'\n]*'|[\"'](?=--(?:no-)?ignore-scripts)|[^\n;|&#\"']|(?<=\S)#)*)",
 )
 # One shell word: adjacent quoted/unquoted pieces with no whitespace between (a lone unclosed
@@ -346,6 +460,10 @@ class NpmIgnoreScriptsGuard(Guard):
                 # (#1272 review, M1). The no-flag state keeps reading the raw line, as before.
                 if False in states and False in _install_states(strip_hash_comments(line)):
                     out.append(self._ci_finding(root, wf, lineno, explicit=True))
+                elif None in states and _inline_enable_reaches_install(strip_hash_comments(line)):
+                    # `npm_config_ignore_scripts=false npm ci`: the command's own environment beats
+                    # the job's `NPM_CONFIG_IGNORE_SCRIPTS: true`, so this is an enable, not a gap.
+                    out.append(self._ci_finding(root, wf, lineno, explicit=True))
                 elif None in states and not wf_env_protected:
                     out.append(self._ci_finding(root, wf, lineno, explicit=False))
 
@@ -360,7 +478,8 @@ class NpmIgnoreScriptsGuard(Guard):
             message = (
                 "`npm install` (or `npm ci`) in this CI step turns lifecycle scripts ON "
                 "(`--ignore-scripts=false`, `--ignore-scripts false` or `--no-ignore-scripts` as "
-                "the command's last such flag). That overrides `ignore-scripts=true` in `.npmrc` "
+                "the command's last such flag, or `npm_config_ignore_scripts=false` set on the "
+                "command itself). That overrides `ignore-scripts=true` in `.npmrc` "
                 "and `NPM_CONFIG_IGNORE_SCRIPTS`, so every dependency's install scripts run with "
                 "this job's secrets."
             )

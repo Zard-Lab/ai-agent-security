@@ -344,6 +344,7 @@
 * [mcp-tool-description-injection](mcp-tool-description-injection.md) - MCP tool descriptions loaded without injection scanning.
 * [mcp-tool-env-inheritance](mcp-tool-env-inheritance.md) - MCP server / agent-tool subprocess spawned with the full parent environment.
 * [mcp-tool-path-traversal](mcp-tool-path-traversal.md) - An MCP tool argument or auth token reaches a filesystem path with no containment check.
+* [mcp-tool-returns-fetched-content](mcp-tool-returns-fetched-content.md) - MCP tool returns the body of a page fetched from a caller-chosen URL.
 * [mcp-tool-unverified](mcp-tool-unverified.md) - MCP server auto-loaded without explicit trust verification or allowlist.
 * [mcp-toolgate-asymmetry](mcp-toolgate-asymmetry.md) - MCP tool gate (allowlist/read-only/non-destructive) applied in the discovery handler but absent from execution.
 * [mcp-tools-list-unbounded](mcp-tools-list-unbounded.md) - MCP tool catalogue assembled from an unbounded upstream tools/list response.
@@ -474,6 +475,7 @@
 * [sagemaker-notebook-not-encrypted](sagemaker-notebook-not-encrypted.md) - SageMaker notebook instance without a customer-managed encryption key.
 * [saml-signature-validation-disabled](saml-signature-validation-disabled.md) - SAML signature validation is turned off or not required in the service-provider configuration.
 * [sandbox-denylist-bypass](sandbox-denylist-bypass.md) - A code-execution sandbox's deny-list omits attribute-lookup/introspection bypass primitives.
+* [sandbox-evasion-exit](sandbox-evasion-exit.md) - Code exits when it detects a debugger, a VM or an analysis sandbox.
 * [secret-in-url-query](secret-in-url-query.md) - Secret passed as a URL query parameter (logs, history, Referer exposure).
 * [secret-str-serialized](secret-str-serialized.md) - Pydantic SecretStr field leaked via serialization into a log/APM sink.
 * [secrets-manager-default-kms](secrets-manager-default-kms.md) - Secrets Manager secret without a customer-managed KMS key.

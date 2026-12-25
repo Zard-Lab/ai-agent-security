@@ -1,6 +1,6 @@
 {
-  "version": "0.24.3",
-  "released": "2026-12-24",
+  "version": "0.24.4",
+  "released": "2026-12-25",
   "owasp_edition": "2021",
   "items": [
     {
@@ -2106,6 +2106,26 @@
         "AML.T0099",
         "AML.T0110"
       ]
+    },
+    {
+      "id": "4-mcp-tool-returns-fetched-content",
+      "section": "4",
+      "section_title": "Agentic AI / RAG Security",
+      "title": "No MCP tool returns the raw body of a page fetched from a caller-chosen URL to the model (indirect prompt injection via tool result)",
+      "severity": "medium",
+      "standards": [
+        "OWASP-LLM:LLM01",
+        "OWASP-ASI:ASI01"
+      ],
+      "applies_when": [
+        "python",
+        "mcp"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "mcp-tool-returns-fetched-content"
+      ],
+      "verified_by": "tests/guards/test_mcp_tool_returns_fetched_content.py::test_a_tool_returning_a_fetched_page_fires"
     },
     {
       "id": "4-mcp-transport-auth",
@@ -8401,6 +8421,25 @@
       "cwe": "CWE-506"
     },
     {
+      "id": "8-sandbox-evasion-exit",
+      "section": "8",
+      "section_title": "Application Code",
+      "title": "No code exits when it detects a debugger, a VM or an analysis sandbox",
+      "severity": "high",
+      "standards": [
+        "OWASP:A08",
+        "CWE-506"
+      ],
+      "applies_when": [
+        "python"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "sandbox-evasion-exit"
+      ],
+      "verified_by": "tests/guards/test_sandbox_evasion_exit.py::test_an_analysis_check_that_exits_fires"
+    },
+    {
       "id": "8-reverse-shell-pattern",
       "section": "8",
       "section_title": "Application Code",
@@ -12069,6 +12108,44 @@
         "dockerfile-credential-in-instruction"
       ],
       "verified_by": "tests/guards/test_dockerfile_credential_in_instruction.py::test_registry_auth_exposure_fires"
+    },
+    {
+      "id": "1-dockerfile-credential-file-copied",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "No Dockerfile COPY/ADD bakes a credential file kept out of git (.env, SSH key, .netrc, keystore) into an image layer",
+      "severity": "high",
+      "standards": [
+        "OWASP:A02",
+        "CWE-798"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "dockerfile-credential-in-instruction"
+      ],
+      "verified_by": "tests/guards/test_dockerfile_credential_in_instruction.py::test_credential_file_copied_fires"
+    },
+    {
+      "id": "1-dockerfile-credential-in-build-context",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "A whole-context COPY is not paired with a gitignored credential file the .dockerignore lets through",
+      "severity": "medium",
+      "standards": [
+        "OWASP:A02",
+        "CWE-798"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "dockerfile-credential-in-instruction"
+      ],
+      "verified_by": "tests/guards/test_dockerfile_credential_in_instruction.py::test_context_copy_with_gitignored_env_and_no_dockerignore_fires"
     },
     {
       "id": "1-actions-unsecure-commands-enabled",

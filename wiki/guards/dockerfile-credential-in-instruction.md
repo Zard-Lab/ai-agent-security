@@ -110,6 +110,68 @@ of where the value originally came from.
 | `test_pragma_silences_both_rules` | the pragma silences both rules in one file |
 | `test_applies_gate` | `docker` on, `python`-only off |
 
+## Credential files baked into the image
+
+Two more rules, adapted from Dockle's `credential.go` (which looks for credential-shaped files in a
+BUILT image) to a Dockerfile read from source.
+
+**`credential-file-copied`** (HIGH): a live `COPY`/`ADD` whose source is credential-shaped: `.env`
+or `.env.<x>` (not `.example`, `.sample`, `.template`, `.dist`, `.defaults`, `.tpl`, `.in`), an SSH
+private key (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`), `.netrc`, `.git-credentials`, `.pypirc`,
+`.htpasswd`, `credentials.json`/`.yml`, Rails `master.key` or `secret_token.rb`, a `.ssh`, `.aws`,
+`.docker`, `.kube` or `.gnupg` directory, or a keystore (`.jks`, `.keystore`, `.p12`, `.pfx`,
+`.ovpn`, `.psafe3`, `.kdbx`). A glob that matches `.env` (`COPY .env* .`) counts as copying `.env`.
+Both the shell and JSON forms are read; the destination is never read as a source. It fires only
+when the file is one the repo keeps OUT of git: absent from the scanned tree (the build takes it
+from a developer's disk) or listed in `.gitignore` (the root one, or one beside the Dockerfile). A
+glob source is expanded against the tree, keeping only the credential-shaped matches: a committed,
+non-ignored match is already public, so `COPY certs/*.jks` with a committed `certs/trust.jks` is
+silent, while `COPY .env* ./` beside only a committed `.env.example` still fires. A copy the build's
+`.dockerignore` excludes is silent too (the build fails on it rather than leak it). That check
+matches the source's whole path from the context root, as Docker does: `.env` and `*.jks` leave
+`config/.env` and `certs/a.jks` in the context, while `**/.env`, or `config` naming the directory,
+leaves them out. It is silent too for a two-part template
+name (`.env.local.example`) and an `ADD https://...` remote fetch. A credential-named file the repo commits on
+purpose (a `.env.docker` of defaults, a Vite `.env.development`, a test fixture) is already
+public in git, and a secret committed to git is the secret-scanning guards' finding. A
+`COPY --from=<stage>` source always counts, since it lands in this stage's layer. `.pem`/`.key`
+are not on the list: they are as often a public certificate, or a key the image is meant to serve,
+as a leaked credential.
+
+**`credential-file-in-build-context`** (MEDIUM): a whole-context `COPY . <dest>` / `ADD . <dest>`
+in a stage a built image carries: the last stage, a dead-end stage that no later stage builds on
+or copies from (a `test` or `dev` stage, there to be a `--target`), and any stage those are built
+`FROM` by name. A builder stage a later stage only `COPY --from`s is not in the image, and
+`COPY --from=<stage> .` copies that stage's root, not the context. This applies in a repo whose `.gitignore` keeps a credential-shaped
+file out of git (so one sits on a developer's disk), where the build's ignore file does not exclude
+it. The ignore file is the first of `<Dockerfile>.dockerignore` (BuildKit prefers it), a
+`.dockerignore` beside the Dockerfile, and one at the repo root. For the top-level names this rule
+checks, `.dockerignore` patterns are read the simple way (a leading `/` or `**/` and a trailing `/`
+dropped, then glob-matched, last match wins, `!` re-includes). An image built from a
+clean CI checkout does not carry the file; one built from a working copy and pushed does.
+
+**Real-world check (2026-12-23).** The first 40 hits of a GitHub code search for `COPY .env` in
+Dockerfiles, read by line only (whether each file is committed was not checked repo by repo): 7
+copy a template (`.env.example`, `.env.template`, `.env.dist`), which the name list leaves silent;
+about 10 copy an environment-named file (`.env.docker`, `.env.development`, `.env.prod`) that
+such repos often commit, which the not-in-git condition decides; the rest copy a bare `.env` or
+`.env.local`, the shape the rule is for. That spread is why the not-in-git condition exists.
+
+| Test | What it checks |
+|---|---|
+| `test_credential_file_copied_fires` | `.env`, `.env.production`, `id_rsa`, a flagged `credentials.json`, the JSON form, a `.ssh` dir, `--from` a stage, a keystore, a credential among several sources fire HIGH at the line |
+| `test_non_credential_copy_is_silent` | FP-bait: templates, a `.pub` key, ordinary files, a credential name only as the destination, a `.pem`, a comment, a BuildKit secret mount |
+| `test_committed_credential_named_file_is_not_this_rules_job` / `test_credential_file_in_a_nested_service_dir_is_found_beside_its_dockerfile` | FP-bait: a committed, non-ignored `.env.docker` stays silent, beside a root or nested Dockerfile |
+| `test_committed_but_gitignored_credential_file_still_fires` / `test_env_glob_copy_fires` | a gitignored file on disk and a `.env*` glob still fire |
+| `test_credential_copy_honours_the_pragma` | the file pragma silences it |
+| `test_context_copy_with_gitignored_env_and_no_dockerignore_fires` / `..._for_each_gitignored_credential_shape` | `COPY . .` with a gitignored `.env`, `.env*`, `*.jks`, `**/id_rsa`, `.env.local` and no `.dockerignore` fires MEDIUM |
+| `test_context_copy_with_dockerignore_excluding_it_is_silent` | FP-bait: `.env`, `.env*`, `**/.env`, `/.env`, an allow-list `*` + `!src` |
+| `test_context_copy_with_dockerignore_re_including_env_still_fires` / `..._missing_env_still_fires` | a `!.env` re-include, and a `.dockerignore` that lists `.env` but not `id_rsa`, still fire (naming only the leaked one) |
+| `test_context_copy_silent_cases` / `test_context_copy_reads_the_dockerignore_beside_a_nested_dockerfile` | FP-bait: scoped copies, a `.gitignore` with no credential entry, a nested `.dockerignore` |
+| `test_a_root_only_dockerignore_entry_does_not_cover_a_nested_copy` | `.env`, `id_rsa`, `*.jks` in `.dockerignore` leave `config/.env`, `keys/id_rsa`, `certs/a.jks` and `certs/*.jks` firing; `**/<name>` or the directory name silences them |
+| `test_a_glob_that_matches_only_a_committed_template_still_fires` | `COPY .env* ./` beside only a committed `.env.example` (plain, and with `!.env.example`) fires |
+| `test_a_dead_end_stage_is_a_build_target_and_still_fires` | a `test` stage nothing builds on fires; once a later stage copies from it, it is a builder and silent |
+
 ## Known bypasses
 
 - **Credential delivered via a build secret mount or a credential helper** instead of a CLI
@@ -121,6 +183,26 @@ of where the value originally came from.
   name with no real secret value** (e.g. `?has_token=true`) — the regex requires an `=`/`:`
   immediately followed by a non-whitespace value, which narrows this but does not eliminate
   every such case.
+
+- **Credential files: a renamed copy.** `COPY secrets.txt /app/.env` (a credential named only as the
+  destination) is not read, nor a file the `RUN` step fetches or writes itself.
+- **Credential files: the build context is guessed, not read.** The ignore file and the not-in-git
+  check look beside the Dockerfile and at the root, preferring the Dockerfile's folder; compose
+  `build.context` and `docker build -f` are not read. So a `svc/Dockerfile` built with context `.`
+  (which reads the root `.dockerignore`) is judged by `svc/.dockerignore` when one exists (a miss if
+  only that one excludes `.env`), and one built with context `./svc` is judged with the root
+  `.gitignore` as well, though root files are outside its context (a false positive).
+- **A builder stage built as a target.** A stage a later stage copies from is read as a builder,
+  so `FROM node AS dev / COPY . . / FROM node AS prod / COPY --from=dev ...` is silent, though a
+  compose `target: dev` or `docker build --target dev` ships the dev stage with the context in it.
+  A final stage built `FROM ${ARG}` that names an earlier stage is not followed either.
+- **The two rules are not equally stage-aware.** `credential-file-copied` reads every stage, so a
+  builder stage's `COPY .env` fires HIGH though the final image does not carry it (the file still
+  sits in that stage's layer and the build cache); only the context rule follows the stages.
+- **Glob sources walk the tree.** A glob source is expanded against the Dockerfile's folder and the
+  root, so `COPY **/*.jks` walks the whole tree (vendored folders included) once per Dockerfile.
+- **Shared ignore readers.** `git-in-docker` and this guard each have their own `.dockerignore`
+  reader and broad-copy test; they may diverge until they share one in `guards/base.py`.
 
 ## What this guard does NOT prove
 

@@ -383,6 +383,7 @@ from agentsec.guards.mcp_tasks_lifecycle import McpTasksLifecycleGuard
 from agentsec.guards.mcp_tool_description_injection import McpToolDescriptionInjectionGuard
 from agentsec.guards.mcp_tool_env_inheritance import McpToolEnvInheritanceGuard
 from agentsec.guards.mcp_tool_path_traversal import McpToolPathTraversalGuard
+from agentsec.guards.mcp_tool_returns_fetched_content import McpToolReturnsFetchedContentGuard
 from agentsec.guards.mcp_tool_unverified import McpToolUnverifiedGuard
 from agentsec.guards.mcp_toolgate_asymmetry import McpToolgateAsymmetryGuard
 from agentsec.guards.mcp_tools_list_unbounded import McpToolsListUnboundedGuard
@@ -523,6 +524,7 @@ from agentsec.guards.saml_signature_validation_disabled import (
     SamlSignatureValidationDisabledGuard,
 )
 from agentsec.guards.sandbox_denylist_bypass import SandboxDenylistBypassGuard
+from agentsec.guards.sandbox_evasion_exit import SandboxEvasionExitGuard
 from agentsec.guards.secret_in_url_query import SecretInUrlQueryGuard
 from agentsec.guards.secret_str_serialized import SecretStrSerializedGuard
 from agentsec.guards.secrets_manager_default_kms import SecretsManagerDefaultKmsGuard
@@ -825,6 +827,7 @@ ALL_GUARDS: list[Guard] = [
     McpRawExecutionToolNameGuard(),
     LangchainSerializationGuard(),
     McpToolDescriptionInjectionGuard(),
+    McpToolReturnsFetchedContentGuard(),
     McpToolPathTraversalGuard(),
     McpToolUnverifiedGuard(),
     McpTransportNoAuthGuard(),
@@ -1023,6 +1026,7 @@ ALL_GUARDS: list[Guard] = [
     DebugRouteExposedGuard(),
     AgentToolUrlFetchSsrfGuard(),
     ObfuscatedPayloadExecutionGuard(),
+    SandboxEvasionExitGuard(),
     SvgEmbeddedScriptGuard(),
     PdfEmbeddedJavascriptGuard(),
     HiddenExecutableDotfileGuard(),

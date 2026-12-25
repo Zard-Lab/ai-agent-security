@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentsec.guards.npm_ignore_scripts import NpmIgnoreScriptsGuard
 from tests._timing import assert_growth
 from tests.guards._common import *  # noqa: F401,F403
@@ -706,3 +708,131 @@ def test_npm_ignore_scripts_ci_end_of_options_marker(tmp_path: Path) -> None:
     assert _ci_locations(tmp_path, "npm install -- --ignore-scripts") == _CI
     # The other direction: a flag BEFORE the marker still counts.
     assert _ci_locations(tmp_path, "npm install --ignore-scripts=false -- sharp") == _CI
+
+
+# --- every install alias npm accepts, and the inline environment enable -------------------------
+
+@pytest.mark.parametrize("cmd", [
+    "npm i", "npm i -g pnpm", "npm add left-pad", "npm in", "npm isntall", "npm clean-install",
+    "npm ic", "npm install-clean", "npm it", "npm install-test", "npm cit", "npm install-ci-test",
+    "npm sit", "npm clean-install-test",
+])
+def test_npm_install_aliases_without_the_flag_fire(tmp_path: Path, cmd: str) -> None:
+    assert _ci_locations(tmp_path, cmd) == [".github/workflows/ci.yml:4"]
+
+
+@pytest.mark.parametrize("cmd", ["npm i --ignore-scripts", "npm ic --ignore-scripts", "npm cit --ignore-scripts"])
+def test_npm_install_aliases_with_the_flag_are_silent(tmp_path: Path, cmd: str) -> None:
+    assert _ci_locations(tmp_path, cmd) == []
+
+
+@pytest.mark.parametrize("cmd", [
+    # FP-bait: commands that share a prefix with an alias but install nothing.
+    "npm init -y", "npm info react version", "npm i18n", "npm run build", "npm instance",
+    "npm list --depth=0", "npm test",
+])
+def test_npm_non_install_commands_are_silent(tmp_path: Path, cmd: str) -> None:
+    assert _ci_locations(tmp_path, cmd) == []
+
+
+def test_npm_alias_with_scripts_turned_on_is_an_explicit_enable(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text('{"name": "app"}', encoding="utf-8")
+    (tmp_path / ".npmrc").write_text("ignore-scripts=true\n", encoding="utf-8")
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text("jobs:\n  b:\n    steps:\n      - run: npm i --ignore-scripts=false\n", encoding="utf-8")
+    out = NpmIgnoreScriptsGuard().run(tmp_path, mkprofile(tmp_path, features={"frontend"}))
+    assert len(out) == 1 and "turns lifecycle scripts ON" in out[0].message
+
+
+_JOB_ENV_TRUE = (
+    "jobs:\n  build:\n    env:\n      NPM_CONFIG_IGNORE_SCRIPTS: 'true'\n    steps:\n"
+    "      - run: {run}\n"
+)
+
+
+@pytest.mark.parametrize("run", [
+    "npm_config_ignore_scripts=false npm ci",
+    "env NPM_CONFIG_IGNORE_SCRIPTS=false npm i",
+    "cd web && npm_config_ignore_scripts=\"false\" npm install",
+    # a plain shell assignment holds for the rest of the line (the job's exported variable changes)
+    "NPM_CONFIG_IGNORE_SCRIPTS=false; npm ci",
+    "export NPM_CONFIG_IGNORE_SCRIPTS=false && npm ci",
+    "CI=1 npm_config_ignore_scripts=false npm ci",
+    # further prefixes AFTER the enable are skipped to reach the install
+    "npm_config_ignore_scripts=false FOO=1 npm ci",
+    'npm_config_ignore_scripts=false FOO="a b" npm ci',
+    'npm_config_ignore_scripts=false FOO="a;b" npm ci',
+    # a wrapper command passes its environment on to the install it runs
+    "npm_config_ignore_scripts=false xvfb-run npm ci",
+    "npm_config_ignore_scripts=false timeout 5m npm ci",
+    "npm_config_ignore_scripts=false nice npm ci",
+    # a quoted one-line `run:` value is read without its YAML quotes
+    '"npm_config_ignore_scripts=false xvfb-run npm ci"',
+    "sudo npm_config_ignore_scripts=false npm ci",
+    # `export` makes it a shell assignment, whatever else the export names
+    "export npm_config_ignore_scripts=false FOO && npm ci",
+    # inside a compound command: reserved words come before the command word
+    "for d in a b; do npm_config_ignore_scripts=false npm ci; done",
+    "if true; then npm_config_ignore_scripts=false npm ci; fi",
+    "if npm_config_ignore_scripts=false npm ci; then echo ok; fi",
+    "while npm_config_ignore_scripts=false npm ci; do :; done",
+    "if x; then :; else npm_config_ignore_scripts=false npm ci; fi",
+    "{ npm_config_ignore_scripts=false npm ci; }",
+    "time npm_config_ignore_scripts=false npm ci",
+    "! npm_config_ignore_scripts=false npm ci",
+    "function f() { npm_config_ignore_scripts=false npm ci; }",
+    "xvfb-run env npm_config_ignore_scripts=false npm ci",
+])
+def test_inline_env_enable_beats_the_job_env_and_fires(tmp_path: Path, run: str) -> None:
+    assert _wf_locations(tmp_path, _JOB_ENV_TRUE.format(run=run)) == [".github/workflows/ci.yml:6"]
+
+
+@pytest.mark.parametrize("run", [
+    # FP-bait: the job env protects a plain install, an inline `true` agrees with it, and the
+    # variable named in a comment or an echo does not set anything.
+    "npm ci",
+    "npm_config_ignore_scripts=true npm ci",
+    "npm ci  # do not set npm_config_ignore_scripts=false here",
+    # an assignment prefixed to ANOTHER command is that command's environment only
+    "NPM_CONFIG_IGNORE_SCRIPTS=false node x.js && npm ci",
+    "env npm_config_ignore_scripts=false node x.js; npm ci",
+    # `npm-run-all` is not `npm`: the enable is that tool's environment
+    "npm_config_ignore_scripts=false npm-run-all build; npm ci",
+    # an assignment after the install is too late, and an echo's argument sets nothing
+    "npm ci; NPM_CONFIG_IGNORE_SCRIPTS=false",
+    "(npm ci; export npm_config_ignore_scripts=false)",
+    "echo npm_config_ignore_scripts=false; npm ci",
+    # a compound command's enable for another command stays that command's
+    "if true; then npm_config_ignore_scripts=false node x; fi; npm ci",
+    "for d in a; do npm_config_ignore_scripts=false node x; done; npm ci",
+])
+def test_job_env_still_protects_without_an_inline_enable(tmp_path: Path, run: str) -> None:
+    assert _wf_locations(tmp_path, _JOB_ENV_TRUE.format(run=run)) == []
+
+
+@pytest.mark.parametrize("run", [
+    # an inline enable followed by the install's own last-word flag: the flag wins, so nothing runs
+    "npm_config_ignore_scripts=false npm ci --ignore-scripts",
+    # `npm citgm` is not an install alias
+    "npm citgm",
+])
+def test_inline_enable_overridden_by_the_flag_and_citgm_are_silent(tmp_path: Path, run: str) -> None:
+    assert _wf_locations(tmp_path, _JOB_ENV_TRUE.format(run=run)) == []
+
+
+def test_inline_enable_reader_stays_linear_on_a_long_assignment_chain() -> None:
+    """Performance pin: each enable used to re-walk every `VAR=value` after it, cubic on one line of
+    repeated enables ending in a non-npm word (about 18 s at 4000 repeats)."""
+    from agentsec.guards.npm_ignore_scripts import _inline_enable_reaches_install
+
+    def scan(n: int) -> None:
+        line = "npm ci; " + "npm_config_ignore_scripts=false " * n + "node"
+        assert _inline_enable_reaches_install(line) is False
+
+    assert_growth(scan, [1000, 2000, 4000, 8000], expected="linear")
+
+
+def test_the_pragma_covers_an_inline_env_enable(tmp_path: Path) -> None:
+    run = "npm_config_ignore_scripts=false npm ci  # security: allow-npm-scripts"
+    assert _wf_locations(tmp_path, _JOB_ENV_TRUE.format(run=run)) == []

@@ -526,6 +526,7 @@
       "docker-socket-access/socket-reference"
     ],
     "dockerfile-credential-in-instruction": [
+      "dockerfile-credential-in-instruction/credential-file-copied",
       "dockerfile-credential-in-instruction/healthcheck-credential",
       "dockerfile-credential-in-instruction/registry-auth-exposure"
     ],
@@ -1203,6 +1204,9 @@
       "mcp-tool-path-traversal/js-tool-argument-unvalidated",
       "mcp-tool-path-traversal/tool-argument-unvalidated"
     ],
+    "mcp-tool-returns-fetched-content": [
+      "mcp-tool-returns-fetched-content/raw-fetched-body"
+    ],
     "mcp-tool-unverified": [
       "mcp-tool-unverified/cve-2025-6514-mcp-remote",
       "mcp-tool-unverified/mcp-server-auto-loaded"
@@ -1633,6 +1637,9 @@
     "sandbox-denylist-bypass": [
       "sandbox-denylist-bypass/attribute-lookup-primitives-omitted"
     ],
+    "sandbox-evasion-exit": [
+      "sandbox-evasion-exit/analysis-check-then-exit"
+    ],
     "secret-in-url-query": [
       "secret-in-url-query/secret-in-query-param",
       "secret-in-url-query/secret-query-param-declared"
@@ -1924,7 +1931,7 @@
     "Deser.java": "26631c3ffb8e57585b5a57d936acf1c4673d920c0c2cbdae82d2adbc697bb716",
     "Dockerfile": "5e47a01ed45354da1bf856bd3bb493bea417a0e7b69de0a236fa726c03fa0c6e",
     "Dockerfile.apt-update": "22669809488f7dc2180ab093039936e81357af40f0e59df70ad1fc7950838d4e",
-    "Dockerfile.credential-in-instruction": "87b509b4c4dd8284e323cafc14702e585c4eee3d0a55378f5137d1d61ac04bac",
+    "Dockerfile.credential-in-instruction": "e108102df456e67d018db5048948e8d46071f184401ac8f9afbb672a865e637a",
     "Dockerfile.go-build-footgun": "95bd0d8ed6a10731cca2234eb5f6d6016bbdb651ff1043c0ce23fd5edd65a908",
     "Dockerfile.hardening-canary": "d88478ed3e98a3a78e1bbfee5f53a3261f417fa1aaa0dd3a122c4bc1ce84efd2",
     "Dockerfile.run-isolation-weakening": "112b9ed9d3e96f69046ca04c4c88162985f6d9dec124c28edfd89c887c8d6ee7",
@@ -2142,6 +2149,7 @@
     "error_handler.py": "c0305fa2878653f67872d3b411f08ae7293dc09a68987b6f5c7447661319f1a3",
     "error_handler_json.py": "813032ad5c02621a5e9fc671597c8a0fb558f974b182bd8867520069116af659",
     "eval_injection.py": "3ccb227ba09b77956398d08ce51f4fb58ab99a2522f4117150a7e11866f51812",
+    "evasion_check.py": "035f28776ea168972f01417472a3e9a158d2b7e4b1717b963d48ad78c80eaebf",
     "exception_handler.py": "a8647a5561aec8a8e702dff1bad784397083fb0a54bb2e7dc0921594a26557da",
     "exfil.py": "78ae970008e2b941e5ece2c58dc2bd4d62ba7cee7ec9cda49225a0651d8df087",
     "export.py": "73e1b9aae428af3e670265f09c564cebbe88417a4af042f786090ed2275ca54f",
@@ -2302,6 +2310,7 @@
     "mcp_auth_launch.py": "eb94a03cb10c0e1886e3587b31f549344255cee2930e9bd5c7bd77bd83fe7713",
     "mcp_client.py": "47d16d60842df6549a202af8bbbe79ea8c0d7ec2de5f83c36123061c6c829e29",
     "mcp_dynamic_target_gateway.py": "eda15e7b03b4df42abed201f88c1a09c6c28cc562cf1b5757d9f12d188d48db6",
+    "mcp_fetch_tool.py": "611194e592417e3a017491b553169f557ea282786ec0bc11660f25160854fe19",
     "mcp_gateway.py": "e2f4aee07a84ce6a8f3708748d99616b573f407ca70c731bcd863fd5e6db1318",
     "mcp_http_server.go": "32b4951ac8657a7019faf107682e22e78a3a1def8facfebdc2f5e0a9b531f948",
     "mcp_http_server.js": "eccee61e4d99687c81ee32ea3e55d75030273d4080eeb23d0fc2dcb922d9ce26",
