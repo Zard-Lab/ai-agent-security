@@ -225,7 +225,9 @@ def test_docker_latest_base_tag_trailing_continuations_stay_linear(tmp_path: Pat
     # finding still fires. A scan that stopped matching entirely would report [] and fail here
     # rather than passing as "fast".
     assert all(findings[n] == ["docker-latest-base-tag/unpinned-from"] for n in sizes)
-    assert_normalized_cost(elapsed[-1], sizes[-1], _C696_MIRROR_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _C696_MIRROR_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
     assert_within(elapsed[-1], _C696_MIRROR_BUDGET)
 
 

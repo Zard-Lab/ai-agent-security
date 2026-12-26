@@ -160,7 +160,9 @@ def test_pg_anon_grant_hostile_sql_is_linear(tmp_path: Path) -> None:
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
     assert findings[sizes[-1]] == 0, "no GRANT here reaches anon, and no function is SECURITY DEFINER"
-    assert_normalized_cost(elapsed[-1], sizes[-1], _HOSTILE_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _HOSTILE_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
 
 
 def test_pg_anon_grant_pragma_quoted_in_a_literal_does_not_suppress(tmp_path: Path) -> None:

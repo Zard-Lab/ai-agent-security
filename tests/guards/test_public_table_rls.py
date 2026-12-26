@@ -285,7 +285,9 @@ def test_public_table_rls_hostile_grant_run_is_bounded(tmp_path: Path) -> None:
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
     assert findings[sizes[-1]] == 1, "public.notes, exposed by the anon grant, must still be reported"
-    assert_normalized_cost(elapsed[-1], sizes[-1], _GRANT_RUN_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _GRANT_RUN_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
 
 
 # --- #442 phase 2: a `/*` inside a dollar-quoted body cannot hide the SQL after it -------------

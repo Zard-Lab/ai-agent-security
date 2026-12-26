@@ -1,6 +1,7 @@
 # Guard
 * [acp-vulnerabilities](acp-vulnerabilities.md) - Agent Communication Protocol (ACP) implementation has security vulnerabilities.
 * [actions-allow-unsecure-commands](actions-allow-unsecure-commands.md) - GitHub Actions workflow sets ACTIONS_ALLOW_UNSECURE_COMMANDS to a truthy value.
+* [actions-app-token-broad-scope](actions-app-token-broad-scope.md) - A workflow mints a GitHub App token that reaches more repositories or permissions than the job needs.
 * [actions-confused-deputy-merge](actions-confused-deputy-merge.md) - An actor-only identity check gates a privileged merge/approve action on a pull_request_target-triggered job.
 * [actions-container-credential-hardcoded](actions-container-credential-hardcoded.md) - A GitHub Actions workflow job's container:/services: block has a hardcoded registry password.
 * [actions-debug-enabled](actions-debug-enabled.md) - ACTIONS_RUNNER_DEBUG/ACTIONS_STEP_DEBUG is set to true in a workflow, increasing runner log verbosity.
@@ -464,6 +465,10 @@
 * [ruby-unsafe-deserialization](ruby-unsafe-deserialization.md) - No unsafe deserialization of untrusted data (Marshal / YAML.load / Oj object mode) in Ruby code.
 * [ruby-unsafe-reflection](ruby-unsafe-reflection.md) - No dynamic Ruby class reflection (constantize/const_get) driven by a non-literal, attacker-influenceable name.
 * [ruby-weak-crypto](ruby-weak-crypto.md) - No weak / broken hash algorithm in Ruby application code.
+* [runner-credential-file-mount](runner-credential-file-mount.md) - An agent runner bind-mounts a credential from the host.
+* [runner-secret-in-env](runner-secret-in-env.md) - A secret reaches an agent runner's environment.
+* [runner-shared-network-datastore](runner-shared-network-datastore.md) - An agent runner shares a declared network or a network namespace with a datastore, a secret holder or another runner.
+* [runner-writable-control-plane](runner-writable-control-plane.md) - An agent runner can write a control-plane path on the host.
 * [rust-tls-verify-disabled](rust-tls-verify-disabled.md) - Rust client turns TLS certificate or hostname verification off.
 * [s3-bucket-canned-acl](s3-bucket-canned-acl.md) - S3 bucket AccessControl is not set to a public canned ACL (PublicRead/PublicReadWrite).
 * [s3-bucket-insecure-transport-allowed](s3-bucket-insecure-transport-allowed.md) - S3 bucket policy does not deny insecure (non-TLS) transport.

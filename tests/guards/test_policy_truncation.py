@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from agentsec.guards.policy_truncation import PolicyTruncationGuard
+from tests._timing import assert_growth
 from tests.guards._common import *  # noqa: F401,F403
 
 
@@ -189,24 +190,26 @@ def test_multiline_spawn_call_with_original_argv_fires(tmp_path: Path) -> None:
 
 def test_scales_linearly_with_slices_per_function(tmp_path: Path) -> None:
     """Thousands of `x = y[:N]` slices in one function must not rescan the function span once per
-    slice. Compares two sizes on the same machine (a ratio, so a slow runner does not flip it):
-    linear work gives ~4x for 4x the slices; the old per-slice rescan gave ~16x."""
-    import time
-
-    def run_once(n: int) -> tuple[float, list[object]]:
+    slice. Measured as a growth CLASS (#1265): this used to be a hand-rolled two-point ratio, the
+    one timing check in the suite with no repeats and no outlier vote, and it failed on the Windows
+    leg at 10.3x for 4x the slices on a healthy tree. The old per-slice rescan reads quadratic."""
+    sizes = [250, 500, 1000, 2000]
+    roots: dict[int, Path] = {}
+    for n in sizes:
         body = "".join(f"    t{i} = cmd[:500]\n" for i in range(n))
-        src = "import subprocess\n\ndef run(cmd):\n" + body + "    subprocess.run(cmd)\n"
         d = tmp_path / f"n{n}"
         d.mkdir()
-        (d / "policy_check.py").write_text(src, encoding="utf-8")
-        t0 = time.perf_counter()
-        found = PolicyTruncationGuard().run(d, _prof(d))
-        return time.perf_counter() - t0, list(found)
+        (d / "policy_check.py").write_text(
+            "import subprocess\n\ndef run(cmd):\n" + body + "    subprocess.run(cmd)\n", encoding="utf-8"
+        )
+        roots[n] = d
+    found: dict[int, list[object]] = {}
 
-    small, found_small = run_once(500)
-    big, found_big = run_once(2000)
-    assert found_small == [] and found_big == []  # no policy check on any slice: silent
-    assert big / max(small, 0.05) < 10
+    def scan(n: int) -> None:
+        found[n] = list(PolicyTruncationGuard().run(roots[n], _prof(roots[n])))
+
+    assert_growth(scan, sizes, expected="linear")
+    assert all(found[n] == [] for n in sizes)  # no policy check on any slice: silent
 
 
 def test_policy_truncation_pragma_quoted_in_a_string_does_not_suppress(tmp_path: Path) -> None:

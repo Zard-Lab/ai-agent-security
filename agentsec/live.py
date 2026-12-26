@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from agentsec import net
 from agentsec.findings import Finding
 from agentsec.ingest import (
-    garak_eval_total,
+    garak_eval_score,
     parse_garak,
     parse_jwt_tool,
     parse_promptfoo,
@@ -138,9 +138,9 @@ def _garak_counts(raw: str) -> tuple[int, int, int]:
 
     `attempts` is how many probe attempts it records. garak logs an attempt once when generated
     (status 1) and again when evaluated (status 2), so distinct `uuid`s are counted; a report with
-    no attempt lines falls back to the sum of the eval totals. `scored` is that sum alone, read by
-    the same `garak_eval_total` that `parse_garak` uses: findings come only from `eval` lines, so
-    a zero means the run tested nothing, and never hides a finding. `evaluated` is how many
+    no attempt lines falls back to the sum of the eval totals. `scored` is that sum alone, over
+    the lines the same `garak_eval_score` that `parse_garak` uses scores: findings come only from
+    those lines, so a zero means the run tested nothing, and never hides a finding. `evaluated` is how many
     distinct attempts reached status 2. It is per attempt, where an eval total is per detector
     and can exceed the attempt count, so it is what shows a run killed part-way through scoring.
     Counted here, not in `parse_garak`, so the parser contract `--ingest` shares stays put."""
@@ -164,9 +164,9 @@ def _garak_counts(raw: str) -> tuple[int, int, int]:
             else:
                 anonymous += 1
         elif e.get("entry_type") == "eval":
-            total = garak_eval_total(e)
-            if total is not None:
-                eval_total += max(total, 0)
+            score = garak_eval_score(e)
+            if score is not None:
+                eval_total += score[1]
     return (len(uuids) + anonymous) or eval_total, eval_total, len(evaluated)
 
 

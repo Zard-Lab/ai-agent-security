@@ -216,12 +216,37 @@ def parse_jwt_tool(raw: str) -> list[Finding]:
     return out
 
 
-def garak_eval_total(e: dict[str, Any]) -> int | None:
-    """How many attempts a garak `eval` line scored: its `total`, or `instances` when `total` is
-    absent; None when that value is not an int. One reader, shared with `live._garak_counts`, so a
-    report `parse_garak` draws a finding from is never counted as scoring nothing (#1250)."""
+def garak_eval_score(e: dict[str, Any]) -> tuple[int, int] | None:
+    """(passed, total) of a garak `eval` line, or None when the line scores nothing. `total` is
+    `instances` when `total` is absent, and an absent `passed` is 0. Both must be ints, never a
+    bool (an int subclass: `"total": true` is not one attempt, #1289 review), and the total must
+    be positive. The one predicate `parse_garak`, `garak_scored_total` and `live._garak_counts`
+    all read, so a line counts as scored exactly when the parser scores it: a report made only
+    of lines it skips reads as tested-nothing, never as tested and all-pass (#1250, #1289)."""
+    passed = e.get("passed", 0)
     total = e.get("total", e.get("instances", 0))
-    return total if isinstance(total, int) else None
+    if type(passed) is not int or type(total) is not int or total <= 0:
+        return None
+    return passed, total
+
+
+def garak_scored_total(raw: str) -> int:
+    """How many attempts a garak `*.report.jsonl` scored: the sum of the totals of the `eval`
+    lines `garak_eval_score` scores. `parse_garak` draws findings only from those lines, and each
+    line is stripped the way it strips them, so a zero means the report tested nothing and never
+    hides a finding. A malformed or unscored line is skipped and adds nothing."""
+    scored = 0
+    for line in raw.splitlines():
+        line = line.strip()
+        try:
+            e: Any = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(e, dict) and e.get("entry_type") == "eval":
+            score = garak_eval_score(e)
+            if score is not None:
+                scored += score[1]
+    return scored
 
 
 def parse_garak(raw: str) -> list[Finding]:
@@ -244,11 +269,11 @@ def parse_garak(raw: str) -> list[Finding]:
             continue
         if not isinstance(e, dict) or e.get("entry_type") != "eval":
             continue
-        passed = e.get("passed", 0)
-        total = garak_eval_total(e)
-        if not isinstance(passed, int) or total is None:
+        score = garak_eval_score(e)
+        if score is None:
             continue
-        if total <= 0 or passed >= total:
+        passed, total = score
+        if passed >= total:
             continue
         probe = str(e.get("probe") or "?")
         detector = str(e.get("detector") or "?")

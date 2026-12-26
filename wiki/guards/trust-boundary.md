@@ -43,7 +43,12 @@ what the local file tried to deny.
    directory so per-directory checks (shadow-deny, MCP-allowlist) compare siblings, not files from
    unrelated projects.
 3. **enable-all-project-mcp-servers** (HIGH): `enableAllProjectMcpServers: true`.
-4. **base-url-env-override** (HIGH): an `env` key matching `_BASE_URL$`/`_API_URL$`/`_ENDPOINT$`.
+4. **base-url-env-override** (HIGH, LOW on loopback): an `env` key matching
+   `_BASE_URL$`/`_API_URL$`/`_ENDPOINT$`. When the value is an http(s) URL whose host is literally
+   `localhost`, `127.0.0.0/8` or `::1`, the finding is LOW: that is how a local credential proxy or
+   model server is wired in, and the traffic stays on the machine. It is still reported, because a
+   checked-in value sends every teammate's traffic to whatever process holds that port. A LAN
+   address, `0.0.0.0`, a `${VAR}`, and any URL with userinfo or a backslash stay HIGH.
 5. **wildcard-permission-pattern** (HIGH): a `permissions.allow` entry that is a bare `"*"`, a bare
    tool name (`"Bash"`), or a tool pattern whose argument is an unconstrained `(*)`.
 6. **allow-list-with-no-deny-list** (MEDIUM): `permissions.allow` is non-empty and
@@ -72,6 +77,7 @@ what the local file tried to deny.
 |---|---|
 | `test_enable_all_project_mcp_servers_fires` / `test_enable_all_project_mcp_servers_false_is_safe` | The flag true vs. explicitly false |
 | `test_base_url_env_override_fires` / `test_ordinary_env_var_is_safe` | Base-URL-shaped key vs. an unrelated env var |
+| `test_base_url_on_loopback_is_low` / `test_base_url_that_is_not_literally_loopback_stays_high` | A literal loopback host is LOW; lookalike names, userinfo, a LAN address and `${VAR}` stay HIGH |
 | `test_wildcard_permission_fires` / `test_bare_star_permission_fires` / `test_scoped_permission_is_safe` | Wildcard shapes vs. an argument-scoped entry |
 | `test_allow_with_no_deny_fires` / `test_allow_with_deny_is_safe` | Allow-only vs. paired allow+deny |
 | `test_project_shadows_local_deny_fires` / `test_no_shadow_when_lists_agree_is_safe` | Cross-file shadow conflict vs. agreement |
@@ -90,8 +96,10 @@ what the local file tried to deny.
 - `allow-list-with-no-deny-list` is a coarse heuristic — a deliberately short, well-scoped allow-list
   with no deny-list is not actually risky, but is flagged anyway; the finding is MEDIUM, not HIGH,
   to reflect that it's weaker signal than the other five rules.
-- The base-URL check matches on key name only; an override achieved by a differently-named
-  mechanism (a proxy config elsewhere) is outside this guard's scope.
+- The base-URL check matches on key name, and reads the value only to tell loopback from the rest. A
+  loopback process that forwards elsewhere is therefore LOW like any other.
+- An override achieved by a differently-named mechanism (a proxy config elsewhere) is outside this
+  guard's scope.
 
 ## What this guard does NOT prove
 

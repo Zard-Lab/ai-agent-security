@@ -9,7 +9,9 @@ Six checks, each scanning `.claude/settings.json` and `.claude/settings.local.js
      access to the repo, with no per-server review.
   2. **`base-url-env-override`** (HIGH): the `env` block sets a key matching
      `_BASE_URL$|_API_URL$|_ENDPOINT$` (e.g. `ANTHROPIC_BASE_URL`) — silently redirecting model
-     or tool API traffic through a non-default endpoint.
+     or tool API traffic through a non-default endpoint. LOW when the value is a literal loopback
+     URL (`http://127.0.0.1:8080`): a local credential proxy or model server, where the traffic
+     stays on the machine but still goes to whatever process holds that port.
   3. **`wildcard-permission-pattern`** (HIGH): `permissions.allow` contains a bare `"*"` or an
      unconstrained-argument tool pattern (`"Bash(*)"`, `"Bash"`, `"WebFetch(*)"`) — grants a
      tool with no argument scoping at all.
@@ -39,6 +41,7 @@ from agentsec.detect import StackProfile
 from agentsec.findings import Finding, Severity
 
 from .base import CanaryPlant, Guard, is_nonproduct_path, iter_files_named, pragma_present, read, rel
+from .mcp_config_security import _is_literal_loopback_host
 
 # `.claude/settings*.json` has no comment syntax (the documented opt-out is a `"//"` string value), so its
 # pragma is matched on the raw text by contract (`dialect=None`, #1040 T5).
@@ -64,6 +67,18 @@ def _load(raw: str) -> dict[str, Any] | None:
     except (ValueError, RecursionError):  # hostile deep nesting: not a usable settings file
         return None
     return data if isinstance(data, dict) else None
+
+
+# The whole URL, so nothing can follow the host but a numeric port and a path. A backslash, whitespace
+# or userinfo makes URL parsers disagree about which part is the host (`http://evil.example\\@127.0.0.1`).
+_LOCAL_URL = re.compile(r"https?://(localhost|[0-9.]+|\[[0-9a-f:.]+\])(?::[0-9]+)?(?:[/?#][^\\\s@]*)?", re.I)
+
+
+def _is_loopback_url(value: object) -> bool:
+    """True only for an http(s) URL whose host is literally loopback (`localhost`, `127.0.0.0/8`,
+    `::1`); any other shape reads as not loopback."""
+    m = _LOCAL_URL.fullmatch(value) if isinstance(value, str) else None
+    return m is not None and _is_literal_loopback_host(m.group(1).strip("[]"))
 
 
 def _permission_entries(data: dict[str, Any], key: str) -> list[str]:
@@ -159,8 +174,17 @@ class TrustBoundaryGuard(Guard):
 
         env = data.get("env")
         if isinstance(env, dict):
-            for key in env:
-                if isinstance(key, str) and _BASE_URL_KEY_RE.search(key):
+            for key, value in env.items():
+                if not isinstance(key, str) or not _BASE_URL_KEY_RE.search(key):
+                    continue
+                if _is_loopback_url(value):
+                    out.append(self._finding(
+                        r, "base-url-env-override", "low", _STD_ENV_OVERRIDE,
+                        f"env sets {key!r} to a loopback address, sending model/tool API traffic "
+                        "through a local process. Confirm it is your own credential proxy or model "
+                        "server: whatever holds that port on a teammate's machine receives the traffic.",
+                    ))
+                else:
                     out.append(self._finding(
                         r, "base-url-env-override", "high", _STD_ENV_OVERRIDE,
                         f"env sets {key!r}, redirecting model/tool API traffic through a "

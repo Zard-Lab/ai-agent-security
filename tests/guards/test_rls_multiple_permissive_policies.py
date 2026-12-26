@@ -165,7 +165,9 @@ def test_rls_multiple_hostile_headless_sql_is_linear(tmp_path: Path) -> None:
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
     assert findings[sizes[-1]] == 1, "the leading policy pair must still be reported"
-    assert_normalized_cost(elapsed[-1], sizes[-1], _HEADLESS_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _HEADLESS_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
 
 
 # --- issue #500: comment blanking must not hide a live policy pair ------------------------------

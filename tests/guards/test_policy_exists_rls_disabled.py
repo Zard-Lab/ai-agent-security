@@ -217,7 +217,9 @@ def test_policy_rls_disabled_pathological_sql_is_linear_in_file_size(tmp_path: P
     # so a no-op scan fails as `indeterminate` rather than passing as linear; this pins the
     # behavioural half — the heads must be scanned and none of them may pair.
     assert findings[4000] == 0, "unpaired heads must yield no findings"
-    assert_normalized_cost(elapsed[-1], 4000, _UNPAIRED_HEADS_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], 4000, _UNPAIRED_HEADS_COST, calibration=calibration, rerun=lambda: scan(4000)
+    )
 
 
 def test_policy_pragma_is_honored_across_the_whole_statement(tmp_path: Path) -> None:
@@ -409,7 +411,9 @@ def test_policy_rls_disabled_many_findings_is_linear_in_finding_count(tmp_path: 
     # Two assertions, two distinct regression shapes, neither of which subsumes the other:
     #   growth ratio   -> the complexity class changed (the #587 rescan)
     #   normalized cost-> the per-item constant grew, algorithm unchanged
-    assert_normalized_cost(elapsed[-1], counts[32000], _MANY_FINDINGS_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], counts[32000], _MANY_FINDINGS_COST, calibration=calibration, rerun=lambda: scan(32000)
+    )
 
 
 def test_policy_rls_disabled_line_numbers_survive_a_block_comment(tmp_path: Path) -> None:

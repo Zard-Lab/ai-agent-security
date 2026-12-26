@@ -367,7 +367,8 @@ Anything else is shown as the tool printed it. A run that did execute shows its 
 `ran: 12 test(s), 1 finding(s)`. By default a skip does not change the exit code. Pass `--require-live`
 to make it exit `2` (INCOMPLETE) after the report is written; `--no-fail` does not suppress that. It also
 exits `2` when no live scanner flag was passed at all, since then nothing live ran.
-`--ingest promptfoo=PATH` with a report that holds zero test rows, or that cannot be read, gets the same kind of notice (footer,
+`--ingest promptfoo=PATH` with a report that holds zero test rows, `--ingest garak=PATH` with a report that
+scored zero attempts, or either one when the report cannot be read, gets the same kind of notice (footer,
 SARIF, the `report` artifact, one stderr line and an `INCOMPLETE:` CI line). It changes the exit code only
 under `live --require-live`, which then exits `2` as for a skipped scanner.
 
@@ -390,7 +391,7 @@ agentsec trifecta .
 
 ## 8. `coverage` — checklist score card
 
-The machine-readable security checklist (634 items, versioned + sha-stamped into every report) rendered as
+The machine-readable security checklist (639 items, versioned + sha-stamped into every report) rendered as
 a per-section score card for your detected stack, plus your remaining manual to-do list.
 
 ```bash
@@ -926,7 +927,7 @@ does not see it. Tracked as issue #708.
 
 | command | exit 0 | non-zero |
 |---|---|---|
-| `audit` / `live` / `scan` | no findings at/above `--fail-on` (or `--no-fail`) | findings hit the gate → exit 1; `2` = the `--baseline` FILE is missing or unreadable (nothing was scanned), or `live --require-live` and one of: a requested live scanner did not run or ran zero tests, an `--ingest promptfoo=PATH` report held zero test rows or could not be read, or no live scanner was requested (not suppressed by `--no-fail`) |
+| `audit` / `live` / `scan` | no findings at/above `--fail-on` (or `--no-fail`) | findings hit the gate → exit 1; `2` = the `--baseline` FILE is missing or unreadable (nothing was scanned), or `live --require-live` and one of: a requested live scanner did not run or ran zero tests, an `--ingest promptfoo=PATH` or `garak=PATH` report tested nothing (zero test rows or scored attempts) or could not be read, or no live scanner was requested (not suppressed by `--no-fail`) |
 | `ci add` | installed (or dry-run) cleanly | `1` = file conflict / N-A for stack; `2` = unknown component |
 | `detect` / `trifecta` / `doctor` / `coverage` / `report-gap` / `ci list` / `ci show` | always informational (0) | — |
 

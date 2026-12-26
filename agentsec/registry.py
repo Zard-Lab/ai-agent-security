@@ -9,6 +9,7 @@ from agentsec.checkmeta import CheckMeta
 from agentsec.detect import StackProfile
 from agentsec.guards.acp_vulnerabilities import AcpVulnerabilitiesGuard
 from agentsec.guards.actions_allow_unsecure_commands import ActionsAllowUnsecureCommandsGuard
+from agentsec.guards.actions_app_token_broad_scope import ActionsAppTokenBroadScopeGuard
 from agentsec.guards.actions_confused_deputy_merge import ActionsConfusedDeputyMergeGuard
 from agentsec.guards.actions_container_credential_hardcoded import (
     ActionsContainerCredentialHardcodedGuard,
@@ -507,6 +508,10 @@ from agentsec.guards.ruby_tls_verify_disabled import RubyTlsVerifyDisabledGuard
 from agentsec.guards.ruby_unsafe_deserialization import RubyUnsafeDeserializationGuard
 from agentsec.guards.ruby_unsafe_reflection import RubyUnsafeReflectionGuard
 from agentsec.guards.ruby_weak_crypto import RubyWeakCryptoGuard
+from agentsec.guards.runner_credential_file_mount import RunnerCredentialFileMountGuard
+from agentsec.guards.runner_secret_in_env import RunnerSecretInEnvGuard
+from agentsec.guards.runner_shared_network_datastore import RunnerSharedNetworkDatastoreGuard
+from agentsec.guards.runner_writable_control_plane import RunnerWritableControlPlaneGuard
 from agentsec.guards.rust_tls_verify_disabled import RustTlsVerifyDisabledGuard
 from agentsec.guards.s3_bucket_canned_acl import S3BucketCannedAclGuard
 from agentsec.guards.s3_bucket_insecure_transport_allowed import (
@@ -626,6 +631,7 @@ ALL_GUARDS: list[Guard] = [
     ActionsScriptInjectionGuard(),
     ActionsPersistedCredentialLeakGuard(),
     ActionsContainerCredentialHardcodedGuard(),
+    ActionsAppTokenBroadScopeGuard(),
     AiInstructionPoisoningGuard(),
     AiDockerGuard(),
     AnsibleNoLogDisabledOnSecretTaskGuard(),
@@ -642,6 +648,10 @@ ALL_GUARDS: list[Guard] = [
     ComposeSensitiveHostMountGuard(),
     ComposeDangerousHostDeviceGuard(),
     ComposeCredentialEnvLiteralGuard(),
+    RunnerSecretInEnvGuard(),
+    RunnerCredentialFileMountGuard(),
+    RunnerSharedNetworkDatastoreGuard(),
+    RunnerWritableControlPlaneGuard(),
     ComposeConnectionStringCredentialGuard(),
     ComposeResourceLimitsAbsentGuard(),
     ComposeImageDigestMissingGuard(),

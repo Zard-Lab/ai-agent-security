@@ -769,7 +769,9 @@ def test_policy_no_role_scope_pg_dump_conjuncts_cost_is_linear(tmp_path: Path) -
     )
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
-    assert_normalized_cost(elapsed[-1], sizes[-1], _C801_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _C801_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
     assert all(graded[n] == ["low"] for n in sizes), graded
 
 
@@ -781,7 +783,9 @@ def test_policy_no_role_scope_nested_or_cost_is_linear_in_depth(tmp_path: Path) 
     scan, graded = _grade_workload(tmp_path, "or", sizes, _right_nested_gated_or)
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
-    assert_normalized_cost(elapsed[-1], sizes[-1], _C801_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _C801_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
     assert all(graded[n] == ["high"] for n in sizes), graded
 
 
@@ -793,7 +797,9 @@ def test_policy_no_role_scope_redundant_paren_layers_cost_is_linear(tmp_path: Pa
     scan, graded = _grade_workload(tmp_path, "wrap", sizes, lambda n: f"{'(' * n}auth.uid() = id{')' * n}")
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
-    assert_normalized_cost(elapsed[-1], sizes[-1], _C801_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _C801_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
     assert all(graded[n] == ["low"] for n in sizes), graded
 
 

@@ -82,7 +82,9 @@ _LEGACY_UNANCHORED: frozenset[str] = frozenset()
 _FILE_SCOPED_PRAGMA: frozenset[str] = frozenset({
     "actions-confused-deputy-merge", "actions-container-credential-hardcoded",
     "actions-default-permissions-risky-event", "actions-persisted-credential-leak",
-    "actions-pr-self-hosted-runner",
+    "actions-pr-self-hosted-runner", "runner-secret-in-env", "runner-credential-file-mount",
+    "runner-shared-network-datastore", "runner-writable-control-plane",
+    "actions-app-token-broad-scope",
     "sql-readonly-gate-string-match", "saml-signature-validation-disabled",
     "js-python-source-interpolation",
     "untrusted-manifest-name-path-join",
@@ -576,6 +578,7 @@ _ANCHOR_STRING_FILE_LEVEL_ONLY: frozenset[str] = frozenset({
     "truthy-ownership-check",
     "compose-dangerous-host-device",
     "k8s-rbac-binds-default-serviceaccount", "langflow-auto-login-enabled",
+    "runner-secret-in-env", "runner-shared-network-datastore",
 })
 _ANCHOR_COMMENT_FILE_LEVEL_ONLY: frozenset[str] = frozenset({
     "compose-shared-mount-propagation", "compose-tmpfs-insecure-options", "docker-latest-base-tag",

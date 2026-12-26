@@ -15,7 +15,8 @@ the FastAPI route helpers), the per-route bare-factory matchers `PER_ROUTE_AUTH_
 shared LLM call-site matcher `LLM_CALL` (after the auth signals) and the OpenAI/Anthropic SDK
 `create` shape `LLM_SDK_CREATE` beside it, which only nominates a candidate: confirm one with
 `is_llm_sdk_create_call`. For compose, `HEADLESS_AGENT_RES` (headless coding-agent invocations) and
-`AGENT_RUNNER_IMAGES` (CI-runner and agent-sandbox images) back `compose_service_runs_untrusted_code`.
+`AGENT_RUNNER_IMAGES` (CI-runner and agent-sandbox images) back `compose_service_runs_untrusted_code`,
+and `DOCKER_SOCKET_PROXY_IMAGES` keeps a socket proxy out of `compose_service_probably_runs_untrusted_code`.
 
 The index is generated from each helper's own docstring by
 `python scripts/gen_guard_helpers_index.py --write`; `tests/test_guard_helpers_index.py` fails CI
@@ -53,7 +54,19 @@ Docker Compose
   iter_compose_files               All Docker Compose files under `root`: `compose.yaml`/`compose.yml`...
   is_compose_interpolation_only    True if `value` carries no literal baked into the compose file: a bare...
   iter_compose_services            Yield `(service_name, start_line, body_lines)` for each top-level...
+  compose_service_keys             A compose service's DIRECT keys (one `iter_compose_services` body) ->...
   compose_service_runs_untrusted_code Why a compose service (one `iter_compose_services` body) executes code...
+  compose_service_env              A compose service's `environment:` entries as `ComposeEnvVar(lineno...
+  compose_service_env_files        The `(lineno, path)` of each file a compose service loads through...
+  compose_service_mounts           A compose service's `volumes:` as `ComposeMount(lineno, kind, source...
+  compose_service_secrets          A compose service's own `secrets:` (one `iter_compose_services` body)...
+  compose_secret_definitions       A compose file's top-level `secrets:` -> `{name: (kind, value)}`, where...
+  compose_service_networks         The `(lineno, name)` of each network a compose service joins: those of...
+  compose_service_aliases          The `(lineno, "*name")` of each YAML alias a compose service's own...
+  compose_service_aliases_under    The `compose_service_aliases` that sit under one of `keys`, the...
+  compose_service_datastore        `datastore image <repo>` when a compose service runs a datastore image...
+  is_secret_env_name               True if an environment variable NAME holds a credential (`DB_PASSWORD`...
+  compose_service_probably_runs_untrusted_code Why a compose service PROBABLY executes code it did not ship, or...
 
 SQL text
   opens_sql_escape_string          True if the `'` at `quote_i` opens a Postgres `E'…'` escape string.
@@ -4759,6 +4772,18 @@ def _python_blank_spans(
     return comments, literal
 
 
+_PY_SOURCE_LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+\Z")
+
+
+def _python_source_lines(text: str) -> list[str]:
+    """`text` split into lines the way `ast` and `tokenize` number them, ends kept: on `\\n`,
+    `\\r\\n` and `\\r` only. NOT `str.splitlines()`, which also splits on U+2028/U+2029, `\\x0b`,
+    `\\x0c`, `\\x1c`-`\\x1e` and `\\x85`: a file carrying one of those inside a string literal
+    (base.py does, in `_JS_LINE_BOUNDARIES`) would shift every later `lineno` lookup by one row
+    per character. `"".join()` of the result is `text`. Linear."""
+    return [m.group(0) for m in _PY_SOURCE_LINE.finditer(text)]
+
+
 def _strip_python_strings_uncached(text: str, *, filename: str | Path = "<unknown>") -> str:
     """Blank triple-quoted string CONTENT (line numbers preserved), so anti-pattern EXAMPLES in
     docstrings/templates don't produce false positives in the guards that search for code patterns.
@@ -4784,7 +4809,7 @@ def _strip_python_strings_uncached(text: str, *, filename: str | Path = "<unknow
     tree = safe_ast_parse(text, filename=filename)
     if tree is None:
         return _strip_python_strings_regex(text)
-    lines = text.splitlines(keepends=True)
+    lines = _python_source_lines(text)
     literal_spans = _python_string_literal_spans(text)
 
     def _is_triple_quoted(node: ast.Constant | ast.JoinedStr) -> bool:
@@ -7405,6 +7430,25 @@ AGENT_RUNNER_IMAGES: frozenset[str] = frozenset({
     "jenkins/inbound-agent",          # Docker Hub
     "all-hands-ai/runtime",           # ghcr.io, the OpenHands sandbox runtime (pre-rename org)
     "openhands/runtime",              # ghcr.io, the OpenHands sandbox runtime
+    "coleam00/archon",                # ghcr.io, the Archon agent server (its deploy/docker-compose.yml,
+                                      # 2026-12-21); runs coding agents and PR test commands in-process
+})
+# Source repositories of agent servers that execute code they did not ship, as an image's
+# `org.opencontainers.image.source` label names them (host + path, lowercased, no scheme or `.git`).
+# Read from the Dockerfile a compose service BUILDS, for a runner that is built locally rather than
+# pulled: Archon's own compose file is `build: .` + `image: archon`, with no command and no labels,
+# and its Dockerfile carries this label (ITMC's field data on #1195, 2026-12-18).
+AGENT_RUNNER_SOURCE_REPOS: frozenset[str] = frozenset({
+    "github.com/coleam00/archon",
+})
+# Docker-socket proxies: they mount the socket so their clients do not have to, and they sit on a
+# network with those clients by design. A service built FROM one is a security control, not a
+# probable runner (`compose_service_probably_runs_untrusted_code`). Repository, no tag.
+DOCKER_SOCKET_PROXY_IMAGES: frozenset[str] = frozenset({
+    "tecnativa/docker-socket-proxy",  # github.com/Tecnativa/docker-socket-proxy
+    "linuxserver/socket-proxy",  # github.com/linuxserver/docker-socket-proxy
+    "lscr.io/linuxserver/socket-proxy",  # the same image on linuxserver's own registry
+    "wollomatic/socket-proxy",  # github.com/wollomatic/socket-proxy
 })
 # The explicit opt-in: `labels: {agentsec.runner: "true"}` (or the list form `agentsec.runner=true`).
 # The key may be quoted; it must be the label's own key, not text inside another label (`desc: "set
@@ -7441,10 +7485,11 @@ def _image_repository(ref: str) -> str:
     return "/".join(parts)
 
 
-def _service_keys(body_lines: list[tuple[int, str]]) -> dict[str, list[str]]:
-    """A compose service's DIRECT keys -> their text: the inline value plus every deeper line under
-    the key (a block list or mapping), comments stripped. Keys nested further down (`build:`'s own
-    `labels:`, `healthcheck:`'s `test:`) are not direct keys and are not returned."""
+def compose_service_keys(body_lines: list[tuple[int, str]]) -> dict[str, list[str]]:
+    """A compose service's DIRECT keys (one `iter_compose_services` body) -> their text: the inline
+    value plus every deeper line under the key (a block list or mapping), comments stripped. Keys
+    nested further down (`build:`'s own `labels:`, `healthcheck:`'s `test:`) are not direct keys and
+    are not returned."""
     keys: dict[str, list[str]] = {}
     child_indent: int | None = None
     current: str | None = None
@@ -7467,22 +7512,29 @@ def _service_keys(body_lines: list[tuple[int, str]]) -> dict[str, list[str]]:
     return keys
 
 
-def compose_service_runs_untrusted_code(body_lines: list[tuple[int, str]]) -> str | None:
+def compose_service_runs_untrusted_code(
+    body_lines: list[tuple[int, str]], *, compose_file: Path | None = None, root: Path | None = None
+) -> str | None:
     """Why a compose service (one `iter_compose_services` body) executes code it did not ship, or
     `None`. The agent-runner marker that the runtime-posture rules gate on (#1195): an explicit
     `agentsec.runner: "true"` label, an image in `AGENT_RUNNER_IMAGES`, or a `command:`/`entrypoint:`
-    that runs a headless coding agent (`HEADLESS_AGENT_RES`). Conservative on purpose: an LLM app, a
-    docker-socket mount or `privileged: true` is not a runner by itself. Commented-out lines never
+    that runs a headless coding agent (`HEADLESS_AGENT_RES`). Given `compose_file` (and the scan
+    `root`), a `build:` service also counts when the Dockerfile it builds starts a stage `FROM` a
+    runner image or carries an `org.opencontainers.image.source` label naming an
+    `AGENT_RUNNER_SOURCE_REPOS` repo (Archon's own compose file builds it locally). Conservative on
+    purpose: an LLM app, a docker-socket mount or `privileged: true` is not a runner by itself (see
+    `compose_service_probably_runs_untrusted_code` for that capped tier). Commented-out lines never
     count. Total: never raises.
 
     A lower bound, not a parser: it does not see a flow-mapping service (`r: {image: ...}`), an
     image or command inherited through a YAML anchor, `<<:` merge or `extends:`, an image named
     through interpolation (`${REG}/gitlab/gitlab-runner`; a `${VAR:-image}` default is read), a
-    `build:` service whose Dockerfile starts `FROM` a runner image, or an agent invocation past the
-    first 4,096 characters of a `command:`. A rule gated on it stays silent on those. A list-form
+    build whose context or Dockerfile is remote, interpolated, inline or outside `root`, a base
+    image named through a build `ARG`, or an agent invocation past the first 4,096 characters of a
+    `command:`. A rule gated on it stays silent on those. A list-form
     `command:` is read joined into one line, so a flag from a later element can complete an agent
     match (`[claude, --version, "ping -p"]` reads as runner)."""
-    keys = _service_keys(body_lines)
+    keys = compose_service_keys(body_lines)
     labels = keys.get("labels", [])
     inline = labels[0] if labels else ""
     # A flow collection (`[...]`/`{...}`) may be spread over several lines; read it whole. A block
@@ -7501,4 +7553,895 @@ def compose_service_runs_untrusted_code(body_lines: list[tuple[int, str]]) -> st
             hit = rx.search(text)
             if hit:
                 return f"headless agent {key} ({hit.group(0).strip()})"
+    if compose_file is not None and "build" in keys:
+        dockerfile = _compose_build_dockerfile(body_lines, compose_file, root)
+        if dockerfile is not None:
+            return _dockerfile_runner_reason(read(dockerfile))
     return None
+
+
+# A Dockerfile larger than this is not read for the build signal (a real one is a few KiB).
+_MAX_DOCKERFILE_BYTES = 1_000_000
+_BUILD_SUBKEY = re.compile(r"""^["']?(?P<key>context|dockerfile|dockerfile_inline)["']?\s*:\s*(?P<value>.*)$""")
+_BUILD_FLOW_SUBKEY = re.compile(
+    r"""(?<![\w.-])["']?(?P<key>context|dockerfile|dockerfile_inline)["']?\s*:\s*(?P<value>[^,}]*)"""
+)
+# A backslash escape inside a `LABEL` value (`\"`), neutralized before tokenizing so an escaped
+# quote cannot end the value early and expose the rest of it as a key.
+_ESCAPED_CHAR = re.compile(r"\\.")
+_DOCKERFILE_FROM = re.compile(r"^FROM\s+(?P<args>.*)$", re.I)
+_DOCKERFILE_LABEL = re.compile(r"^LABEL\s+(?P<args>.*)$", re.I)
+# One token of a `LABEL` instruction: a `key=value` pair (groups set), else a whole quoted string or
+# bare word (groups unset) that `finditer` steps over in one match. A quoted value is consumed whole,
+# so text inside it (`description="... org.opencontainers.image.source=..."`) is never read as a key.
+# Every span is bounded and every token is consumed by one match, so a long hostile `LABEL` line costs
+# a bounded amount per token rather than a re-scan from each character. A quoted value past 4,096
+# characters is read as words (a documented limit; a real label is far shorter).
+_LABEL_TOKEN = re.compile(
+    r"""
+    (?P<key>"[^"]{0,256}"|'[^']{0,256}'|[^\s="']{1,256})\s*=\s*
+    (?P<value>"[^"]{0,4096}"|'[^']{0,4096}'|[^\s"']{0,4096})
+    |"[^"]{0,4096}"|'[^']{0,4096}'|\S+
+    """,
+    re.VERBOSE,
+)
+_OCI_SOURCE_KEY = "org.opencontainers.image.source"
+
+
+def _service_key_block(
+    body_lines: list[tuple[int, str]], key: str
+) -> tuple[int | None, str, list[tuple[int, int, str]]]:
+    """A compose service's direct `key:` as `(key lineno or None, inline value, deeper lines)`, each
+    deeper line as `(lineno, indent, text)`, comments stripped. Unlike `compose_service_keys` it keeps
+    the indentation, so a caller can read only the key's own children and not a mapping nested under
+    one of them (`build: {args: {context: ...}}`, a `|` block scalar under an `environment:` entry).
+    The first occurrence of the key is read."""
+    key_lineno: int | None = None
+    inline = ""
+    deeper: list[tuple[int, int, str]] = []
+    child_indent: int | None = None
+    state = 0  # 0: key not seen yet, 1: collecting it, 2: done
+    for lineno, raw in body_lines[1:]:
+        line = strip_hash_comments(raw).rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if child_indent is None:
+            child_indent = indent
+        if indent == child_indent and not line.lstrip().startswith("-"):
+            m = _SERVICE_KEY.match(line)
+            if state == 1:
+                state = 2
+            if state == 0 and m is not None and m.group("key").lower() == key:
+                state = 1
+                key_lineno = lineno
+                inline = _strip_yaml_anchor(m.group("value"))
+        elif state == 1:
+            deeper.append((lineno, indent, line.strip()))
+    return key_lineno, inline, deeper
+
+
+def _own_children(deeper: list[tuple[int, int, str]]) -> list[tuple[int, str]]:
+    """The `(lineno, text)` lines of a `_service_key_block` at the key's first child indent: its own
+    entries, not lines nested further under one of them."""
+    if not deeper:
+        return []
+    first = deeper[0][1]
+    return [(lineno, text) for lineno, indent, text in deeper if indent == first]
+
+
+def _list_items(deeper: list[tuple[int, int, str]]) -> list[tuple[int, str, list[str]]]:
+    """A block list under a key as `(lineno, first-line text after "- ", continuation lines)`: each
+    `- ` line at the first child indent opens an item, and deeper lines until the next item are its
+    continuation (the long-syntax keys of `- type: bind` / `  source: ...`)."""
+    if not deeper:
+        return []
+    first = deeper[0][1]
+    items: list[tuple[int, str, list[str]]] = []
+    for lineno, indent, text in deeper:
+        if indent == first and text.startswith("-"):
+            items.append((lineno, text[1:].strip(), []))
+        elif indent > first and items:
+            if not items[-1][1] and not items[-1][2]:
+                items[-1] = (items[-1][0], text, [])  # `-` alone: the item starts on the next line
+            else:
+                items[-1][2].append(text)
+    return items
+
+
+def _opens_flow_quote(ch: str, prev: str) -> bool:
+    """True if `ch` opens a quoted scalar in a flow collection: a quote at the START of a scalar or
+    of a list entry's value (after `[`, `{`, `,`, `:` or `=`, spaces aside), so an apostrophe inside
+    a plain word does not."""
+    return (ch == '"' or ch == "'") and (not prev or prev in "[{,:=")
+
+
+def _flow_quote_next(quote: str, ch: str, nxt: str, escaped: bool) -> tuple[str, bool]:
+    """Inside a quoted flow scalar opened by `quote`: the quote still open after `ch` (`""` once it
+    closes) and whether the NEXT character is escaped. A backslash escapes inside double quotes; a
+    doubled single quote is one literal quote inside single quotes, as YAML defines them."""
+    if escaped:
+        return quote, False
+    if quote == '"' and ch == "\\":
+        return quote, True
+    if ch == quote:
+        if quote == "'" and nxt == "'":
+            return quote, True
+        return "", False
+    return quote, False
+
+
+def _flow_scan(text: str) -> tuple[str, list[str]]:
+    """One pass over a flow collection (`[a, {d: e}]`, `{k: v}`): the text with everything nested
+    below the outer level blanked, and the items of the outer level. Quote-aware (`_opens_flow_quote`,
+    `_flow_quote_next`): a comma or bracket inside a quoted scalar is text, not syntax. Linear;
+    unbalanced input degrades, it never raises."""
+    out: list[str] = []
+    items: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    quote = ""
+    escaped = False
+    prev = ""  # the last non-space character outside a quote
+    for i, ch in enumerate(text):
+        if quote:
+            quote, escaped = _flow_quote_next(quote, ch, text[i + 1:i + 2], escaped)
+            out.append(ch if depth <= 1 else " ")
+            if depth == 1:
+                cur.append(ch)
+            continue
+        if _opens_flow_quote(ch, prev):
+            quote = ch
+            out.append(ch if depth <= 1 else " ")
+            if depth == 1:
+                cur.append(ch)
+            prev = ch
+            continue
+        if ch in "{[":
+            depth += 1
+            out.append(ch if depth == 1 else " ")
+            if depth > 1:
+                cur.append(" ")
+        elif ch in "}]":
+            out.append(ch if depth == 1 else " ")
+            if depth == 1:
+                items.append("".join(cur))
+                cur = []
+            elif depth > 1:
+                cur.append(" ")
+            depth = max(depth - 1, 0)
+        elif ch == "," and depth == 1:
+            out.append(ch)
+            items.append("".join(cur))
+            cur = []
+        else:
+            out.append(ch if depth <= 1 else " ")
+            if depth == 1:
+                cur.append(ch)
+        if not ch.isspace():
+            prev = ch
+    if depth >= 1 and cur:
+        items.append("".join(cur))
+    return "".join(out), [i.strip() for i in items if i.strip()]
+
+
+def _flow_top_level(text: str) -> str:
+    """A flow mapping/sequence with everything nested below its own level blanked, so
+    `{context: ., args: {dockerfile: X}}` keeps only `context: .` as a top-level entry. Quote-aware
+    (`_flow_scan`)."""
+    return _flow_scan(text)[0]
+
+
+def _flow_items_raw(text: str) -> list[str]:
+    """The outer-level items of a flow collection, with nested collections inside an item kept
+    verbatim (unlike `_flow_scan`, which blanks them): `[{type: bind, source: /x}, y]` ->
+    `["{type: bind, source: /x}", "y"]`. Quote-aware like `_flow_scan`; linear; never raises."""
+    items: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    quote = ""
+    escaped = False
+    prev = ""
+    for i, ch in enumerate(text):
+        if quote:
+            quote, escaped = _flow_quote_next(quote, ch, text[i + 1:i + 2], escaped)
+            if depth >= 1:
+                cur.append(ch)
+            continue
+        if _opens_flow_quote(ch, prev):
+            quote = ch
+            if depth >= 1:
+                cur.append(ch)
+            prev = ch
+            continue
+        if ch in "{[":
+            depth += 1
+            if depth > 1:
+                cur.append(ch)
+        elif ch in "}]":
+            if depth == 1:
+                items.append("".join(cur))
+                cur = []
+            elif depth > 1:
+                cur.append(ch)
+            depth = max(depth - 1, 0)
+        elif ch == "," and depth == 1:
+            items.append("".join(cur))
+            cur = []
+        elif depth >= 1:
+            cur.append(ch)
+        if not ch.isspace():
+            prev = ch
+    if depth >= 1 and cur:
+        items.append("".join(cur))
+    return [i.strip() for i in items if i.strip()]
+
+
+def _flow_text(inline: str, deeper: list[tuple[int, int, str]]) -> str:
+    """A flow collection written over several lines, joined back into one string."""
+    return " ".join([inline, *(text for _, _, text in deeper)])
+
+
+def _compose_build_dockerfile(
+    body_lines: list[tuple[int, str]], compose_file: Path, root: Path | None
+) -> Path | None:
+    """The Dockerfile a compose service's `build:` names, or `None`: `build: ./ctx`, or the mapping
+    form's own `context:` and `dockerfile:` (block or flow; a key nested under `args:` or `labels:`
+    does not count), resolved against the compose file's directory. Not followed: a remote context
+    (`https://...`, `git@...`), an interpolated one (`${CTX}`), a build with `dockerfile_inline:`
+    (Compose builds the inline text, not the file on disk), a path outside `root` (default: the
+    compose file's directory), a missing file, a symlink loop, or a file over
+    `_MAX_DOCKERFILE_BYTES`. Total: never raises."""
+    _key_line, inline, deeper = _service_key_block(body_lines, "build")
+    found: dict[str, str] = {}
+    if inline.startswith("{"):
+        flow = _flow_top_level(_flow_text(inline, deeper))
+        for fm in _BUILD_FLOW_SUBKEY.finditer(flow):
+            found.setdefault(fm.group("key"), fm.group("value"))
+    elif inline:
+        found["context"] = inline
+    else:
+        for _lineno, line in _own_children(deeper):
+            if m := _BUILD_SUBKEY.match(line):
+                found.setdefault(m.group("key"), m.group("value"))
+    if "dockerfile_inline" in found:
+        return None
+    context = found.get("context", ".").strip().strip("\"'") or "."
+    name = found.get("dockerfile", "Dockerfile").strip().strip("\"'") or "Dockerfile"
+    if "$" in context or "$" in name or "://" in context or context.startswith("git@"):
+        return None
+    try:
+        bound = (root if root is not None else compose_file.parent).resolve()
+        path = (compose_file.parent / context / name).resolve()
+        if not path.is_relative_to(bound) or not path.is_file():
+            return None
+        if path.stat().st_size > _MAX_DOCKERFILE_BYTES:
+            return None
+    except (OSError, ValueError, RuntimeError):
+        # RuntimeError: `Path.resolve()` on a symlink loop in Python 3.12 (3.13+ raises OSError).
+        return None
+    return path
+
+
+def _dockerfile_runner_reason(text: str) -> str | None:
+    """Why a Dockerfile builds an agent runner, or `None`: a stage `FROM` an `AGENT_RUNNER_IMAGES`
+    image, or a `LABEL org.opencontainers.image.source` naming an `AGENT_RUNNER_SOURCE_REPOS` repo.
+    Any stage counts. Comments and continuation lines are handled the way Docker parses them; a
+    base image named through a build `ARG` is not resolved."""
+    text = join_dockerfile_continuations(drop_dockerfile_continuation_comments(text))
+    for raw in text.splitlines():
+        line = raw.strip()
+        if m := _DOCKERFILE_FROM.match(line):
+            refs = [tok for tok in m.group("args").split() if not tok.startswith("--")]
+            if refs and (repo := _image_repository(refs[0])) in AGENT_RUNNER_IMAGES:
+                return f"built FROM runner image {repo}"
+        elif lab := _DOCKERFILE_LABEL.match(line):
+            args = _ESCAPED_CHAR.sub("__", lab.group("args").strip())
+            head = args.split(None, 1)
+            if head and "=" not in head[0]:
+                # The legacy one-pair form: `LABEL key value`.
+                pairs = [(head[0], head[1] if len(head) > 1 else "")]
+            else:
+                pairs = [(p.group("key"), p.group("value")) for p in _LABEL_TOKEN.finditer(args) if p.group("key")]
+            for key, value in pairs:
+                if key.strip("\"'") == _OCI_SOURCE_KEY and (repo := _source_repo(value)) in AGENT_RUNNER_SOURCE_REPOS:
+                    return f"built from {repo} (OCI source label)"
+    return None
+
+
+def _dockerfile_from_repos(text: str) -> list[str]:
+    """The image repository each stage of a Dockerfile starts `FROM` (`--platform` flags skipped)."""
+    text = join_dockerfile_continuations(drop_dockerfile_continuation_comments(text))
+    out: list[str] = []
+    for raw in text.splitlines():
+        if m := _DOCKERFILE_FROM.match(raw.strip()):
+            refs = [tok for tok in m.group("args").split() if not tok.startswith("--")]
+            if refs:
+                out.append(_image_repository(refs[0]))
+    return out
+
+
+def _source_repo(value: str) -> str:
+    """`"https://github.com/coleam00/Archon.git"` or `git@github.com:coleam00/Archon` ->
+    `github.com/coleam00/archon`."""
+    v = value.strip().strip("\"'").lower()
+    for prefix in ("https://", "http://", "git+https://", "ssh://", "git://"):
+        if v.startswith(prefix):
+            v = v[len(prefix):]
+            break
+    head = v.split("/", 1)[0]
+    if "@" in head:
+        # `user@host:path` (scp form, any user) or `user@host/path`: drop the user, and turn the
+        # scp `:` into a path separator.
+        v = v.split("@", 1)[1]
+        if ":" in head.split("@", 1)[1]:
+            v = v.replace(":", "/", 1)
+    v = v.rstrip("/")
+    return v[:-len(".git")] if v.endswith(".git") else v
+
+
+# LLM-provider credential NAMES (never values): a service holding one in `environment:` calls a
+# model. A hint for the probable-runner tier only, never a marker on its own.
+LLM_PROVIDER_KEY_NAME = re.compile(
+    r"^(?:ANTHROPIC|OPENAI|AZURE_OPENAI|GEMINI|GOOGLE_GENERATIVE_AI|MISTRAL|GROQ|COHERE|DEEPSEEK|XAI"
+    r"|OPENROUTER|TOGETHER|FIREWORKS|PERPLEXITY)_API_KEY$|^CLAUDE_CODE_OAUTH_TOKEN$",
+    re.I,
+)
+_DOCKER_SOCKET_MOUNT = re.compile(r"(?<![\w.-])docker\.sock(?![\w.-])")
+# `[-]` spells the git credential store's name without the literal path, which
+# `credential-file-path-reference` would otherwise report in agentsec's own source.
+_GIT_CREDENTIAL_MOUNT = re.compile(r"(?<![\w.-])(?:\.gitconfig|\.git[-]credentials|\.ssh)(?![\w.-])")
+_ENV_NAME = re.compile(r"""^["']?(?P<name>[A-Za-z_][A-Za-z0-9_]*)["']?\s*(?:[:=]|$)""")
+
+
+class ComposeEnvVar(NamedTuple):
+    """One `environment:` entry of a compose service: its line, NAME and value. `value` is `None` when
+    the entry names a variable without a value (`- KEY`, `KEY:`), which Compose fills from the shell."""
+
+    lineno: int
+    name: str
+    value: str | None
+
+
+# A YAML anchor (`&name`) in front of a value: it labels the value and is not part of it.
+_YAML_ANCHOR = re.compile(r"^&[^\s,\[\]{}]+(?:\s+|$)")
+
+
+def _strip_yaml_anchor(value: str) -> str:
+    """`value` stripped, without a leading anchor (`&env {A: 1}` -> `{A: 1}`)."""
+    return _YAML_ANCHOR.sub("", value.strip(), count=1)
+
+
+def _unquote(value: str) -> str:
+    """`value` stripped, without one pair of matching outer quotes. Inside single quotes YAML's
+    escaped quote `''` reads as `'` (`'it''s'` -> `it's`); a double-quoted or plain value keeps `''`.
+    No anchor handling: for text that is part of a YAML scalar rather than a whole one (the value
+    after `=` in `- KEY=&x`)."""
+    v = value.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        return v[1:-1].replace("''", "'") if v[0] == "'" else v[1:-1]
+    return v
+
+
+def _strip_scalar_quotes(value: str) -> str:
+    """A whole YAML scalar (a mapping value, a list entry, a flow item) without its leading anchor
+    and outer quotes."""
+    return _unquote(_strip_yaml_anchor(value))
+
+
+def _env_entry(text: str, mapping: bool) -> tuple[str, str | None] | None:
+    """`(name, value)` of one `environment:` entry: `KEY: v` in a mapping, `KEY=v` / `KEY` in a list
+    (a whole quoted list entry, `"KEY=v"`, is unquoted first)."""
+    e = text.strip()
+    if not mapping:
+        e = _strip_scalar_quotes(e)
+    m = _ENV_NAME.match(e)
+    if m is None:
+        return None
+    if e[m.end() - 1:m.end()] not in (":", "="):
+        return m.group("name"), None  # `- KEY`: no value, Compose reads it from the shell
+    if not mapping:
+        # `- KEY=v` is ONE scalar: `v` is text, so a leading `&` is part of it, not an anchor.
+        return m.group("name"), _unquote(e[m.end():])  # `- KEY=` is the empty string
+    rest = _strip_yaml_anchor(e[m.end():])
+    if rest in ("", "~", "null", "Null", "NULL"):
+        return m.group("name"), None  # `KEY:` (or `KEY: &a`) is YAML null: same as `- KEY`
+    return m.group("name"), _unquote(rest)
+
+
+def compose_service_env(body_lines: list[tuple[int, str]]) -> list[ComposeEnvVar]:
+    """A compose service's `environment:` entries as `ComposeEnvVar(lineno, name, value)`: the block
+    list (`- KEY=v`, `- KEY`, `- "KEY=v"`), the block mapping (`KEY: v`, `KEY:`) and the flow forms
+    (`[KEY=v, ...]`, `{KEY: v}`, over one or several lines). Only the key's own entries: the lines of
+    a `|`/`>` block scalar under an entry are its value, not names. Values have their outer quotes
+    removed and are otherwise verbatim (an interpolation stays `${VAR}`); a block-scalar value reads as
+    its indicator (`|`). `env_file:` contents are not read. Total.
+
+    YAML anchors are dropped from values (`A: &t x` reads `x`). Aliases and merge keys (`*name`,
+    `<<: *name`) are NOT resolved, because the anchor lives elsewhere in the file: an aliased entry is
+    missing from the result. Check `compose_service_aliases` before reading an empty result as "none".
+
+    Pragma anchoring: a block entry carries its own line, but EVERY entry of a flow collection carries
+    the `environment:` key's line, even when the collection spans several lines (`{` on the key line,
+    one `A: x,` per line below). A per-line pragma on an entry's own line inside a multi-line flow
+    collection therefore does not reach that entry's finding. Workaround: put the pragma on the line
+    that opens the collection (the key's line), or write the entries in block style."""
+    key_line, inline, deeper = _service_key_block(body_lines, "environment")
+    out: list[ComposeEnvVar] = []
+    if key_line is None:
+        return out
+    if inline.startswith(("[", "{")):
+        mapping = inline.startswith("{")
+        for item in _flow_items_raw(_flow_text(inline, deeper)):
+            if (pair := _env_entry(item, mapping)) is not None:
+                out.append(ComposeEnvVar(key_line, *pair))
+        return out
+    if deeper and deeper[0][2].startswith("-"):
+        for lineno, first, _rest in _list_items(deeper):
+            if (pair := _env_entry(first, False)) is not None:
+                out.append(ComposeEnvVar(lineno, *pair))
+        return out
+    for lineno, text in _own_children(deeper):
+        if (pair := _env_entry(text, True)) is not None:
+            out.append(ComposeEnvVar(lineno, *pair))
+    return out
+
+
+def _compose_env_names(body_lines: list[tuple[int, str]]) -> list[str]:
+    """The NAMES of `compose_service_env`."""
+    return [v.name for v in compose_service_env(body_lines)]
+
+
+def compose_service_env_files(body_lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """The `(lineno, path)` of each file a compose service loads through `env_file:`: the scalar form
+    (`env_file: .env`), a block or flow list, and the long syntax (`- path: ./x.env` with
+    `required:`). Paths are verbatim (relative to the compose file). The files are not read. Total.
+    A flow list's entries all carry the key's line, even over several lines: a pragma for one of them
+    goes on the key's line, or use block style (see `compose_service_env`)."""
+    key_line, inline, deeper = _service_key_block(body_lines, "env_file")
+    if key_line is None:
+        return []
+    if inline.startswith("["):
+        return [(key_line, _strip_scalar_quotes(i)) for i in _flow_items_raw(_flow_text(inline, deeper))]
+    if inline:
+        return [(key_line, _strip_scalar_quotes(inline))]
+    out: list[tuple[int, str]] = []
+    for lineno, first, rest in _list_items(deeper):
+        long_form = [ln for ln in (first, *rest) if (m := _LONG_KEY.match(ln)) and m.group("key") == "path"]
+        if long_form:
+            m = _LONG_KEY.match(long_form[0])
+            if m is not None and m.group("value"):
+                out.append((lineno, _strip_scalar_quotes(m.group("value"))))
+        elif first and not _LONG_KEY.match(first):
+            out.append((lineno, _strip_scalar_quotes(first)))
+    return out
+
+
+# One `key: value` line of a long-syntax list item (`type: bind`, `source: ./x`, `read_only: true`).
+# The colon must be followed by a space or the end of the line, so the short syntax `data:/var/lib`
+# is never read as a key.
+_LONG_KEY = re.compile(r"""^["']?(?P<key>[a-z_]+)["']?\s*:(?:\s+(?P<value>.*))?$""")
+_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+_TRUE_WORDS = frozenset({"true", "yes", "on"})
+
+
+class ComposeMount(NamedTuple):
+    """One `volumes:` entry of a compose service. `kind` is `bind` (a host path), `volume` (a named or
+    anonymous volume), `tmpfs`, or `unknown` (an interpolated source with no default to read)."""
+
+    lineno: int
+    kind: str
+    source: str
+    target: str
+    read_only: bool
+
+
+def _mount_kind(source: str, declared: str = "") -> str:
+    if declared in ("bind", "volume", "tmpfs", "npipe", "image", "cluster"):
+        return "bind" if declared == "npipe" else declared
+    s = source
+    if m := _IMAGE_VAR_DEFAULT.match(s):
+        s = m.group("default").strip()
+    elif s.startswith("$"):
+        return "bind" if "/" in s or "\\" in s else "unknown"
+    if not s:
+        return "volume"
+    if s.startswith(("/", ".", "~", "\\")) or _WINDOWS_DRIVE.match(s):
+        return "bind"
+    return "volume"
+
+
+def _split_outside_interpolation(s: str) -> list[str]:
+    """`s` split on `:` except inside a `${...}` interpolation (`${DATA:-data}:/x` -> two parts)."""
+    parts: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "$" and s[i + 1:i + 2] == "{":
+            depth += 1
+            cur.append("${")
+            i += 2
+            continue
+        if ch == "}" and depth:
+            depth -= 1
+        if ch == ":" and not depth:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
+    return parts
+
+
+def _short_mount(lineno: int, entry: str) -> ComposeMount | None:
+    s = _strip_scalar_quotes(entry)
+    if not s:
+        return None
+    parts = _split_outside_interpolation(s)
+    # `C:\\x:/dst` or `C:/x:/dst` is a Windows drive; `a:/data` and `a:/data:ro` are a volume named `a`.
+    if _WINDOWS_DRIVE.match(s) and (parts[1].startswith("\\") or (len(parts) >= 3 and parts[2].startswith("/"))):
+        parts = [parts[0] + ":" + parts[1], *parts[2:]]
+    if len(parts) == 1:
+        return ComposeMount(lineno, "volume", "", parts[0], False)
+    opts = {o.strip().lower() for o in ",".join(parts[2:]).split(",")}
+    return ComposeMount(lineno, _mount_kind(parts[0]), parts[0], parts[1], bool(opts & {"ro", "readonly"}))
+
+
+def _long_mount(lineno: int, pairs: dict[str, str]) -> ComposeMount:
+    source = _strip_scalar_quotes(pairs.get("source", pairs.get("src", "")))
+    target = _strip_scalar_quotes(pairs.get("target", pairs.get("destination", pairs.get("dst", ""))))
+    ro = _strip_scalar_quotes(pairs.get("read_only", pairs.get("readonly", ""))).lower() in _TRUE_WORDS
+    declared = _strip_scalar_quotes(pairs.get("type", "")).lower()
+    return ComposeMount(lineno, _mount_kind(source, declared), source, target, ro)
+
+
+def _flow_pairs(item: str) -> dict[str, str]:
+    """The top-level `key: value` pairs of a one-line flow mapping (`{type: bind, source: /x}`)."""
+    pairs: dict[str, str] = {}
+    for part in _flow_items_raw(item):
+        if m := _LONG_KEY.match(part.strip()):
+            pairs.setdefault(m.group("key"), (m.group("value") or "").strip())
+    return pairs
+
+
+def compose_service_mounts(body_lines: list[tuple[int, str]]) -> list[ComposeMount]:
+    """A compose service's `volumes:` as `ComposeMount(lineno, kind, source, target, read_only)`: the
+    short syntax (`./src:/dst:ro`, `name:/dst`, `/dst`, a Windows `C:\\x:/dst`), the long syntax
+    (`- type: bind` / `source:` / `target:` / `read_only:`) and flow lists of either. `kind` is read
+    from the source the way Compose does (a path is a bind, a bare name a named volume); a
+    `${VAR:-default}` source reads as its default. A long-syntax `bind:` / `volume:` sub-mapping is
+    ignored. Total: an entry it cannot read is skipped, never raised on.
+
+    YAML anchors are dropped from values (`A: &t x` reads `x`). Aliases and merge keys (`*name`,
+    `<<: *name`) are NOT resolved, because the anchor lives elsewhere in the file: an aliased entry is
+    missing from the result. Check `compose_service_aliases` before reading an empty result as "none".
+    A flow list's entries all carry the key's line, even over several lines: a pragma for one of them
+    goes on the key's line, or use block style (see `compose_service_env`)."""
+    key_line, inline, deeper = _service_key_block(body_lines, "volumes")
+    out: list[ComposeMount] = []
+    if key_line is None:
+        return out
+    if inline.startswith("["):
+        for item in _flow_items_raw(_flow_text(inline, deeper)):
+            if item.startswith("{"):
+                out.append(_long_mount(key_line, _flow_pairs(item)))
+            elif (mount := _short_mount(key_line, item)) is not None:
+                out.append(mount)
+        return out
+    for lineno, first, rest in _list_items(deeper):
+        if first.startswith("{"):
+            out.append(_long_mount(lineno, _flow_pairs(first)))
+            continue
+        if _LONG_KEY.match(first):
+            pairs: dict[str, str] = {}
+            for ln in (first, *rest):
+                if (m := _LONG_KEY.match(ln)) and m.group("value") is not None:
+                    pairs.setdefault(m.group("key"), m.group("value").strip())
+            out.append(_long_mount(lineno, pairs))
+        elif (mount := _short_mount(lineno, first)) is not None:
+            out.append(mount)
+    return out
+
+
+class ComposeSecretRef(NamedTuple):
+    """One entry of a compose service's own `secrets:`: the top-level secret it names (`source`) and the
+    `target` it asked for (empty when Compose uses the default, `/run/secrets/<source>`)."""
+
+    lineno: int
+    source: str
+    target: str
+
+
+def _secret_ref(lineno: int, source: str, target: str = "") -> ComposeSecretRef | None:
+    s = _strip_scalar_quotes(source)
+    if not s or s.startswith("*"):
+        return None  # an alias names an anchor elsewhere in the file: `compose_service_aliases` reports it
+    return ComposeSecretRef(lineno, s, _strip_scalar_quotes(target))
+
+
+def compose_service_secrets(body_lines: list[tuple[int, str]]) -> list[ComposeSecretRef]:
+    """A compose service's own `secrets:` (one `iter_compose_services` body) as
+    `ComposeSecretRef(lineno, source, target)`: the short syntax (`- gh_token`, `[gh_token, x]`) and
+    the long syntax (`- source: gh_token` with `target:`, or a flow `{source: gh_token}`). Only the
+    service's direct key: `build:`'s own `secrets:` are build-time secrets, never present when the
+    container runs, and are not read. An aliased entry (`- *x`, `secrets: *x`) is skipped, not
+    resolved: check `compose_service_aliases` before reading an empty result as "none". Total."""
+    key_line, inline, deeper = _service_key_block(body_lines, "secrets")
+    out: list[ComposeSecretRef] = []
+    if key_line is None:
+        return out
+
+    def add(ref: ComposeSecretRef | None) -> None:
+        if ref is not None:
+            out.append(ref)
+
+    if inline.startswith("["):
+        for item in _flow_items_raw(_flow_text(inline, deeper)):
+            if item.startswith("{"):
+                pairs = _flow_pairs(item)
+                add(_secret_ref(key_line, pairs.get("source", ""), pairs.get("target", "")))
+            else:
+                add(_secret_ref(key_line, item))
+        return out
+    for lineno, first, rest in _list_items(deeper):
+        if first.startswith("{"):
+            pairs = _flow_pairs(first)
+        elif _LONG_KEY.match(first):
+            pairs = {}
+            for ln in (first, *rest):
+                if (m := _LONG_KEY.match(ln)) and m.group("value") is not None:
+                    pairs.setdefault(m.group("key"), m.group("value").strip())
+        else:
+            add(_secret_ref(lineno, first))
+            continue
+        add(_secret_ref(lineno, pairs.get("source", ""), pairs.get("target", "")))
+    return out
+
+
+_TOP_SECRETS_KEY = re.compile(r"""^["']?secrets["']?\s*:(?P<value>.*)$""")
+_FALSE_WORDS = frozenset({"false", "no", "off"})
+
+
+def compose_secret_definitions(text: str) -> dict[str, tuple[str, str]]:
+    """A compose file's top-level `secrets:` -> `{name: (kind, value)}`, where `kind` says where Compose
+    takes the secret from: `file` (a host path, `value` as written), `environment` (a variable of the
+    shell that runs Compose, `value` its name), `external` (created outside this file, `value` empty),
+    or `""` when the entry has none of those keys (an alias, a typo). The block form (`gh:` then
+    `file: ./gh.txt`) and a flow mapping per entry (`gh: {file: ./gh.txt}`) are read; the `secrets:`
+    key must start at column 0, and a whole-block flow mapping (`secrets: {gh: ...}`) is not read.
+    Total."""
+    raw_pairs: dict[str, dict[str, str]] = {}
+    in_block = False
+    name_indent: int | None = None
+    current: str | None = None
+    for raw in text.splitlines():
+        line = strip_hash_comments(raw).rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent == 0:
+            m = _TOP_SECRETS_KEY.match(line)
+            in_block = m is not None and not m.group("value").strip()
+            name_indent = None
+            current = None
+            continue
+        if not in_block:
+            continue
+        if name_indent is None:
+            name_indent = indent
+        if indent == name_indent:
+            m = _SERVICE_KEY.match(line)
+            current = m.group("key") if m else None
+            if current is not None and m is not None:
+                value = _strip_yaml_anchor(m.group("value").strip())
+                pairs = raw_pairs.setdefault(current, {})
+                if value.startswith("{"):
+                    for k, v in _flow_pairs(value).items():
+                        pairs.setdefault(k, v)
+        elif indent > name_indent and current is not None and (lm := _LONG_KEY.match(line.strip())):
+            raw_pairs[current].setdefault(lm.group("key"), (lm.group("value") or "").strip())
+    out: dict[str, tuple[str, str]] = {}
+    for name, pairs in raw_pairs.items():
+        if file := _strip_scalar_quotes(pairs.get("file", "")):
+            out[name] = ("file", file)
+        elif env := _strip_scalar_quotes(pairs.get("environment", "")):
+            out[name] = ("environment", env)
+        elif "external" in pairs and _strip_scalar_quotes(pairs["external"]).lower() not in _FALSE_WORDS:
+            out[name] = ("external", "")
+        else:
+            out[name] = ("", "")
+    return out
+
+
+_NETWORK_NAME = re.compile(r"""^["']?(?P<name>[A-Za-z0-9_.-]+)["']?\s*(?::.*)?$""")
+
+
+def compose_service_networks(body_lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """The `(lineno, name)` of each network a compose service joins: those of its own `networks:` (the
+    block list `- backend`, the block mapping `backend:` with or without `aliases:` under it, and the
+    flow forms `[a, b]`, `{a: {}, b: null}`), or, when it has neither `networks:` nor `network_mode:`,
+    Compose's implicit `default` network, anchored on the service's own line. A service with
+    `network_mode:` (host, none, `service:x`) and no `networks:` joins none of the project networks.
+    An aliased `networks: *x` and a service-level merge key (`<<: *base`, which may itself carry
+    `networks:` or `network_mode:`) are not resolved (`compose_service_aliases`), so `default` is then a
+    guess. Total. A flow collection's entries all carry the key's line, even over several lines: a
+    pragma for one of them goes on the key's line, or use block style (see `compose_service_env`)."""
+    key_line, inline, deeper = _service_key_block(body_lines, "networks")
+    if key_line is None:
+        if not body_lines or _service_key_block(body_lines, "network_mode")[0] is not None:
+            return []
+        return [(body_lines[0][0], "default")]
+    out: list[tuple[int, str]] = []
+    if inline.startswith(("[", "{")):
+        for item in _flow_items_raw(_flow_text(inline, deeper)):
+            if m := _NETWORK_NAME.match(item.strip()):
+                out.append((key_line, m.group("name")))
+        return out
+    for lineno, text in _own_children(deeper):
+        entry = text[1:].strip() if text.startswith("-") else text
+        if m := _NETWORK_NAME.match(entry):
+            out.append((lineno, m.group("name")))
+    return out
+
+
+# A YAML alias in a value position: a whole value (`key: *x`, `- *x`, `<<: *x`) or a flow entry
+# (`[*a, *b]`, `{k: *x}`). `ls *.txt` is not one: the `*` must start the value or the entry.
+_YAML_ALIAS = re.compile(r"(?:^|[\[{,]|(?:^|\s)-\s|:\s)\s*\*(?P<name>[^\s,\[\]{}]+)")
+
+
+def compose_service_aliases(body_lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """The `(lineno, "*name")` of each YAML alias a compose service's own lines use: an aliased value
+    (`environment: *env`, `- *mount`), a merge key (`<<: *common`, `<<: [*a, *b]`) or a flow entry.
+    The compose readers do not resolve aliases (the anchor is defined elsewhere in the file), so an
+    aliased block reads as empty: a rule that finds nothing should check this before reporting a
+    service clean. Comments are ignored. Text that only looks like an alias can be reported too: a
+    `: *x` or `, *x` run inside a quoted or unquoted command string, and the lines of a `|`/`>` block
+    scalar (the safe direction for a "could not read" signal). Total."""
+    out: list[tuple[int, str]] = []
+    for lineno, raw in body_lines[1:]:
+        line = strip_hash_comments(raw).strip()
+        for m in _YAML_ALIAS.finditer(line):
+            out.append((lineno, "*" + m.group("name")))
+    return out
+
+
+def _service_key_owners(body_lines: list[tuple[int, str]]) -> dict[int, str]:
+    """The service-level key (lower-cased, quotes removed) that owns each non-blank line of a service.
+    The ownership rule is `_service_key_block`'s, so a filter built on it and the compose readers always
+    agree on which lines are `environment:`/`volumes:`: a line at the service's key indent that does not
+    start with `-` starts a new key; every other line, including a same-indent `- item` list
+    (`environment:` then `- *one` at the same indent, valid YAML), belongs to the current key."""
+    owner: dict[int, str] = {}
+    key_indent: int | None = None
+    current = ""
+    for lineno, raw in body_lines[1:]:
+        line = strip_hash_comments(raw).rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if key_indent is None:
+            key_indent = indent
+        if indent == key_indent and not line.lstrip().startswith("-"):
+            current = line.strip().split(":", 1)[0].strip().strip("\"'").lower()
+        owner[lineno] = current
+    return owner
+
+
+def compose_service_aliases_under(
+    body_lines: list[tuple[int, str]], keys: frozenset[str]
+) -> list[tuple[int, str]]:
+    """The `compose_service_aliases` that sit under one of `keys`, the service-level keys a rule reads
+    (lower-case; `"<<"` for a merge key, which can carry any key). An alias elsewhere
+    (`logging: *default-logging`) cannot hide what the rule reads, so it should not make the service
+    read as unresolved. Line ownership follows `_service_key_block`, the readers' own rule. Total."""
+    owner = _service_key_owners(body_lines)
+    return [(n, a) for n, a in compose_service_aliases(body_lines) if owner.get(n) in keys]
+
+
+# Datastore images, by the LAST segment of the image repository (`bitnami/postgresql` ->
+# `postgresql`, `docker.elastic.co/elasticsearch/elasticsearch` -> `elasticsearch`): relational,
+# key-value, document, search, vector and object stores. Curated, not exhaustive.
+DATASTORE_IMAGE_NAMES: frozenset[str] = frozenset({
+    "postgres", "postgresql", "postgis", "pgvector", "pgvecto-rs", "timescaledb", "timescaledb-ha",
+    "supabase-postgres", "ferretdb",
+    "mysql", "mariadb", "percona", "percona-server", "cockroach",
+    "redis", "redis-stack", "redis-stack-server", "valkey", "keydb", "dragonfly", "memcached",
+    "mongo", "mongodb", "mongodb-community-server", "couchdb", "rethinkdb", "arangodb", "surrealdb",
+    "cassandra", "scylla", "clickhouse-server", "influxdb", "neo4j",
+    "elasticsearch", "opensearch", "meilisearch", "typesense",
+    "qdrant", "chroma", "weaviate", "milvus",
+    "minio",
+})
+
+
+def compose_service_datastore(body_lines: list[tuple[int, str]]) -> str | None:
+    """`datastore image <repo>` when a compose service runs a datastore image (`DATASTORE_IMAGE_NAMES`,
+    matched on the repository's last segment, so a registry, an org and a tag are all ignored), else
+    `None`. Read from `image:` only: a service name or a `build:` is not evidence. Total."""
+    images = compose_service_keys(body_lines).get("image", [])
+    if not images:
+        return None
+    repo = _image_repository(images[0])
+    if repo.rsplit("/", 1)[-1] in DATASTORE_IMAGE_NAMES:
+        return f"datastore image {repo}"
+    return None
+
+
+# Environment variable NAMES that hold a credential: a name containing one of the substrings, or
+# ending in one of the suffixes, unless it only points at one (`_FILE`) or is a flag. Moved here from
+# `compose_credential_env_literal` so the literal guards and the runner rules share one vocabulary.
+_SECRET_NAME_SUBSTRINGS = (
+    "PASSWORD", "PASSPHRASE", "TOKEN", "SECRET", "API_KEY", "APIKEY",
+    "PRIVATE_KEY", "ACCESS_KEY", "SECRET_KEY", "ENCRYPTION_KEY", "CREDENTIAL",
+)
+_SECRET_NAME_SUFFIXES = ("_PASS", "_PWD", "PASSWD", "_SALT", "_DSN")
+_SECRET_NAME_FILE_SUFFIX = "_FILE"  # nosec B105 (a name-matching suffix, not a credential)
+_SECRET_NAME_FLAG_FRAGMENTS = ("ALLOW_EMPTY_", "RANDOM_")
+
+
+def is_secret_env_name(name: str) -> bool:
+    """True if an environment variable NAME holds a credential (`DB_PASSWORD`, `GITHUB_TOKEN`,
+    `STRIPE_SECRET_KEY`, `DATABASE_DSN`), case-insensitive. A name that only points at one
+    (`POSTGRES_PASSWORD_FILE`) or is a flag (`MYSQL_ALLOW_EMPTY_PASSWORD`, `MYSQL_RANDOM_ROOT_PASSWORD`)
+    is not. Names only: a value is never read. Shared by the compose and Kubernetes literal-credential
+    guards."""
+    key = name.strip().upper()
+    if not (any(s in key for s in _SECRET_NAME_SUBSTRINGS) or key.endswith(_SECRET_NAME_SUFFIXES)):
+        return False
+    if key.endswith(_SECRET_NAME_FILE_SUFFIX):
+        return False
+    return not any(fragment in key for fragment in _SECRET_NAME_FLAG_FRAGMENTS)
+
+
+def compose_service_probably_runs_untrusted_code(
+    body_lines: list[tuple[int, str]],
+    *,
+    provider_key_counts: bool = True,
+    compose_file: Path | None = None,
+    root: Path | None = None,
+) -> str | None:
+    """Why a compose service PROBABLY executes code it did not ship, or `None`: the capped-severity
+    tier below `compose_service_runs_untrusted_code` (check that first; this one does not repeat it).
+    A service built locally (`build:`) that sets no `command:`/`entrypoint:` (it runs the image's own
+    CMD, as an agent server does) and also mounts the docker socket, mounts a git credential
+    (`.gitconfig`, git's credential store, `.ssh`), or names an LLM-provider key in `environment:`
+    (`LLM_PROVIDER_KEY_NAME`). ITMC's heuristic on #1195. A key that arrives through `env_file:` is
+    not seen (the file's contents are not read). Commented-out lines never count. Total.
+
+    Deliberately broad: a locally built LLM web app that holds a provider key (a FastAPI RAG service
+    with `OPENAI_API_KEY`) also reads as probable. Its image's CMD is not inspected. So a rule that
+    gates on this tier must cap its severity and present the finding as a review signal, never as a
+    proven runner. `provider_key_counts=False` drops the provider-key signal and keeps the two mounts:
+    for a rule that reports secrets in the environment, that key would be both the evidence and the
+    finding, and it reads every locally built LLM app as a runner (13 findings on the flagship).
+
+    Given `compose_file` (and the scan `root`), the build's Dockerfile is read the way
+    `compose_service_runs_untrusted_code` reads it, and a service whose LAST stage is built `FROM` a
+    `DOCKER_SOCKET_PROXY_IMAGES` image is not a probable runner (a last stage `FROM` an earlier stage's
+    alias is not resolved, so it stays probable): a socket proxy mounts the socket for
+    its clients and shares their network by design (the flagship's hardened `docker-proxy`). Without
+    `compose_file` the Dockerfile is not read and such a proxy still reads as probable."""
+    keys = compose_service_keys(body_lines)
+    if "build" not in keys or "command" in keys or "entrypoint" in keys:
+        return None
+    if compose_file is not None:
+        dockerfile = _compose_build_dockerfile(body_lines, compose_file, root)
+        stages = _dockerfile_from_repos(read(dockerfile)) if dockerfile is not None else []
+        if stages and stages[-1] in DOCKER_SOCKET_PROXY_IMAGES:
+            return None  # the shipped (last) stage; a proxy used only as a build stage does not count
+    volumes = " ".join(keys.get("volumes", []))
+    if _DOCKER_SOCKET_MOUNT.search(volumes):
+        hint = "mounts the docker socket"
+    elif _GIT_CREDENTIAL_MOUNT.search(volumes):
+        hint = "mounts a git credential"
+    elif not provider_key_counts:
+        return None
+    else:
+        key = next((n for n in _compose_env_names(body_lines) if LLM_PROVIDER_KEY_NAME.match(n)), None)
+        if key is None:
+            return None
+        hint = f"holds {key} in environment"
+    return f"probable runner: built locally, runs its image's own command, {hint}"

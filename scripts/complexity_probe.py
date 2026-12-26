@@ -409,17 +409,59 @@ def classify(ratios: Sequence[float], multiplier: float) -> Classification:
     median = statistics.median(ratios)
     if median <= 0:
         return "indeterminate"
-    exponent = _exponent(median, multiplier)
-    if exponent < _LINEAR_MAX:
-        return "linear"
-    if exponent < _QUADRATIC_MAX:
-        return "quadratic"
-    return "cubic-or-worse"
+    return classify_exponent(_exponent(median, multiplier))
 
 
 def _exponent(ratio: float, multiplier: float) -> float:
     """The measured growth exponent k, from ``ratio == multiplier ** k``."""
     return math.log(ratio) / math.log(multiplier)
+
+
+def span_exponent(sizes: Sequence[int], elapsed: Sequence[float]) -> float | None:
+    """The growth exponent fitted across the WHOLE size span: least squares on log(size), log(cost).
+
+    ``classify`` reads one exponent per step and takes their median. At a x2 step that is a narrow
+    instrument: the linear band ends at a per-step ratio of 2**1.5 = 2.83. With four sizes the
+    median of three ratios shrugs off ONE inflated reading (it moves one ratio up and its neighbour
+    down), but two of the three steps each running 1.5x slow, as a contention ramp across the run
+    does, read quadratic. A fit over the whole span (8x for four x2 sizes) moves the exponent by
+    log(2)/log(8) = 0.33 for a 2x excursion, not 1.0. Measured on the recorded Windows CI failures
+    from 2026-12-12 to 12-24 (#1265): this fit reads 34 of the 42 growth failures as linear.
+
+    It is not a replacement for the median, because each is blind where the other sees. A single
+    large excursion at a MIDDLE size is what the median discards and the fit absorbs (one recorded
+    passing run read 1.93 here). An inflated SMALLEST reading is the reverse: it flattens the fit,
+    and the median still reads the true class. ``tests/_timing.py::assert_growth`` therefore lets
+    the median pass a run on its own, but makes a fit-only pass wait for a second agreeing run.
+
+    Points under ``NOISE_FLOOR`` are dropped, as ``growth_ratios`` drops their steps. ``None`` when
+    fewer than three points survive, or the sizes do not span (the same refusal ``classify`` makes
+    with fewer than two ratios).
+    """
+    points = [
+        (math.log(size), math.log(seconds))
+        for size, seconds in zip(sizes, elapsed, strict=False)
+        if size > 0 and seconds >= NOISE_FLOOR
+    ]
+    if len(points) < 3:
+        return None
+    mean_x = statistics.fmean(x for x, _ in points)
+    mean_y = statistics.fmean(y for _, y in points)
+    spread = sum((x - mean_x) ** 2 for x, _ in points)
+    if spread <= 0:
+        return None
+    return sum((x - mean_x) * (y - mean_y) for x, y in points) / spread
+
+
+def classify_exponent(exponent: float | None) -> Classification:
+    """Name the class of an already-measured exponent, on the same bands ``classify`` uses."""
+    if exponent is None:
+        return "indeterminate"
+    if exponent < _LINEAR_MAX:
+        return "linear"
+    if exponent < _QUADRATIC_MAX:
+        return "quadratic"
+    return "cubic-or-worse"
 
 
 def literal_prefix(pattern: str) -> str:

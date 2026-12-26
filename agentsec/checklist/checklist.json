@@ -1,6 +1,6 @@
 {
-  "version": "0.24.4",
-  "released": "2026-12-25",
+  "version": "0.24.5",
+  "released": "2026-12-26",
   "owasp_edition": "2021",
   "items": [
     {
@@ -10879,6 +10879,82 @@
       "verified_by": "tests/guards/test_agent_headless_trust_surface.py::test_headless_agent_on_untrusted_trigger_fires"
     },
     {
+      "id": "4-agent-runner-secret-in-env",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "No long-lived secret reaches an agent runner's environment through interpolation or env_file",
+      "severity": "high",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "CWE-522"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "runner-secret-in-env"
+      ],
+      "verified_by": "tests/guards/test_runner_secret_in_env.py::test_archon_env_file_fires_high_and_names_the_build_reason"
+    },
+    {
+      "id": "4-agent-runner-credential-file-mount",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "No agent runner bind-mounts a credential file or directory (SSH keys, cloud CLI credentials, env files, private keys) from the host",
+      "severity": "high",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "CWE-522"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "runner-credential-file-mount"
+      ],
+      "verified_by": "tests/guards/test_runner_credential_file_mount.py::test_runner_credential_mounts_fire_high_and_read_only_medium"
+    },
+    {
+      "id": "4-agent-runner-writable-control-plane",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "No agent runner can write a host control-plane path (agent config, CI workflows, git hooks, a PATH directory) outside its own workspace",
+      "severity": "medium",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "CWE-250"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "runner-writable-control-plane"
+      ],
+      "verified_by": "tests/guards/test_runner_writable_control_plane.py::test_archon_runner_writing_host_agent_config_and_path_fires_medium"
+    },
+    {
+      "id": "4-agent-runner-shared-network",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "No agent runner shares a declared network with a datastore, a secret-holding service or another runner",
+      "severity": "medium",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "CWE-668"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "partial",
+      "check_ids": [
+        "runner-shared-network-datastore"
+      ],
+      "verified_by": "tests/guards/test_runner_shared_network_datastore.py::test_archon_runner_beside_postgres_fires_medium_once_naming_every_neighbour"
+    },
+    {
       "id": "8-approval-parser-shell-desync",
       "section": "8",
       "section_title": "Application Code",
@@ -12021,6 +12097,23 @@
         "actions-default-permissions-risky-event"
       ],
       "verified_by": "tests/guards/test_actions_default_permissions_risky_event.py::test_pull_request_target_no_permissions_fires"
+    },
+    {
+      "id": "1-actions-app-token-scoped",
+      "section": "1",
+      "section_title": "CI/CD Pipeline Security",
+      "title": "A GitHub App token minted in a workflow is scoped to the repositories and permissions the job needs",
+      "severity": "high",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "CWE-522"
+      ],
+      "applies_when": [],
+      "status": "partial",
+      "check_ids": [
+        "actions-app-token-broad-scope"
+      ],
+      "verified_by": "tests/guards/test_actions_app_token_broad_scope.py::test_an_agent_job_with_an_org_wide_unscoped_token_fires_both_rules"
     },
     {
       "id": "1-actions-job-all-secrets",

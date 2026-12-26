@@ -7338,6 +7338,27 @@ def test_top_level_attribute_text_reads_a_one_line_resources_own_attribute() -> 
     ]
 
 
+@pytest.mark.parametrize("separator", [" ", " ", "\x0b", "\x0c", "\x1c", "\x85"])
+def test_strip_python_strings_counts_lines_like_ast(separator: str) -> None:
+    # A literal separator inside an EARLIER string used to shift every later node's line lookup by
+    # one row (`str.splitlines()` splits on it; `ast` does not), so a later docstring stayed unblanked
+    # and the stripped text stopped parsing. base.py itself carries U+2028/U+2029 this way.
+    source = (
+        f'SEPARATORS = "a{separator}b"\n'
+        "\n"
+        "\n"
+        "def f():\n"
+        '    """Example: eval(user_input) is unsafe."""\n'
+        "    return eval(x)\n"
+    )
+    out = strip_python_strings(source)
+    assert "user_input" not in out
+    assert "return eval(x)" in out
+    assert separator in out  # a single-line string is kept, separator and all
+    assert out.count("\n") == source.count("\n")
+    ast.parse(out)
+
+
 # ----------------------------------------------------------------------------------------------------
 # strip_rust_comments
 # ----------------------------------------------------------------------------------------------------

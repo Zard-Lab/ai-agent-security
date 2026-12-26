@@ -1908,6 +1908,7 @@ _PROVIDER_SECRET = re.compile(
     r"sk-proj-[A-Za-z0-9_-]{20,}"
     r"|sk-ant-[A-Za-z0-9_-]{20,}"
     r"|AKIA[0-9A-Z]{16}"
+    r"|(?:ASIA|ABIA|ACCA)[A-Z2-7]{16}(?![0-9A-Za-z_])"  # other AWS credential ids, exact length
     r"|gh[posur]_[A-Za-z0-9]{36}"
     r"|AIza[0-9A-Za-z_-]{35}"
     r"|glpat-[A-Za-z0-9_-]{20}"
@@ -1920,7 +1921,7 @@ def _provider_label(token: str) -> str:
         return "OpenAI"
     if token.startswith("sk-ant-"):
         return "Anthropic"
-    if token.startswith("AKIA"):
+    if token.startswith(("AKIA", "ASIA", "ABIA", "ACCA")):
         return "AWS"
     if token.startswith(("ghp_", "gho_", "ghs_", "ghu_", "ghr_")):
         return "GitHub"

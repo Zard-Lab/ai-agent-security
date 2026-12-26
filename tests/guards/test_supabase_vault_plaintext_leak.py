@@ -485,7 +485,9 @@ def test_supabase_vault_plaintext_leak_hostile_headless_sql_is_linear(tmp_path: 
 
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
-    assert_normalized_cost(elapsed[-1], sizes[-1], _HOSTILE_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _HOSTILE_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
 
 
 _DOLLAR_BODY_BUDGET = register(

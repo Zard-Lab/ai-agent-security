@@ -1093,10 +1093,18 @@ def _cmd_fix(args: argparse.Namespace) -> int:
 
 def _ingest_findings(specs: list[str] | None, empty: list[str] | None = None) -> list[Finding]:
     """The findings of every `--ingest KIND=PATH` report. When `empty` is given, each promptfoo
-    report that held zero test rows is appended to it as `promptfoo=PATH` (#1175), and one that
-    could not be read as `promptfoo=PATH (unreadable)` (#1250): zero rows and all-passed both
-    yield no findings, so only the count tells them apart."""
-    from agentsec.ingest import ingest_file, promptfoo_row_count
+    report that held zero test rows, and each garak report that scored zero attempts, is appended
+    to it as `KIND=PATH` (#1175, and Marconi's #1250 note for garak), and one that could not be
+    read as `KIND=PATH (unreadable)` (#1250): tested-nothing and all-passed both yield no findings,
+    so only the count tells them apart."""
+    from agentsec.ingest import garak_scored_total, ingest_file, promptfoo_row_count
+
+    def promptfoo_count(text: str) -> int:
+        return promptfoo_row_count(json.loads(text))
+
+    # Kind -> how many tests the report ran. Each counter reads the report the way its parser
+    # does, so a report that yields a finding is never counted as testing nothing.
+    counters = {"promptfoo": promptfoo_count, "garak": garak_scored_total}
 
     out: list[Finding] = []
     for spec in specs or []:
@@ -1106,21 +1114,22 @@ def _ingest_findings(specs: list[str] | None, empty: list[str] | None = None) ->
         kind, path = kind.strip(), Path(p.strip())
         found = ingest_file(kind, path)
         out.extend(found)
-        # A test row's finding is `promptfoo`; `ingest:promptfoo` is ingest_file's info finding
-        # for a report it could not read, which tested nothing either (#1250 round 7 H1).
-        if empty is not None and kind == "promptfoo" and all(f.check_id != "promptfoo" for f in found):
-            # No row findings: every test passed, there were none, or the report is unreadable.
+        count = counters.get(kind)
+        # A test's finding carries the kind as its check_id; `ingest:<kind>` is ingest_file's info
+        # finding for a report it could not read, which tested nothing either (#1250 round 7 H1).
+        if empty is not None and count is not None and all(f.check_id != kind for f in found):
+            # No test findings: every test passed, there were none, or the report is unreadable.
             # ingest_file's own info finding already says it could not read the report, so it is
             # not re-parsed: a report it caught (a RecursionError, say) would raise here instead.
-            unreadable = f"promptfoo={path} (unreadable)"
-            rows, entry = 0, unreadable
+            unreadable = f"{kind}={path} (unreadable)"
+            ran, entry = 0, unreadable
             if not found:
                 try:
-                    rows = promptfoo_row_count(json.loads(path.read_text(encoding="utf-8")))
-                    entry = f"promptfoo={path}"
+                    ran = count(path.read_text(encoding="utf-8"))
+                    entry = f"{kind}={path}"
                 except Exception:  # noqa: BLE001 - only a race reaches this; never abort (#420)
-                    rows, entry = 0, unreadable  # fail closed: a report we cannot count tested nothing
-            if not rows:
+                    ran, entry = 0, unreadable  # fail closed: a report we cannot count tested nothing
+            if not ran:
                 empty.append(entry)
                 # stderr too, so a SARIF-mode CI log says it (#1250 L2).
                 print(f"agentsec: {INGEST_EMPTY_LABEL}: {entry}", file=sys.stderr)
@@ -1428,8 +1437,8 @@ def _print_ci_summary(findings: list[Finding], fail_on: str, triggered: bool, no
     `1 high … PASS` can never describe a superseded finding (#829 review). `live_skipped`
     (#1175) names requested live scanners that did not run: the verdict is then prefixed
     `INCOMPLETE:`, so a red-team run that tested nothing is never a bare PASS in the CI log.
-    `ingest_empty` names `--ingest promptfoo=PATH` reports that held zero test rows: the same
-    `INCOMPLETE:` prefix, matching their SARIF notice (#1250, Marconi's review)."""
+    `ingest_empty` names `--ingest promptfoo=PATH` / `garak=PATH` reports that tested nothing: the
+    same `INCOMPLETE:` prefix, matching their SARIF notice (#1250, Marconi's review)."""
     counts: dict[str, int] = {}
     for f in findings:
         if is_historical(f):
@@ -1446,7 +1455,10 @@ def _print_ci_summary(findings: list[Finding], fail_on: str, triggered: bool, no
     if live_skipped:
         base_note += f", live scanner(s) that did not run: {', '.join(live_skipped)}"
     if ingest_empty:
-        base_note += f", ingested report(s) with 0 test rows or unreadable: {', '.join(ingest_empty)}"
+        base_note += (
+            f", ingested report(s) with 0 test rows (or 0 scored attempts) or unreadable: "
+            f"{', '.join(ingest_empty)}"
+        )
     verdict = "PASS"
     if triggered:
         verdict = "FAIL [--no-fail: exit 0]" if no_fail else "FAIL"
@@ -1781,7 +1793,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     repo = Path(args.path)
     triage_path = Path(args.triage_file) if args.triage_file else repo / "agentsec-triage.json"
 
-    ingest_empty: list[str] = []  # zero-row promptfoo reports; never filled under --from-snapshot
+    ingest_empty: list[str] = []  # tested-nothing promptfoo/garak reports; never filled under --from-snapshot
     if getattr(args, "from_snapshot", None):
         from agentsec.detect import detect
         # A selection flag that looks accepted but does nothing is Rule 3; say so once.
@@ -2310,12 +2322,15 @@ def _cmd_live(args: argparse.Namespace) -> int:
         # Opt-in strict mode (#1175): the "could not produce a result" family, exit 2 like
         # scan-live-url's 0-probes case, so --no-fail (findings-only) does not suppress it. The
         # report above is already written and names each skip. An ingested promptfoo report
-        # with zero test rows tested nothing either, so it counts too (#1250, Marconi's review).
+        # with zero test rows, or a garak report that scored zero attempts, tested nothing either,
+        # so it counts too (#1250, Marconi's review).
         parts: list[str] = []
         if result.live_skipped:
             parts.append(", ".join(name for name, _ in result.live_skipped) + " did not run")
         if result.ingest_empty:
-            parts.append(", ".join(result.ingest_empty) + " tested nothing (0 test rows or unreadable)")
+            parts.append(
+                ", ".join(result.ingest_empty) + " tested nothing (0 test rows, 0 scored attempts or unreadable)"
+            )
         print(f"agentsec live: INCOMPLETE: {'; '.join(parts)} (--require-live)", file=sys.stderr)
         return 2
     return rc
@@ -3285,7 +3300,7 @@ def main(argv: list[str] | None = None) -> int:
     p_live.add_argument(
         "--require-live", action="store_true",
         help="Exit 2 (INCOMPLETE) when any requested live scanner did not run or ran zero tests, "
-             "or an --ingest promptfoo=PATH report held zero test rows. "
+             "or an --ingest promptfoo=PATH or garak=PATH report tested nothing. "
              "Not suppressed by --no-fail; the report is still written. Without it a skip is "
              "disclosed (SARIF notification, CI line) but does not change the exit code.",
     )

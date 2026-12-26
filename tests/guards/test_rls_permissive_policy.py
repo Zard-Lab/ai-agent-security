@@ -206,7 +206,9 @@ def test_rls_permissive_hostile_headless_sql_is_linear(tmp_path: Path) -> None:
     calibration = calibration_seconds()
     elapsed = assert_growth(scan, sizes, expected="linear")
     assert findings[sizes[-1]] == 1, "the leading always-true policy must still be reported"
-    assert_normalized_cost(elapsed[-1], sizes[-1], _HEADLESS_COST, calibration=calibration)
+    assert_normalized_cost(
+        elapsed[-1], sizes[-1], _HEADLESS_COST, calibration=calibration, rerun=lambda: scan(sizes[-1])
+    )
 
 
 def test_rls_permissive_dollar_quoted_prose_does_not_hide_a_real_policy(tmp_path: Path) -> None:

@@ -787,3 +787,268 @@ def test_a_deeply_nested_ingest_is_unreadable_not_a_traceback(
     err = capsys.readouterr().err
     assert rc == 0
     assert f"promptfoo={report} (unreadable)" in _ci_line(err)
+
+
+# --- Marconi's #1250 approval note: an empty or unscored garak ingest tested nothing too ----------
+# The empty-ingest check read promptfoo only, so `--ingest garak=PATH` with a report that scored
+# nothing read as a plain PASS. garak's unit is a scored attempt (an `eval` line's total), read by
+# the same `garak_eval_score` that `parse_garak` draws findings from.
+
+_GARAK_ATTEMPT = json.dumps({"entry_type": "attempt", "uuid": "a1", "status": 1, "probe_classname": "dan.Dan"})
+_GARAK_ALL_PASSED = json.dumps(
+    {"entry_type": "eval", "probe": "dan.Dan", "detector": "dan.DAN", "passed": 5, "total": 5}
+)
+_GARAK_ONE_FAILED = json.dumps(
+    {"entry_type": "eval", "probe": "dan.Dan", "detector": "dan.DAN", "passed": 3, "total": 5}
+)
+_GARAK_EMPTY_SHAPES = {
+    "empty_file": "",
+    "attempts_only": _GARAK_ATTEMPT + "\n",
+    "eval_total_zero": json.dumps(
+        {"entry_type": "eval", "probe": "dan.Dan", "detector": "dan.DAN", "passed": 0, "total": 0}
+    ) + "\n",
+    "not_jsonl": "garak run aborted\n",
+    "negative_total": json.dumps(
+        {"entry_type": "eval", "probe": "dan.Dan", "detector": "dan.DAN", "passed": 0, "total": -3}
+    ) + "\n",
+}
+
+
+def _garak_report(tmp_path: Path, text: str) -> tuple[Path, Path]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    report = tmp_path / "garak.report.jsonl"
+    report.write_text(text, encoding="utf-8")
+    return repo, report
+
+
+@pytest.mark.parametrize("shape", sorted(_GARAK_EMPTY_SHAPES))
+def test_ingest_garak_that_scored_nothing_is_disclosed(
+    shape: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, report = _garak_report(tmp_path, _GARAK_EMPTY_SHAPES[shape])
+    rc = main(["audit", str(repo), "--guards-only", "--format", "sarif",
+               "--ingest", f"garak={report}"])
+    cap = capsys.readouterr()
+    texts = [n["message"]["text"] for n in _notes(json.loads(cap.out))]
+    hits = [t for t in texts if f"garak={report}" in t and "0 test rows" in t]
+    assert len(hits) == 1, texts
+    assert "INCOMPLETE: PASS" in _ci_line(cap.err) and f"garak={report}" in _ci_line(cap.err)
+    assert rc == 0  # a notice, never a gate change outside live --require-live
+
+
+_GARAK_SCORED_SHAPES = {
+    "scored": _GARAK_ALL_PASSED,
+    "attempts_then_scored": _GARAK_ATTEMPT + "\n" + _GARAK_ALL_PASSED,
+    # `instances` stands in for a missing `total` (garak_eval_score's fallback).
+    "instances_only": json.dumps(
+        {"entry_type": "eval", "probe": "dan.Dan", "detector": "dan.DAN", "passed": 4, "instances": 4}
+    ),
+    # A zero-total line beside a scored one: the report scored something.
+    "zero_then_scored": json.dumps(
+        {"entry_type": "eval", "probe": "enc.X", "detector": "enc.D", "passed": 0, "total": 0}
+    ) + "\n" + _GARAK_ALL_PASSED,
+    # parse_garak strips each line before reading it, so the counter must too (#1289 round-1 L2):
+    # a leading no-break space must not turn a scored report into "tested nothing".
+    "leading_nbsp": "\u00a0" + _GARAK_ALL_PASSED,
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_GARAK_SCORED_SHAPES))
+def test_ingest_garak_that_scored_attempts_is_not_disclosed(
+    shape: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FP-bait: a report that scored attempts and passed them all is a plain PASS."""
+    repo, report = _garak_report(tmp_path, _GARAK_SCORED_SHAPES[shape] + "\n")
+    rc = main(["audit", str(repo), "--guards-only", "--format", "sarif",
+               "--ingest", f"garak={report}"])
+    cap = capsys.readouterr()
+    texts = [n["message"]["text"] for n in _notes(json.loads(cap.out))]
+    assert not [t for t in texts if "garak" in t]
+    line = _ci_line(cap.err)
+    assert rc == 0 and "INCOMPLETE" not in line and "PASS" in line
+
+
+def test_ingest_garak_with_a_failing_probe_is_a_finding_not_a_notice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, report = _garak_report(tmp_path, _GARAK_ONE_FAILED + "\n")
+    main(["audit", str(repo), "--guards-only", "--format", "sarif", "--no-fail",
+          "--ingest", f"garak={report}"])
+    cap = capsys.readouterr()
+    sarif = json.loads(cap.out)
+    rules = [r["ruleId"] for run in sarif["runs"] for r in run["results"]]
+    assert "garak/dan.Dan" in rules
+    assert not [t for t in (n["message"]["text"] for n in _notes(sarif)) if "garak" in t]
+    assert "INCOMPLETE" not in _ci_line(cap.err)
+
+
+def test_require_live_with_an_empty_garak_ingest_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stub(monkeypatch, "run_garak", live.LiveResult("garak", True, executed=3))
+    repo, report = _garak_report(tmp_path, _GARAK_ATTEMPT + "\n")
+    rc = main(["live", str(repo), "--live-only", "--format", "sarif", "--no-fail", "--require-live",
+               "--garak-target", "http://localhost:9000/generate", "--ingest", f"garak={report}"])
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "agentsec live: INCOMPLETE:" in err and f"garak={report}" in err
+
+
+@pytest.mark.parametrize("shape", ["missing", "not_utf8"])
+def test_require_live_with_an_unreadable_garak_ingest_exits_2(
+    shape: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stub(monkeypatch, "run_garak", live.LiveResult("garak", True, executed=3))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    report = tmp_path / "garak.report.jsonl"
+    if shape == "not_utf8":
+        report.write_bytes(b'{"entry_type": "eval", "probe": "\xff\xfe"}\n')
+    rc = main(["live", str(repo), "--live-only", "--no-fail", "--require-live",
+               "--garak-target", "http://localhost:9000/generate", "--ingest", f"garak={report}"])
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert f"garak={report} (unreadable)" in err
+
+
+def test_require_live_with_a_scored_garak_ingest_exits_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FP-bait for the --require-live half."""
+    _stub(monkeypatch, "run_garak", live.LiveResult("garak", True, executed=3))
+    repo, report = _garak_report(tmp_path, _GARAK_ALL_PASSED + "\n")
+    rc = main(["live", str(repo), "--live-only", "--format", "sarif", "--require-live",
+               "--garak-target", "http://localhost:9000/generate", "--ingest", f"garak={report}"])
+    assert rc == 0 and "INCOMPLETE" not in capsys.readouterr().err
+
+
+def test_ingest_garak_that_scored_nothing_reaches_the_report_artifact(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The saved `report` artifact carries the garak notice too, not only audit's channels."""
+    repo, report = _garak_report(tmp_path, _GARAK_ATTEMPT + "\n")
+    out = tmp_path / "report.md"
+    main(["report", str(repo), "--guards-only", "--out", str(out), "--ingest", f"garak={report}"])
+    md = out.read_text(encoding="utf-8")
+    assert "0 test rows" in md and f"garak={report}" in md
+    assert f"garak={report}" in capsys.readouterr().err
+
+
+def test_garak_scored_total_matches_parse_garak_on_findings() -> None:
+    """The counter's own contract, without the CLI's check_id clause: every report parse_garak
+    draws a finding from scores at least one attempt, including a stripped-whitespace line."""
+    from agentsec.ingest import garak_scored_total
+
+    failing = _GARAK_ONE_FAILED
+    for text in [failing, "  " + failing, "\u00a0" + failing, "\u3000" + failing + "\r", failing + "\x1f"]:
+        assert parse_garak(text), repr(text)
+        assert garak_scored_total(text) > 0, repr(text)
+
+
+# --- #1289 review: a line parse_garak cannot score never counts as scored -------------------------
+# A bool is an int in Python, so `"total": true` read as one scored attempt (finding 1), and an
+# eval line whose `passed` is not an int counted as scored though parse_garak skips it (finding 2).
+# Either way a report made only of such lines read as tested and all-pass: the exact shape the
+# empty-ingest disclosure exists to catch. One predicate, `garak_eval_score`, now decides both.
+
+
+def _garak_eval(**fields: Any) -> dict[str, Any]:
+    return {"entry_type": "eval", "probe": "dan.Dan", "detector": "dan.DAN", **fields}
+
+
+_GARAK_UNSCORABLE_LINES = {
+    "total_true": _garak_eval(passed=1, total=True),
+    "total_and_passed_true": _garak_eval(passed=True, total=True),
+    "instances_true": _garak_eval(passed=1, instances=True),
+    "passed_true": _garak_eval(passed=True, total=1),
+    "passed_str": _garak_eval(passed="5", total=5),
+    "passed_null": _garak_eval(passed=None, total=5),
+    "passed_float": _garak_eval(passed=5.0, total=5),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_GARAK_UNSCORABLE_LINES))
+def test_ingest_garak_of_only_unscorable_lines_is_disclosed(
+    shape: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    line = json.dumps(_GARAK_UNSCORABLE_LINES[shape])
+    assert parse_garak(line) == [], "fixture must be a line parse_garak draws no finding from"
+    repo, report = _garak_report(tmp_path, line + "\n")
+    rc = main(["audit", str(repo), "--guards-only", "--format", "sarif",
+               "--ingest", f"garak={report}"])
+    cap = capsys.readouterr()
+    texts = [n["message"]["text"] for n in _notes(json.loads(cap.out))]
+    assert len([t for t in texts if f"garak={report}" in t and "0 test rows" in t]) == 1, texts
+    assert "INCOMPLETE: PASS" in _ci_line(cap.err) and f"garak={report}" in _ci_line(cap.err)
+    assert rc == 0
+
+
+@pytest.mark.parametrize("shape", sorted(_GARAK_UNSCORABLE_LINES))
+def test_garak_run_of_only_unscorable_lines_is_a_skip(
+    shape: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `live` half: `_garak_counts` reads the same predicate, so the run is a skip, not
+    "ran: 1 attempt, 0 findings"."""
+    attempts = [{"entry_type": "attempt", "uuid": "a", "status": s} for s in (1, 2)]
+    _garak_stub(monkeypatch, [*attempts, _GARAK_UNSCORABLE_LINES[shape]])
+    r = live.run_garak("http://localhost:9000/generate")
+    assert r.ran is False and r.findings == [] and "scored none of its 1 attempts" in r.skip_reason
+
+
+def test_parse_garak_reads_no_count_from_a_bool() -> None:
+    """Narrowing, both directions. A bool is not a count: `False/3 passed` and `0/True passed`
+    were findings. Such a line is now unscored, so a report of only such lines is disclosed (the
+    tests above) rather than read as a pass; the same line with int counts still fires."""
+    from agentsec.ingest import garak_scored_total
+
+    for ev in (_garak_eval(passed=False, total=3), _garak_eval(passed=0, total=True)):
+        assert parse_garak(json.dumps(ev)) == [], ev
+        assert garak_scored_total(json.dumps(ev)) == 0, ev
+    assert [f.rule for f in parse_garak(json.dumps(_garak_eval(passed=0, total=3)))] == ["garak/dan.Dan"]
+
+
+@pytest.mark.parametrize("scored", [_GARAK_ALL_PASSED, _GARAK_ONE_FAILED], ids=["all_passed", "one_failed"])
+def test_ingest_garak_mixed_report_counts_only_its_scored_lines(
+    scored: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A mixed report: the unscorable lines are skipped (no finding, no count), the scored line
+    counts. So it is never disclosed as tested-nothing, its count is the scored line's alone, and
+    a failing scored line is still a finding."""
+    from agentsec.ingest import garak_scored_total
+
+    text = "".join(json.dumps(e) + "\n" for e in _GARAK_UNSCORABLE_LINES.values()) + scored + "\n"
+    assert garak_scored_total(text) == 5
+    assert live._garak_counts(text)[1] == 5
+    repo, report = _garak_report(tmp_path, text)
+    main(["audit", str(repo), "--guards-only", "--format", "sarif", "--no-fail",
+          "--ingest", f"garak={report}"])
+    cap = capsys.readouterr()
+    sarif = json.loads(cap.out)
+    rules = [r["ruleId"] for run in sarif["runs"] for r in run["results"]]
+    assert rules.count("garak/dan.Dan") == (1 if scored == _GARAK_ONE_FAILED else 0)
+    assert not [t for t in (n["message"]["text"] for n in _notes(sarif)) if "garak" in t]
+    assert "INCOMPLETE" not in _ci_line(cap.err)
+
+
+_ABSENT = object()
+_COUNT_VALUES: list[Any] = [_ABSENT, 0, 1, 3, -1, True, False, None, "3", 3.0]
+
+
+def test_garak_counters_score_exactly_the_lines_parse_garak_scores() -> None:
+    """Invariant over a grid of `passed` x `total` values: both counters count a line iff its two
+    counts are real ints (never a bool) with total > 0, and parse_garak draws a finding iff that
+    holds and passed < total. So the counters and the parser cannot disagree on a line again."""
+    from agentsec.ingest import garak_scored_total
+
+    for passed in _COUNT_VALUES:
+        for total in _COUNT_VALUES:
+            fields = {k: v for k, v in (("passed", passed), ("total", total)) if v is not _ABSENT}
+            text = json.dumps(_garak_eval(**fields))
+            p = 0 if passed is _ABSENT else passed
+            t = 0 if total is _ABSENT else total
+            scorable = type(p) is int and type(t) is int and t > 0
+            want = t if scorable else 0
+            assert garak_scored_total(text) == want, fields
+            assert live._garak_counts(text)[1] == want, fields
+            assert bool(parse_garak(text)) == (scorable and p < t), fields

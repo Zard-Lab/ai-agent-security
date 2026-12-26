@@ -18,7 +18,7 @@ JS/TS half of `hardcoded-llm-provider-key`). `vite-client-secret` covers `.env` 
 
   **`hardcoded-api-key-literal`** (HIGH): a `.js/.jsx/.ts/.tsx` token matching a NON-Google provider
   secret prefix with a sufficiently long body — OpenAI (`sk-proj-…`), Anthropic (`sk-ant-…`), AWS
-  access-key id (`AKIA…`), GitHub (`ghp_`/`gho_`/`ghs_`/`ghu_`/`ghr_`), Slack API token
+  access-key id (`AKIA…`, and temporary `ASIA…`), GitHub (`ghp_`/`gho_`/`ghs_`/`ghu_`/`ghr_`), Slack API token
   (`xox[baprs]-…`), GitLab (`glpat-…`), Twilio (`SK` + 32 lowercase alnum), a Slack
   incoming-webhook URL (`hooks.slack.com/services/T…/B…/…`), or — mirroring the same five
   providers `hardcoded-llm-provider-key` widened to (trufflehog cross-check,
@@ -123,6 +123,10 @@ _PROVIDER_KEY = re.compile(
     r"sk-proj-[A-Za-z0-9_-]{20,}"                      # OpenAI project key (Wiz example)
     r"|sk-ant-[A-Za-z0-9_-]{20,}"                      # Anthropic key
     r"|AKIA[0-9A-Z]{16}"                               # AWS access key id
+    # AWS's other credential ids (as gitleaks' `aws-access-token`): ASIA is a temporary access key id,
+    # ABIA an STS service bearer token id, ACCA a context-specific credential id. Exact length and
+    # base32 alphabet, since `ASIA` also starts ordinary upper-case words.
+    r"|(?:ASIA|ABIA|ACCA)[A-Z2-7]{16}(?![0-9A-Za-z_])"
     r"|gh[posur]_[A-Za-z0-9]{36}"                      # GitHub PAT / OAuth / server / user / refresh token
     r"|AIza[0-9A-Za-z_-]{35}"                          # Google API key
     r"|xox[baprs]-[0-9]{9,}-[0-9]{9,}(?:-[0-9]{9,})?-[0-9A-Za-z]{20,}"  # Slack token (numeric IDs + secret)
@@ -151,7 +155,7 @@ def _provider_label(token: str) -> str:
         return "OpenAI"
     if token.startswith("sk-ant-"):
         return "Anthropic"
-    if token.startswith("AKIA"):
+    if token.startswith(("AKIA", "ASIA", "ABIA", "ACCA")):
         return "AWS"
     if token.startswith(("ghp_", "gho_", "ghs_", "ghu_", "ghr_")):
         return "GitHub"

@@ -341,6 +341,7 @@ marker of the current registry state, not a feature drop.
 One line per patch release (`v0.MINOR.Z`, Z > 0): non-breaking fixes, hygiene, and new detections.
 Newest first; the full notes for each live in its GitHub Release.
 
+- **v0.24.5** (2026-12-26): Agent runner guards: secrets in a runner's environment, host credentials mounted into it, networks shared with datastores, writable host control-plane paths, and broad GitHub App tokens
 - **v0.24.4** (2026-12-25): MCP tools that return fetched pages, sandbox-evasion exits, npm install aliases and inline script enables, and credential files baked into Docker images
 - **v0.24.3** (2026-12-24): Codex, Firebase and Rails config guards, Kubernetes NetworkPolicy and RBAC gaps, Rust TLS verification off, and wider MCP checks
 - **v0.24.2** (2026-12-23): Tauri capability over-grant guard, Rust comment-aware scanning, and unauthenticated Rust MCP transports

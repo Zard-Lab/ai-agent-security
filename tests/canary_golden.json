@@ -9,6 +9,10 @@
     "actions-allow-unsecure-commands": [
       "actions-allow-unsecure-commands/unsecure-commands-enabled"
     ],
+    "actions-app-token-broad-scope": [
+      "actions-app-token-broad-scope/no-permission-scope",
+      "actions-app-token-broad-scope/owner-without-repositories"
+    ],
     "actions-confused-deputy-merge": [
       "actions-confused-deputy-merge/actor-only-merge-gate"
     ],
@@ -639,7 +643,8 @@
     ],
     "frontend-xss": [
       "frontend-xss/dangerously-set-inner-html",
-      "frontend-xss/script-no-sri"
+      "frontend-xss/script-no-sri",
+      "frontend-xss/vue-v-html"
     ],
     "fulfill-on-completed-not-created": [
       "fulfill-on-completed-not-created/acts-on-created-event"
@@ -1602,6 +1607,18 @@
     "ruby-weak-crypto": [
       "ruby-weak-crypto/insecure-hash"
     ],
+    "runner-credential-file-mount": [
+      "runner-credential-file-mount/credential-mount"
+    ],
+    "runner-secret-in-env": [
+      "runner-secret-in-env/interpolated-secret"
+    ],
+    "runner-shared-network-datastore": [
+      "runner-shared-network-datastore/shared-network"
+    ],
+    "runner-writable-control-plane": [
+      "runner-writable-control-plane/writable-control-plane"
+    ],
     "rust-tls-verify-disabled": [
       "rust-tls-verify-disabled/danger-accept-invalid-certs"
     ],
@@ -1905,6 +1922,7 @@
     ".env.example": "a52441320374545171896062918155da0e265f444880f5b01610680c295db91a",
     ".env.local": "e2c94f32ea3f6cb1413cb09e56bffb18cdf6ac508060805bfe28a0c65efdfd04",
     ".github/workflows/agent.yml": "b40f2ffa410dbd8aff9ca99381ae36c802b38bd2d188dbbd1455dce592d90ae3",
+    ".github/workflows/ci-app-token-broad-scope.yml": "df467fd2b4850ba5596e140b249e811176cc1cb98c64312ac2ea3d21940533ec",
     ".github/workflows/ci-confused-deputy-merge.yml": "bcf71a47fa92c1e39c32b25d5703d00b5a02b528d56e0c549211313242e55720",
     ".github/workflows/ci-container-credential.yml": "6ce02a547de8e6db07dc6266830afd80a1cb6f7d2f6acc06e7e3fc2c1590161e",
     ".github/workflows/ci-curl-pipe-shell.yml": "fe4a464344c87452cf6dbb7cb77745f020bb75141ab87dfe6bf4c2afbd8918c4",
@@ -2121,6 +2139,10 @@
     "docker-compose.propagation.yml": "c562de1204755a5f7745ba73c044bb358eeacef73907b6b4b589df7213360c09",
     "docker-compose.ray-dashboard-port.yml": "2091c8d807e97860a4ac59c343f4c9ac7e1441653af8b3371ddd75faaf4ab2ff",
     "docker-compose.root-user.yml": "6736d05110efeb53bb3ff7fa7561cbb923dfc3023e4f029da10f0963abb05f7b",
+    "docker-compose.runner-control-plane.yml": "fe19be061a68efcd883204ca6549d6428e00622122984644088d54132c62fcff",
+    "docker-compose.runner-mount.yml": "e6775187ab0023f603e85402aee57504ee4471414046b0cd2b11197ffbc10c87",
+    "docker-compose.runner-network.yml": "01a815484e9278a5dbabe1c35c283cd0f5261167951ebf323747566b83823e9d",
+    "docker-compose.runner.yml": "098f917c18cc00b73bae6169e527ffcdf836a430ff04585fb0213890e4640589",
     "docker-compose.selinux-off.yml": "1db58079deda67f135ea1530b2a83569a5849d2ed4cec96f9fa0adcf2b757fe3",
     "docker-compose.sensitive-mount.yml": "6ae998dd663b4e5b80511938dfdcdedb03d2bc8f2e6b51f8931d88a3447b508e",
     "docker-compose.tmpfs.yml": "a05a64f88e1570ce554b6443668c1459770920d478b8b0390478ad2a88cc2da7",
@@ -2195,6 +2217,7 @@
     "frontend/client.ts": "271c96ab2f51443483bb10055a853fc81f5e1ae5620bc39d093a840e9b03ba2e",
     "frontend/index.html": "bfb517ecb5e7ca4727729b8433194a248392fc525ec2ebc0d2981e09a60848b9",
     "frontend/package.json": "06f061d1fd37d9f80595e3c13d4e2592b0ff4e6983216c349a41889468d6556d",
+    "frontend/src/Answer.vue": "071b07137695cf221ba8624fd057b98cc51a6f6fae579d8f6986987e209dc661",
     "frontend/src/App.tsx": "34cf329e9b1580d3d4eac0c7b80b55077cbfe45bd6eb6a20eec4461e97c511a8",
     "frontend/src/analytics.ts": "c4fcb080013d74ae1daa6f5088603642f99b1aa9f99faf3bb00f791550bf0988",
     "frontend/src/build-config.ts": "3deb244ec9725a352dfbb71907616e02ab921078277f9d7d525270e9da36a806",

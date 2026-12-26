@@ -35,13 +35,17 @@ from agentsec.detect import StackProfile
 from agentsec.findings import Finding
 from agentsec.k8s import k8s_manifest_documents
 
-from .base import CanaryPlant, Guard, iter_files, pragma_present, read, rel, strip_hash_comments
-from .compose_credential_env_literal import (
-    _is_exempt_key,
-    _is_literal_credential_value,
-    _is_quantity_knob,
-    _matches_credential_pattern,
+from .base import (
+    CanaryPlant,
+    Guard,
+    is_secret_env_name,
+    iter_files,
+    pragma_present,
+    read,
+    rel,
+    strip_hash_comments,
 )
+from .compose_credential_env_literal import _is_literal_credential_value, _is_quantity_knob
 
 _PRAGMA = re.compile(r"#\s*security:\s*allow-k8s-credential-env-literal")
 _STANDARDS = ["OWASP:A02", "CWE-798", "CIS:Kubernetes"]
@@ -84,7 +88,7 @@ def _unquote(s: str) -> str:
 
 def _offending(name: str, value: str) -> bool:
     key_upper = name.strip().upper()
-    if not _matches_credential_pattern(key_upper) or _is_exempt_key(key_upper):
+    if not is_secret_env_name(key_upper):
         return False
     if key_upper.endswith(_REFERENCE_SUFFIXES):
         return False

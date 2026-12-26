@@ -49,11 +49,11 @@ family, corpus-tuned) than the representative subset reproduced here.
    `is_dev_compose_file` files.
 3. Uses `iter_compose_services()`, then walks each service's `environment:` block in
    either dict form (`KEY: value`) or list form (`- KEY=value` / `- KEY: value`).
-4. A key is credential-shaped if it contains a substring from `_SUBSTRING_PATTERNS`
-   (`PASSWORD`, `SECRET`, `API_KEY`, …) or ends in a suffix from `_SUFFIX_PATTERNS`
-   (`_PASS`, `_PWD`, `_DSN`, …). Exempt if the key ends `_FILE` (the documented
-   file-path opt-out) or contains `ALLOW_EMPTY_`/`RANDOM_` (a boolean toggle, not a
-   credential). Exempt if the value is a flag word (`yes`/`no`/`true`/`false`/`0`/`1`/
+4. A key is credential-shaped per the shared `is_secret_env_name` (`guards/base.py`): it
+   contains `PASSWORD`, `SECRET`, `API_KEY`, … or ends in `_PASS`, `_PWD`, `_DSN`, ….
+   Exempt if the key ends `_FILE` (the documented file-path opt-out) or contains
+   `ALLOW_EMPTY_`/`RANDOM_` (a boolean toggle, not a credential). Exempt if the value is a
+   flag word (`yes`/`no`/`true`/`false`/`0`/`1`/
    `on`/`off`), a Compose interpolation that ships no literal (`${VAR}`, the empty-default
    `${VAR:-}`/`${VAR-}`, the error form `${VAR:?msg}` — a NON-empty default such as
    `${VAR:-hunter2}` still fires, #663), a **userinfo-free `scheme://` URL** (a locator,

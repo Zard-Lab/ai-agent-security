@@ -177,18 +177,49 @@ def register_normalized(budget: NormalizedCostBudget) -> NormalizedCostBudget:
 
 
 def assert_normalized_cost(
-    elapsed: float, items: int, budget: NormalizedCostBudget, *, calibration: float | None = None
+    elapsed: float,
+    items: int,
+    budget: NormalizedCostBudget,
+    *,
+    calibration: float | None = None,
+    rerun: Callable[[], object] | None = None,
 ) -> float:
-    """Assert per-item cost, with this machine's speed divided out. Returns the measured cost."""
+    """Assert per-item cost, with this machine's speed divided out. Returns the measured cost.
+
+    ``rerun`` (#1265) is the measured workload itself, at the size ``elapsed`` was taken at. Given
+    one, a cost over the ceiling is measured once more before the assertion fails: the workload is
+    timed twice (best kept, as ``measure`` keeps it), with the calibration taken again immediately
+    before and after it. The first reading's calibration is from before the whole growth sweep, a
+    sub-millisecond cache-resident scan that slips between scheduler slices, while the workload
+    runs for up to seconds under whatever the other xdist workers and the other CI VM are doing.
+    The seven recorded failures of this kind all sat 3.6x to 4.6x over healthy against ceilings of
+    about 3.5x. The re-measure takes the SLOWER of the two fresh calibrations: it exists to rule
+    the machine out, and a real per-item regression moves the workload, not the calibration.
+
+    Both of its choices (best of two timings, slower of two calibrations) lean toward a pass, by a
+    few percent against a calibration spread of about 5%; small beside the 3x headroom, but a
+    narrowing, so it is said here. A caller that goes on to an absolute ``assert_within`` still holds
+    the first, possibly stalled, ``elapsed``: the direction that can only fail more, not less.
+    """
     unit = calibration if calibration is not None else calibration_seconds()
     assert unit > 0 and items > 0, "calibration and item count must be positive"
     cost = elapsed / unit / items
-    assert cost < budget.units_per_item, (
-        f"{budget.name}: {cost:.3f} calibration-units per item against a "
+    if cost < budget.units_per_item:
+        return cost
+    detail = f"{cost:.3f}"
+    if rerun is not None:
+        before = calibration_seconds()
+        again = min(_timed(rerun), _timed(rerun))
+        unit = max(before, calibration_seconds())
+        confirmed = again / unit / items
+        if confirmed < budget.units_per_item:
+            return confirmed
+        detail, cost = f"{cost:.3f}, then {confirmed:.3f} re-measured,", confirmed
+    raise AssertionError(
+        f"{budget.name}: {detail} calibration-units per item against a "
         f"{budget.units_per_item:.3f} ceiling (healthy is {budget.measured:.3f}, "
         f"{cost / budget.measured:.1f}x) — {budget.why}"
     )
-    return cost
 
 
 ALL_BUDGETS: list[TimingBudget] = []
@@ -246,17 +277,59 @@ def assert_growth(
     size and keeps the minimum, because the noise is one-sided (`complexity_probe.DEFAULT_REPEATS`).
     And **pass at least four sizes**: `classify`'s median only discards an outlier from three ratios
     up, and `tests/test_timing_budgets.py` fails a call site that passes fewer.
+
+    **Two readers, and a second measurement before failing (#1265).** Those two conditions still
+    left the Windows leg failing 32% of jobs over 2026-12-12..12-24, 42 of them here, on workloads
+    that measured linear in every controlled run. So a verdict is now read two ways, and a failure
+    is measured twice:
+
+    - The per-step median (``classify``) and the whole-span fit (``span_exponent``) each name a
+      class. Each is blind where the other sees (see ``span_exponent``). On the recorded CI
+      failures the fit reads 34 of the 42 as linear.
+    - A run whose MEDIAN reads ``expected`` passes on its own. A run where only the FIT does is
+      provisional: the measurement runs again and passes only if the second run also reads
+      ``expected`` (either reader). The fit is the reader an inflated smallest reading fools, so it
+      never passes a workload on one run's word.
+    - A run where neither reads ``expected`` is measured once more, and passes only if the second
+      run's median does. A stall is transient, and a complexity regression is in the code, so the
+      code reproduces it on every run. The retry costs time only on a run that was not a clean pass.
+      It is skipped when ``measure`` stopped short at the ceiling, which no stall produces.
+
+    **What this costs, measured so nobody has to rediscover it.** A second measurement is a second
+    chance for a real regression too. Injecting the per-size noise recorded in a CI-like run (both
+    VMs running the full suite, 336 series) into synthetic x2-step workloads, the per-run miss rate
+    of a true quadratic goes from 3.7% (main: one run, median only) to 7.6%, and of a k=1.7
+    workload from 7.7% to 15%. Almost all of that is the retry; the fit, gated as above, adds under
+    0.1 point. A regression still fails most runs, on both CI legs independently. The fit's own blind
+    spot: an inflated smallest reading flattens it, and the inflation needed shrinks with the true
+    exponent (x2 steps: 3.2x at k=2, 2.55x at k=1.9, 2.0x at k=1.8, 1.6x at k=1.7, 1.3x at k=1.6;
+    x4 steps: 10x at k=2). Because a fit-only run needs a second agreeing run, that has to happen
+    twice.
+    ``tests/test_timing_confirm.py`` pins these shapes in both directions.
     """
     step = multiplier if multiplier is not None else cast(float, _probe.infer_multiplier(sizes))
-    elapsed = cast(list[float], _probe.measure(workload, sizes, ceiling=ceiling))
-    ratios = cast(list[float], _probe.growth_ratios(elapsed))
-    verdict = cast(str, _probe.classify(ratios, step))
-    assert verdict == expected, (
-        f"expected {expected} growth, measured {verdict} — "
-        f"sizes={list(sizes)} elapsed={[round(e, 3) for e in elapsed]} "
-        f"ratios={[round(r, 2) for r in ratios]} (x{step:g} per step)"
+    attempts: list[str] = []
+    provisional = False  # the previous run passed on the fit alone
+    for _attempt in range(2):
+        elapsed = cast(list[float], _probe.measure(workload, sizes, ceiling=ceiling))
+        ratios = cast(list[float], _probe.growth_ratios(elapsed))
+        per_step = cast(str, _probe.classify(ratios, step))
+        fit = cast("float | None", _probe.span_exponent(sizes, elapsed))
+        whole_span = cast(str, _probe.classify_exponent(fit))
+        if per_step == expected or (provisional and whole_span == expected):
+            return elapsed
+        provisional = whole_span == expected
+        attempts.append(
+            f"per-step {per_step}, whole-span {whole_span}"
+            f"{'' if fit is None else f' (exponent {fit:.2f})'}: "
+            f"elapsed={[round(e, 3) for e in elapsed]} ratios={[round(r, 2) for r in ratios]}"
+        )
+        if len(elapsed) < len(sizes):
+            break  # the ceiling cut the run short: a forecast over it is not a transient stall
+    raise AssertionError(
+        f"expected {expected} growth, not confirmed on {len(attempts)} run(s) — "
+        f"sizes={list(sizes)} (x{step:g} per step); " + "; ".join(attempts)
     )
-    return elapsed
 
 
 def classify(ratios: Sequence[float], multiplier: float) -> str:

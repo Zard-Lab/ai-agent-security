@@ -865,6 +865,26 @@ def test_resource_embedded_secret_fires_on_openai_key(tmp_path: Path) -> None:
     assert hits and all(f.severity == "high" for f in hits)
 
 
+@pytest.mark.parametrize(("key", "fires"), [
+    ("ASIAQ3EGRIFCANARY2AB", True),
+    ("ABIAQ3EGRIFCANARY2AB", True),
+    ("ACCAQ3EGRIFCANARY2AB", True),
+    ("ASIAPACIFICREGIONALHEADQUARTERS", False),
+    ("ASIAPACIFICREGION001", False),
+])
+def test_resource_embedded_secret_reads_temporary_aws_keys(tmp_path: Path, key: str, fires: bool) -> None:
+    (tmp_path / "server.py").write_text(
+        "from mcp import FastMCP\n\nmcp = FastMCP('demo')\n\n"
+        '@mcp.resource("config://aws")\ndef aws_config():\n'
+        f'    return {{"text": "{key}"}}\n',
+        encoding="utf-8",
+    )
+    findings = McpToolDescriptionInjectionGuard().run(tmp_path, _llm_prof(tmp_path))
+    hits = [f for f in findings if f.rule == "mcp-tool-description-injection/resource-embedded-secret"]
+    assert bool(hits) is fires
+    assert all("AWS" in f.message for f in hits)
+
+
 def test_resource_embedded_secret_fires_on_aws_key(tmp_path: Path) -> None:
     (tmp_path / "server.py").write_text(
         "from mcp import FastMCP\n"

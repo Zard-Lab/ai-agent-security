@@ -51,6 +51,7 @@ from .base import (
     Guard,
     is_compose_interpolation_only,
     is_dev_compose_file,
+    is_secret_env_name,
     iter_compose_files,
     iter_compose_services,
     pragma_present,
@@ -62,14 +63,8 @@ _PRAGMA = "# security: allow-compose-credential-env-literal"
 
 _STANDARDS = ["OWASP:A02", "CWE-798"]
 
-_SUBSTRING_PATTERNS = (
-    "PASSWORD", "PASSPHRASE", "TOKEN", "SECRET", "API_KEY", "APIKEY",
-    "PRIVATE_KEY", "ACCESS_KEY", "SECRET_KEY", "ENCRYPTION_KEY", "CREDENTIAL",
-)
-_SUFFIX_PATTERNS = ("_PASS", "_PWD", "PASSWD", "_SALT", "_DSN")
-
-_FILE_SUFFIX = "_FILE"
-_FLAG_KEY_FRAGMENTS = ("ALLOW_EMPTY_", "RANDOM_")
+# The credential-NAME vocabulary lives in `base.is_secret_env_name`, shared with the Kubernetes
+# sibling and the runner rules (#1195).
 _FLAG_VALUES = frozenset({"yes", "no", "true", "false", "0", "1", "on", "off"})
 
 # A representative subset of compose-lint's quantity-knob exemption — a key naming a
@@ -89,18 +84,6 @@ _USERINFO_FREE_URL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]{0,63}://(?![^/\s]*@)\
 
 _ENV_DICT_KV = re.compile(r"^(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?P<value>.*)$")
 _ENV_LIST_ITEM = re.compile(r"^-\s*(?:['\"])?(?P<rest>.+?)(?:['\"])?$")
-
-
-def _matches_credential_pattern(key_upper: str) -> bool:
-    if any(s in key_upper for s in _SUBSTRING_PATTERNS):
-        return True
-    return any(key_upper.endswith(s) for s in _SUFFIX_PATTERNS)
-
-
-def _is_exempt_key(key_upper: str) -> bool:
-    if key_upper.endswith(_FILE_SUFFIX):
-        return True
-    return any(fragment in key_upper for fragment in _FLAG_KEY_FRAGMENTS)
 
 
 def _is_quantity_knob(key_upper: str, value: str) -> bool:
@@ -154,9 +137,7 @@ class ComposeCredentialEnvLiteralGuard(Guard):
 
     def _check_kv(self, key: str, value: str, service_name: str, line_no: int, location: str) -> Finding | None:
         key_upper = key.upper()
-        if not _matches_credential_pattern(key_upper):
-            return None
-        if _is_exempt_key(key_upper):
+        if not is_secret_env_name(key_upper):
             return None
         value = value.strip()
         if _is_quantity_knob(key_upper, value):

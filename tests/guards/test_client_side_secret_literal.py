@@ -30,6 +30,28 @@ def test_client_side_secret_literal_fires_aws_and_github(tmp_path: Path) -> None
     assert len(findings) == 2
 
 
+@pytest.mark.parametrize("prefix", ["ASIA", "ABIA", "ACCA"])
+def test_client_side_secret_literal_fires_on_a_temporary_aws_key(tmp_path: Path, prefix: str) -> None:
+    key = prefix + "Q3EGRIFCANARY2AB"
+    (tmp_path / "cfg.js").write_text(f'const AWS = "{key}";\n', encoding="utf-8")
+    findings = ClientSideSecretLiteralGuard().run(tmp_path, mkprofile(tmp_path, features={"javascript"}))
+    assert len(findings) == 1
+    assert "AWS" in findings[0].message
+
+
+@pytest.mark.parametrize("word", [
+    "ASIAPACIFIC",
+    "ASIAPACIFICREGIONALHEADQUARTERS",  # longer than a key id
+    "ASIA_PACIFIC_REGION_LIST",
+    "ASIAPACIFICREGION001",             # key length, but 0 and 1 are not in the alphabet
+    "asiaq3egrifcanary2ab",
+    "EURASIAQ3EGRIFCANARY2AB",          # not at a token boundary
+])
+def test_client_side_secret_literal_silent_on_an_asia_word(tmp_path: Path, word: str) -> None:
+    (tmp_path / "cfg.js").write_text(f'const region = "{word}";\n', encoding="utf-8")
+    assert ClientSideSecretLiteralGuard().run(tmp_path, mkprofile(tmp_path, features={"javascript"})) == []
+
+
 def test_client_side_secret_literal_fires_google_key(tmp_path: Path) -> None:
     (tmp_path / "maps.jsx").write_text(
         'const key = "AIzaSyD-abc123DEF456ghi789JKL012mno345PQ";\n', encoding="utf-8"

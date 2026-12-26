@@ -73,7 +73,8 @@ route) that holds the key server-side; the client calls that endpoint, never the
    `dist/`/`build/` is out of the walk surface (the common case is the committed *source*).
 3. **Pattern** — `_PROVIDER_KEY`: a token matching a high-confidence provider prefix with a long,
    key-shaped body, left-boundaried (`(?<![A-Za-z0-9_])`) so `myAKIA…` does not match: `sk-proj-`/
-   `sk-ant-` + `{20,}`, `AKIA` + 16 upper-alnum, `gh[posur]_` + 36, `AIza` + 35, `glpat-` + 20,
+   `sk-ant-` + `{20,}`, `AKIA` + 16 upper-alnum, `ASIA`/`ABIA`/`ACCA` (temporary, bearer and
+   context-specific AWS ids) + exactly 16 base32 characters, `gh[posur]_` + 36, `AIza` + 35, `glpat-` + 20,
    Slack `xox[baprs]-` anchored to its real structure (two/three `[0-9]{9,}` numeric-ID groups then a
    `[0-9A-Za-z]{20,}` secret) so a word-slug like `xoxp-not-a-real-token` does not match, `SK` + 32
    lowercase alnum (Twilio), and a Slack incoming-webhook URL (`hooks.slack.com/services/T…/B…/…`).
@@ -343,6 +344,7 @@ escape hatch if it ever fires on a real JWT.
 |---|---|
 | `test_client_side_secret_literal_fires_openai_project_key` | `sk-proj-…` literal → high finding |
 | `test_client_side_secret_literal_fires_aws_and_github` | `AKIA…` + `ghp_…` both fire |
+| `test_client_side_secret_literal_fires_on_a_temporary_aws_key` / `..._silent_on_an_asia_word` | `ASIA`/`ABIA`/`ACCA` ids fire; `ASIAPACIFIC…` words, a lowercase or longer run stay silent |
 | `test_client_side_secret_literal_fires_google_key` | `AIza…` fires |
 | `test_firebase_web_config_key_does_not_fire_high` | FP-bait (#488): a Firebase web `apiKey` in its config object is a public project id |
 | `test_google_maps_browser_key_does_not_fire_high` | FP-bait (#488): a Maps JS browser key in a `Loader({...})` |
