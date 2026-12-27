@@ -1,6 +1,6 @@
 {
-  "version": "0.24.5",
-  "released": "2026-12-26",
+  "version": "0.24.6",
+  "released": "2026-12-27",
   "owasp_edition": "2021",
   "items": [
     {
@@ -11628,6 +11628,45 @@
         "mcp-overprivileged-scope"
       ],
       "verified_by": "tests/guards/test_mcp_overprivileged_scope.py::test_fires_on_python_root_path_wildcard"
+    },
+    {
+      "id": "4-agent-image-blanket-sudo",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "A container image that installs a coding agent does not grant blanket passwordless sudo (NOPASSWD: ALL)",
+      "severity": "medium",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "OWASP-ASI:ASI03",
+        "CWE-250"
+      ],
+      "applies_when": [
+        "docker"
+      ],
+      "status": "covered",
+      "check_ids": [
+        "agent-image-blanket-sudo"
+      ],
+      "verified_by": "tests/guards/test_agent_image_blanket_sudo.py::test_agent_with_blanket_sudo_fires"
+    },
+    {
+      "id": "4-agent-devcontainer-host-access",
+      "section": "4",
+      "section_title": "AI Agent Security",
+      "title": "A dev container that holds a coding agent is not given host credentials, the host Docker socket or privileged mode",
+      "severity": "high",
+      "standards": [
+        "OWASP-LLM:LLM06",
+        "OWASP-ASI:ASI03",
+        "CWE-250",
+        "CWE-522"
+      ],
+      "applies_when": [],
+      "status": "covered",
+      "check_ids": [
+        "agent-devcontainer-host-access"
+      ],
+      "verified_by": "tests/guards/test_agent_devcontainer_host_access.py::test_agent_with_host_credentials_and_socket_fires"
     },
     {
       "id": "7-s3-mfa-delete-disabled",

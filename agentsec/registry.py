@@ -24,10 +24,12 @@ from agentsec.guards.actions_persisted_credential_leak import ActionsPersistedCr
 from agentsec.guards.actions_pr_self_hosted_runner import ActionsPrSelfHostedRunnerGuard
 from agentsec.guards.actions_script_injection import ActionsScriptInjectionGuard
 from agentsec.guards.actions_sha_pin import ActionsShaPinGuard
+from agentsec.guards.agent_devcontainer_host_access import AgentDevcontainerHostAccessGuard
 from agentsec.guards.agent_headless_trust_surface import AgentHeadlessTrustSurfaceGuard
 from agentsec.guards.agent_iam_control_plane_exposure import AgentIamControlPlaneExposureGuard
 from agentsec.guards.agent_iam_killchain_combination import AgentIamKillchainCombinationGuard
 from agentsec.guards.agent_iam_tool_resource_unscoped import AgentIamToolResourceUnscopedGuard
+from agentsec.guards.agent_image_blanket_sudo import AgentImageBlanketSudoGuard
 from agentsec.guards.agent_loop_circuit_breaker import AgentLoopCircuitBreakerGuard
 from agentsec.guards.agent_memory_retention import AgentMemoryRetentionGuard
 from agentsec.guards.agent_memory_security import AgentMemorySecurityGuard
@@ -815,6 +817,8 @@ ALL_GUARDS: list[Guard] = [
     ClaudeRoutinesSecurityGuard(),
     CodexProjectConfigUnsafeGuard(),
     AgentHeadlessTrustSurfaceGuard(),
+    AgentImageBlanketSudoGuard(),
+    AgentDevcontainerHostAccessGuard(),
     ApprovalParserShellDesyncGuard(),
     SkillUntrustedExecPathGuard(),
     SkillPoisoningGuard(),

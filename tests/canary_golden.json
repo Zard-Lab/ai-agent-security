@@ -44,6 +44,10 @@
     "actions-sha-pin": [
       "actions-sha-pin/unpinned-action"
     ],
+    "agent-devcontainer-host-access": [
+      "agent-devcontainer-host-access/host-control",
+      "agent-devcontainer-host-access/host-credentials"
+    ],
     "agent-headless-trust-surface": [
       "agent-headless-trust-surface/headless-agent-on-untrusted-trigger"
     ],
@@ -61,6 +65,9 @@
       "agent-iam-tool-resource-unscoped/database-unscoped",
       "agent-iam-tool-resource-unscoped/s3-write-unscoped",
       "agent-iam-tool-resource-unscoped/tool-execution-unscoped"
+    ],
+    "agent-image-blanket-sudo": [
+      "agent-image-blanket-sudo/nopasswd-all"
     ],
     "agent-loop-circuit-breaker": [
       "agent-loop-circuit-breaker/custom-loop-no-iteration-cap",
@@ -1976,6 +1983,8 @@
     "acp_reload_vuln.py": "3f8c8459eeb2fbb45d08004b0fcd1279ae3e0c5aebe5065e22fe73d252aedd01",
     "acp_sampling_vuln.py": "b701fc034bfb0f41db79809d799f7e73b91e2a460b17c50c005439214b7bb5df",
     "admin_delete.py": "db7696fff54a217369b43f73028082f086c54eedb4043147524b34f23c7d3245",
+    "agent-devcontainer-canary/.devcontainer/devcontainer.json": "01f92354b18a1cd3afd380e29fd4696390e12e053ea4e305bbb35ddc4c37d361",
+    "agent-image-canary/Dockerfile": "412784e51db45451ed829899d40bb3db0efb80c3fe3ec0b8f0b811c955133c7e",
     "agent.py": "34ced871dd01149920173e225026140f6b365d9262494574a7df7c858b33313e",
     "agent_dynamic_dispatch.py": "62e3ff081e529244206f033b78011bb57fa3525284c22db1dc3d18f87db59238",
     "agent_execution_policy.json": "518e2f3534de76bf9a98f6d4fda6ff8fea11feaa78534c28fd20b219ffca4d5d",

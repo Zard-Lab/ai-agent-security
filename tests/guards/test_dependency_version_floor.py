@@ -76,27 +76,28 @@ def test_version_floor_flags_old_langflow(tmp_path: Path) -> None:
     assert len(findings) == 1
     assert findings[0].rule == "dependency-version-floor/below-patched-version"
     assert findings[0].severity == "critical"
-    assert "CVE-2026-9198" in findings[0].title       # primary CVE == the fix-matching one
+    assert "CVE-2026-105697" in findings[0].title       # primary CVE == the fix-matching one
     assert "CVE-2025-3248" in findings[0].message      # KEV context preserved in name prose
     assert "CVE-2026-33017" in findings[0].message     # 2nd co-fixed CVE also preserved
+    assert "CVE-2026-9198" in findings[0].message      # 3rd co-fixed CVE also preserved
 
 def test_version_floor_langflow_message_self_consistent_in_gap(tmp_path: Path) -> None:
     # #338 review (Major): a pin in the 1.3.0-1.9.0 gap is already patched against CVE-2025-3248
-    # (fixed 1.3.0) and CVE-2026-33017 (fixed 1.9.0) yet still vulnerable to CVE-2026-9198 (fixed
-    # 1.10.1). The cited CVE must be the operative one, and the message must NOT claim the pin is
-    # "vulnerable to CVE-2025-3248 ... patched in 1.10.1" -- the self-contradiction an earlier-
+    # (fixed 1.3.0) and CVE-2026-33017 (fixed 1.9.0) yet still vulnerable to CVE-2026-105697 (fixed
+    # 1.10.3). The cited CVE must be the operative one, and the message must NOT claim the pin is
+    # "vulnerable to CVE-2025-3248 ... patched in 1.10.3" -- the self-contradiction an earlier-
     # fixed CVE as the cited primary would produce.
     (tmp_path / "requirements.txt").write_text("langflow==1.9.0\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
     assert len(findings) == 1
     msg = findings[0].message
-    assert "vulnerable to CVE-2026-9198; patched in 1.10.1" in msg
+    assert "vulnerable to CVE-2026-105697; patched in 1.10.3" in msg
     assert "vulnerable to CVE-2025-3248" not in msg
     assert "vulnerable to CVE-2026-33017" not in msg
-    assert findings[0].url == "https://nvd.nist.gov/vuln/detail/CVE-2026-9198"
+    assert findings[0].url == "https://nvd.nist.gov/vuln/detail/CVE-2026-105697"
 
 def test_version_floor_passes_patched_langflow(tmp_path: Path) -> None:
-    (tmp_path / "requirements.txt").write_text("langflow==1.10.1\n", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text("langflow==1.10.3\n", encoding="utf-8")
     assert DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path)) == []
 
 def test_version_floor_ignores_open_range(tmp_path: Path) -> None:
@@ -197,44 +198,76 @@ def test_version_floor_flags_old_mcp_python_sdk(tmp_path: Path) -> None:
     (tmp_path / "requirements.txt").write_text("mcp==1.5.0\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
     assert len(findings) == 1
-    # Title carries the entry's current primary CVE (CVE-2026-59950, whose own fix == fixed_in);
-    # the earlier co-fixed CVEs (CVE-2025-53366, CVE-2025-66416, CVE-2026-52869, CVE-2026-52870)
-    # are named in the finding's `name`/message text, not the title -- see the still-fires
+    # Title carries the entry's current primary CVE (CVE-2026-115563, whose own fix == fixed_in);
+    # the earlier co-fixed CVEs (CVE-2025-53366, CVE-2025-66416, CVE-2026-52869, CVE-2026-52870,
+    # CVE-2026-59950) are named in the finding's `name`/message text, not the title -- see the still-fires
     # intermediate-range test below.
-    assert findings[0].severity == "high" and "CVE-2026-59950" in findings[0].title
+    assert findings[0].severity == "high" and "CVE-2026-115563" in findings[0].title
 
 
 def test_version_floor_flags_old_litellm(tmp_path: Path) -> None:
     # litellm==1.70.0 is below BOTH the CVE-2026-30623 floor (1.83.7, MCP stdio command
-    # injection) and the CVE-2026-59822 floor (1.84.0, MCP OAuth2 passthrough auth bypass,
-    # added 2026-09-26) -- two distinct defects on the same package, each its own
-    # finding (the supply-chain 1.82.7-1.83.0 `affected_from` entry does not apply here,
-    # since 1.70.0 predates that affected range entirely).
+    # injection) and the GHSA-g5ff-637f-6q2m floor (1.95.0, arbitrary local file read, which
+    # also closes CVE-2026-59822, fixed 1.84.0) -- two distinct defects on the same package, each its own
+    # finding (the `affected_from` entries do not apply here, since 1.70.0 predates
+    # their affected ranges entirely).
     (tmp_path / "requirements.txt").write_text("litellm==1.70.0\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
     assert len(findings) == 2
     titles = " ".join(f.title for f in findings)
-    assert "CVE-2026-30623" in titles and "CVE-2026-59822" in titles
+    assert "CVE-2026-30623" in titles and "GHSA-g5ff-637f-6q2m" in titles
     assert all(f.severity in ("critical", "high") for f in findings)
 
 
 def test_version_floor_flags_old_mcp_server_git(tmp_path: Path) -> None:
     (tmp_path / "requirements.txt").write_text("mcp-server-git==2025.6.1\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
-    assert len(findings) == 1 and findings[0].severity == "critical"
-    assert "CVE-2025-68145" in findings[0].title
+    assert [f.severity for f in findings] == ["critical", "high"]
+    assert "GHSA-crwj-9h86-9238" in findings[0].title and "GHSA-wmqp-mjqx-wrvr" in findings[1].title
+
+
+@pytest.mark.parametrize(("version", "severities"), [
+    ("2025.12.18", ["critical", "high"]),
+    ("2026.12.4", ["critical", "high"]),
+    ("2026.12.5", ["high"]),
+    ("2026.12.18", ["high"]),
+    ("2026.12.25", []),
+])
+def test_version_floor_mcp_server_git_severity_by_version(tmp_path: Path, version: str, severities: list[str]) -> None:
+    (tmp_path / "requirements.txt").write_text(f"mcp-server-git=={version}\n", encoding="utf-8")
+    assert [f.severity for f in DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))] == severities
+
+
+@pytest.mark.parametrize(("version", "severities"), [
+    ("0.8.40", ["high"]),
+    ("0.8.41", ["critical", "high"]),
+    ("0.8.63", ["critical", "high"]),
+    ("0.8.64", ["high"]),
+    ("0.9.0", []),
+])
+@pytest.mark.parametrize("name", ["package.json", "Cargo.lock"])
+def test_version_floor_codewhale_severity_by_version(
+    tmp_path: Path, name: str, version: str, severities: list[str]
+) -> None:
+    text = {
+        "package.json": '{"dependencies": {"codewhale": "%s"}}' % version,  # noqa: UP031
+        "Cargo.lock": f'version = 3\n\n[[package]]\nname = "codewhale-tui"\nversion = "{version}"\n',
+    }[name]
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    found = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
+    assert sorted(f.severity for f in found) == severities
 
 
 def test_version_floor_flags_mcp_in_intermediate_range(tmp_path: Path) -> None:
-    # `mcp` collapses five CVEs (CVE-2025-53366 @1.9.4, CVE-2025-66416 @1.23.0,
-    # CVE-2026-52869/52870 @1.27.2, CVE-2026-59950 @1.28.1) into one floor at 1.28.1. A user
+    # `mcp` collapses six CVEs (CVE-2025-53366 @1.9.4, CVE-2025-66416 @1.23.0,
+    # CVE-2026-52869/52870 @1.27.2, CVE-2026-59950 @1.28.1, CVE-2026-115563 @1.30.0) into one floor at 1.30.0. A user
     # above the earliest fixes but below the current floor is still vulnerable to the DNS-rebind
     # CVE -- named in the message (from the entry's `name` field), while the title carries only
     # the entry's current primary CVE.
     (tmp_path / "requirements.txt").write_text("mcp==1.15.0\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
     assert len(findings) == 1
-    assert "CVE-2026-59950" in findings[0].title
+    assert "CVE-2026-115563" in findings[0].title
     assert "CVE-2025-66416" in findings[0].message
 
 
@@ -246,7 +279,7 @@ def test_version_floor_flags_mcp_below_session_hijack_fix(tmp_path: Path) -> Non
     (tmp_path / "requirements.txt").write_text("mcp==1.25.0\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
     assert len(findings) == 1
-    assert findings[0].severity == "high" and "CVE-2026-59950" in findings[0].title
+    assert findings[0].severity == "high" and "CVE-2026-115563" in findings[0].title
     assert "CVE-2026-52869" in findings[0].message
 
 
@@ -259,7 +292,7 @@ def test_version_floor_flags_mcp_below_websocket_dns_rebind_fix(tmp_path: Path) 
     (tmp_path / "requirements.txt").write_text("mcp==1.27.2\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
     assert len(findings) == 1
-    assert findings[0].severity == "high" and "CVE-2026-59950" in findings[0].title
+    assert findings[0].severity == "high" and "CVE-2026-59950" in findings[0].message
 
 
 def test_version_floor_flags_old_fastmcp_oauth_proxy(tmp_path: Path) -> None:
@@ -269,7 +302,8 @@ def test_version_floor_flags_old_fastmcp_oauth_proxy(tmp_path: Path) -> None:
     (tmp_path / "requirements.txt").write_text("fastmcp==2.10.0\n", encoding="utf-8")
     findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
     assert len(findings) == 1
-    assert findings[0].severity == "high" and "CVE-2025-69196" in findings[0].title
+    assert findings[0].severity == "critical" and "CVE-2026-32871" in findings[0].title
+    assert "CVE-2025-69196" in findings[0].message
 
 
 def test_version_floor_flags_old_mcp_scoped_npm_package(tmp_path: Path) -> None:
@@ -278,7 +312,8 @@ def test_version_floor_flags_old_mcp_scoped_npm_package(tmp_path: Path) -> None:
         '{"dependencies": {"@modelcontextprotocol/sdk": "1.20.0"}}', encoding="utf-8"
     )
     findings = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
-    assert len(findings) == 1 and "CVE-2026-25536" in findings[0].title
+    assert len(findings) == 1 and "CVE-2026-111768" in findings[0].title
+    assert "CVE-2026-25536" in findings[0].message
 
 
 def test_version_floor_flags_old_mcp_inspector_and_filesystem(tmp_path: Path) -> None:
@@ -290,22 +325,22 @@ def test_version_floor_flags_old_mcp_inspector_and_filesystem(tmp_path: Path) ->
         '}}', encoding="utf-8"
     )
     findings = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
-    assert len(findings) == 3
+    assert len(findings) == 4  # the Inspector has a critical and a high advisory, each its own entry
     titles = " ".join(f.title for f in findings)
-    assert "CVE-2025-49596" in titles and "CVE-2025-53109" in titles and "CVE-2025-53107" in titles
+    assert "CVE-2025-49596" in titles and "CVE-2025-58444" in titles and "CVE-2025-53109" in titles and "CVE-2025-53107" in titles
 
 
 def test_version_floor_mcp_packages_patched_pass(tmp_path: Path) -> None:
     (tmp_path / "package.json").write_text(
         '{"dependencies": {'
-        '"@modelcontextprotocol/sdk": "1.26.0", '
-        '"@modelcontextprotocol/inspector": "0.14.1", '
+        '"@modelcontextprotocol/sdk": "1.32.0", '
+        '"@modelcontextprotocol/inspector": "0.16.6", '
         '"@modelcontextprotocol/server-filesystem": "2025.7.1", '
         '"@cyanheads/git-mcp-server": "2.1.5"'
         '}}', encoding="utf-8"
     )
     (tmp_path / "requirements.txt").write_text(
-        "mcp==1.28.1\nmcp-server-git==2025.12.18\nlitellm==1.84.0\nfastmcp==2.14.2\n", encoding="utf-8"
+        "mcp==1.30.0\nmcp-server-git==2026.12.25\nlitellm==1.103.1\nfastmcp==3.2.0\n", encoding="utf-8"
     )
     assert DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path)) == []
 
@@ -329,12 +364,60 @@ def test_version_floor_flags_filesystem_below_0x_patch(tmp_path: Path) -> None:
     assert len(findings) == 1 and "CVE-2025-53109" in findings[0].title
 
 
+@pytest.mark.parametrize(("version", "cve"), [
+    ("0.6.2", "CVE-2025-53109"),
+    ("2025.3.28", "CVE-2025-53109"),
+    ("1.0.0", "GHSA-74fx-4rhc-wgcp"),
+    ("2.4.1", "GHSA-74fx-4rhc-wgcp"),
+    ("0.6.4", None),
+    ("2025.7.1", None),
+    ("2026.8.31", None),
+    ("2.4.2", None),
+    ("2.6.0", None),
+])
+def test_version_floor_filesystem_semver_after_calendar_versions(tmp_path: Path, version: str, cve: str | None) -> None:
+    # npm went from calendar versions (last 2026.8.31) to 1.0.0 and 2.x, which all sort below 2025.7.1.
+    (tmp_path / "package.json").write_text(
+        json.dumps({"dependencies": {"@modelcontextprotocol/server-filesystem": version}}), encoding="utf-8"
+    )
+    titles = [f.title for f in DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))]
+    assert len(titles) == (cve is not None) and all(cve in t for t in titles if cve)
+
+
+@pytest.mark.parametrize(("name", "between", "high", "critical"), [
+    ("nextcloud-mcp-server", "0.117.2", "CVE-2026-62970", "CVE-2026-55640"),
+    ("mcp-server-git", "2026.12.18", "GHSA-wmqp-mjqx-wrvr", "GHSA-crwj-9h86-9238"),
+])
+def test_version_floor_severity_belongs_to_the_cited_advisory(
+    tmp_path: Path, name: str, between: str, high: str, critical: str
+) -> None:
+    # Fixed for the critical advisory but not for the later high one: HIGH, not CRITICAL.
+    req = tmp_path / "requirements.txt"
+    req.write_text(f"{name}=={between}\n", encoding="utf-8")
+    found = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
+    assert [f.severity for f in found] == ["high"] and high in found[0].title
+    req.write_text(f"{name}==0.1.0\n", encoding="utf-8")
+    found = DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))
+    assert sorted(f.severity for f in found) == ["critical", "high"]
+    assert critical in next(f.title for f in found if f.severity == "critical")
+
+
+def test_version_floor_hermes_agent_ranges(tmp_path: Path) -> None:
+    def cves(version: str) -> list[str]:
+        (tmp_path / "requirements.txt").write_text(f"hermes-agent=={version}\n", encoding="utf-8")
+        return [f.title for f in DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))]
+
+    assert "CVE-2026-53869" in "".join(cves("0.15.0"))
+    assert cves("0.19.0") == cves("0.21.1") == []
+    assert "CVE-2026-144411" in "".join(cves("0.21.0"))
+
+
 def test_version_floor_mcp_package_name_not_confused_with_similar(tmp_path: Path) -> None:
     # a differently-named/scoped package must not false-match the "mcp" or scoped floors.
     # `fastmcp` is itself a real floor package as of (CVE-2025-69196), so it's pinned
     # patched here — this test's own point is that "mcp-pypi" doesn't false-match "mcp"'s floor,
     # not that fastmcp is unmonitored (that direction has its own test above).
-    (tmp_path / "requirements.txt").write_text("mcp-pypi==0.1.0\nfastmcp==2.14.2\n", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text("mcp-pypi==0.1.0\nfastmcp==3.2.0\n", encoding="utf-8")
     (tmp_path / "package.json").write_text(
         '{"dependencies": {"@othermcp/sdk": "0.1.0", "modelcontextprotocol-sdk": "0.1.0"}}', encoding="utf-8"
     )
@@ -1869,3 +1952,27 @@ def test_flowise_cve_2025_59528_fires_only_on_the_affected_version(tmp_path: Pat
     (tmp_path / "package.json").write_text(f'{{"dependencies": {{"flowise": "{version}"}}}}', encoding="utf-8")
     titles = [f.title for f in DependencyVersionFloorGuard().run(tmp_path, _frontend_prof(tmp_path))]
     assert any("CVE-2025-59528" in t for t in titles) is fires
+
+
+@pytest.mark.parametrize(("version", "fires"), [
+    ("1.29.1", True), ("1.30.0", False), ("1.31.0", False),  # a later 1.x is patched, not "below 2.2.0"
+    ("2.0.0", True), ("2.1.1", True), ("2.2.0", False),
+])
+def test_version_floor_mcp_oauth_fix_is_read_per_major_line(tmp_path: Path, version: str, fires: bool) -> None:
+    (tmp_path / "requirements.txt").write_text(f"mcp=={version}\n", encoding="utf-8")
+    findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
+    assert [("CVE-2026-115563" in f.title) for f in findings] == ([True] if fires else [])
+
+
+@pytest.mark.parametrize(("version", "cves"), [
+    ("1.90.0", {"GHSA-g5ff-637f-6q2m", "CVE-2026-89032"}),
+    ("1.99.0", {"CVE-2026-89032", "CVE-2026-114612"}),
+    ("1.100.4", {"CVE-2026-89032"}),
+    ("1.101.0", {"CVE-2026-114612"}),
+    ("1.101.3", set()), ("1.102.1", {"CVE-2026-114612"}), ("1.102.2", set()), ("1.104.0", set()),
+])
+def test_version_floor_litellm_backports_are_read_per_line(tmp_path: Path, version: str, cves: set[str]) -> None:
+    (tmp_path / "requirements.txt").write_text(f"litellm=={version}\n", encoding="utf-8")
+    findings = DependencyVersionFloorGuard().run(tmp_path, _pyprof(tmp_path))
+    assert {c for f in findings for c in ("GHSA-g5ff-637f-6q2m", "CVE-2026-89032", "CVE-2026-114612") if c in f.title} == cves
+    assert len(findings) == len(cves)

@@ -12,10 +12,12 @@
 * [actions-pr-self-hosted-runner](actions-pr-self-hosted-runner.md) - A self-hosted GitHub Actions runner is used in a job reachable from a pull_request trigger.
 * [actions-script-injection](actions-script-injection.md) - No untrusted GitHub-context interpolation in run: steps.
 * [actions-sha-pin](actions-sha-pin.md) - GitHub Actions pinned to a commit SHA.
+* [agent-devcontainer-host-access](agent-devcontainer-host-access.md) - A dev container that holds a coding agent is given host credentials, the host Docker socket or privileged mode.
 * [agent-headless-trust-surface](agent-headless-trust-surface.md) - A coding-agent CLI is run headlessly in CI, or checked-in settings/instruction files persist trust across every invocation.
 * [agent-iam-control-plane-exposure](agent-iam-control-plane-exposure.md) - Flags an AI agent's IAM policy granting a Bedrock/SageMaker control-plane action instead of only the data-plane action its runtime actually needs.
 * [agent-iam-killchain-combination](agent-iam-killchain-combination.md) - Flags an AI agent IAM policy that combines credential-access, lateral-movement, and identity-discovery action categories across the statements of one policy document, a multi-step breach-chain shape no single statement reveals.
 * [agent-iam-tool-resource-unscoped](agent-iam-tool-resource-unscoped.md) - Flags an AI agent's IAM policy granting a tool-execution/data-access action with no resource-level scoping (Resource: "*").
+* [agent-image-blanket-sudo](agent-image-blanket-sudo.md) - A container image that installs a coding agent also grants blanket passwordless sudo.
 * [agent-loop-circuit-breaker](agent-loop-circuit-breaker.md) - LLM agent loop has no iteration or time limit.
 * [agent-memory-retention](agent-memory-retention.md) - Persistent agent memory constructed without a retention TTL.
 * [agent-memory-security](agent-memory-security.md) - AI agent long-term memory store is insecure or poisonable.
